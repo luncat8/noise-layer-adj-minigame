@@ -1,0 +1,40 @@
+
+
+## phase 1
+
+art visual page, good for meditate or game background
+few moving seamless tiled textures. 
+draw with transparency. for good looking make clean antialiased borders of holes.
+in settings slider to fade next texture, so if holes match then deep layer will be faded
+
+editor to generate textures with alpha holes and draw with brush color and transparency
+
+set direction and speed for each layer with drag vector arrow. by default 4 layers
+
+add noise texture generators:  white noise, brown and other distribution select or sliders to adjust, greyscale | RGB
+
+
+## phase 2
+
+i recommend for this phase choose white noise textures
+- or 2 layers, top is 50% transparent
+- or 2 layers, top has pixels with 0 and 100% transparency
+- or top is mostly transparent and has sparse solid pixels
+
+these variants may help restrict area and make something useful because task looks not easy
+
+add text that is visibility somehow proportional to match speed textures to some randomly generated angle. e.g. angle is 12, current is 35 - not visible, 12/20 - barely visible  noisy text. think about interesting forming text by textures. temporal phase matching sounds like idea.
+
+text should be formed with textures itself, or visible in holes of pixels in precise time or something similar that work by phase matching
+
+button to generate scene (good preset) and button to solve
+minimal html css js
+
+
+settings slider size  mod2 , default 256x256, tiled, seamless
+
+### deferred:
+save load settings to url to easy share
+
+next
+save load png a. with metadata to restore scene
