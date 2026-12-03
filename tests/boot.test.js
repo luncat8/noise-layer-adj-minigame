@@ -33,14 +33,15 @@ function boot() {
 	const byId = {};
 	const document = {
 		getElementById(id) { return byId[id] || (byId[id] = makeEl('div')); },
+		body: makeEl('body'),
 		createElement(tag) { return makeEl(tag); },
 		querySelectorAll() { return [makeEl('button'), makeEl('button')]; }
 	};
 	byId.artCanvas = makeEl('canvas');
-	const sandbox = { document, window: {}, requestAnimationFrame() {}, ResizeObserver: class { observe() {} }, console, Math, Date };
+	const sandbox = { document, window: { addEventListener() {} }, requestAnimationFrame() {}, ResizeObserver: class { observe() {} }, console, Math, Date };
 	sandbox.globalThis = sandbox;
 	vm.createContext(sandbox);
-	for (const f of ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'match.js', 'main.js']) {
+	for (const f of ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'match.js', 'match-controls.js', 'main.js']) {
 		vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f });
 	}
 	return sandbox;
@@ -54,7 +55,10 @@ test('boot, playground render, match generate+render, and mode switch run clean'
 	sandbox.setMode('match');
 	assert.equal(panel('matchPanel').hidden, false);
 	sandbox.renderFrame(32);
+	sandbox.renderFrame(48);
+	assert.ok(['DRIFT', 'CLOSE', 'HOLD', 'MATCHED', 'LOCKED'].includes(panel('matchStatus').textContent));
+	assert.match(panel('driftFill').style.transform, /^scaleX\(/);
 	sandbox.setMode('playground');
 	assert.equal(panel('matchPanel').hidden, true);
-	sandbox.renderFrame(48);
+	sandbox.renderFrame(64);
 });
