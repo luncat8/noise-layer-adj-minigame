@@ -67,3 +67,5 @@ next
 save load png a. with metadata to restore scene
 
 
+
+match controls: implement switchable variants (direction vs direction+speed; radar vs distance-only phase assist) — play and decide defaults.
