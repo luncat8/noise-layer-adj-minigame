@@ -20,9 +20,15 @@ const BUILTIN_PRESETS = [
 		vectors: [[8, 3], [-7, 4], [5, -8], [-4, -6]]
 	},
 	{
-		id: 'spark', name: 'Pixel rain', mode: 'playground', seed: 9337,
-		description: 'Bright RGB grain through tiny windows, falling at different speeds.',
-		distribution: 'white', color: 'rgb', holeSize: 8, depth: 0.06,
+		id: 'spark', name: 'Hail', mode: 'playground', seed: 9337,
+		description: 'Bright RGB grain through tiny windows, falling at different speeds with 35% depth.',
+		distribution: 'white', color: 'rgb', holeSize: 8, depth: 0.35,
+		vectors: [[0, 18], [2, 26], [-2, 12], [1, 34]]
+	},
+	{
+		id: 'rain', name: 'Pixel rain', mode: 'playground', seed: 5150,
+		description: 'Per-pixel transparent holes in fast falling RGB grain, with 35% depth.',
+		distribution: 'white', color: 'rgb', holeSize: 1, depth: 0.35,
 		vectors: [[0, 18], [2, 26], [-2, 12], [1, 34]]
 	},
 	{

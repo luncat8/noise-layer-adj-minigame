@@ -55,7 +55,7 @@ function prepareSceneLayer(data, index) {
 	sceneObject(data);
 	const layer = {
 		index, distribution: sceneChoice(data.distribution, ['white', 'brown']),
-		color: sceneChoice(data.color, ['gray', 'rgb']), holeSize: sceneChoice(data.holeSize, [8, 16, 32, 64, 128]),
+		color: sceneChoice(data.color, ['gray', 'rgb']), holeSize: sceneChoice(data.holeSize, [1, 8, 16, 32, 64, 128]),
 		visible: sceneBoolean(data.visible), x: sceneNumber(data.x, -256, 256), y: sceneNumber(data.y, -256, 256),
 		vx: sceneNumber(data.vx, -50, 50), vy: sceneNumber(data.vy, -50, 50),
 		canvas: document.createElement('canvas'), renderCanvas: document.createElement('canvas'), pattern: null
