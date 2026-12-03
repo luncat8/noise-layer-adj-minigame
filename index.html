@@ -9,43 +9,75 @@
 </head>
 <body>
 	<main class="app-shell">
-		<header class="topbar">
-			<a class="brand" href="#top" aria-label="Noise Field home"><span class="brand-mark">✳</span><span>noise<span class="brand-slash">/</span>field</span></a>
-			<span class="top-note">A STUDY IN RANDOM MOTION</span>
-			<span class="edition">INTERACTIVE CANVAS <span>—</span> 01</span>
+		<header class="topbar" id="top">
+			<a class="brand" href="#top" aria-label="Noise Field home"><span class="brand-mark">✳</span>noise<span class="brand-slash">/</span>field</a>
+			<div class="mode-switch" role="group" aria-label="Scene mode">
+				<button type="button" data-mode="playground" class="active">Playground</button>
+				<button type="button" data-mode="match">Match</button>
+			</div>
 		</header>
-
-		<section class="intro" id="top">
-			<div><div class="eyebrow"><span class="status-dot"></span> GENERATIVE PLAYGROUND <span class="eyebrow-divider">/</span> VOL. 01</div><h1>Find beauty in <em>the noise.</em></h1><p>Layer, move, and shape randomness into a little moment of calm.</p></div>
-			<div class="intro-index"><span>01 — 04</span><small>LAYERS IN MOTION</small></div>
-		</section>
 
 		<section class="stage" aria-label="Animated noise artwork">
 			<canvas id="artCanvas" aria-label="Animated layered noise artwork"></canvas>
-			<div class="stage-top"><span><i></i> LIVE CANVAS</span><span>GENERATIVE COMPOSITION / 001</span></div>
-			<div class="stage-bottom"><span>AN EVER-CHANGING FIELD<br><strong>Take a moment. Stay a while.</strong></span><span class="stage-corner">✳</span></div>
 			<button id="pauseButton" class="pause-button" type="button" aria-label="Pause animation">Ⅱ</button>
 		</section>
-		<div class="stage-caption"><span>FIG. 01 &nbsp; / &nbsp; THE SPACE BETWEEN PATTERNS</span><span>DESIGNED TO DRIFT <span class="caption-star">✳</span></span></div>
 
 		<section class="workspace" aria-labelledby="workspaceTitle">
-			<div class="section-heading"><div><div class="eyebrow muted">THE CONTROL ROOM <span class="eyebrow-divider">/</span> MAKE IT YOURS</div><h2 id="workspaceTitle">Shape the atmosphere<span>.</span></h2><p>Each layer is a world of its own. Adjust the details and see what emerges.</p></div><button id="resetButton" class="outline-button" type="button"><span>↺</span> Reset composition</button></div>
-			<div class="global-bar"><div class="global-title"><span class="global-icon">◐</span><div><strong>Depth dimming</strong><small>Fade deeper layers toward black</small></div></div><div class="global-slider"><input id="depthInput" type="range" min="0" max="50" value="10" aria-label="Depth dimming"><output id="depthValue">10%</output></div><div class="global-hint">GLOBAL SETTING <span>↗</span></div></div>
-			<div class="layers-heading"><div><span class="eyebrow muted">YOUR COMPOSITION</span><h3>Layers <span>04</span></h3></div><div class="layers-hint"><span>↗</span> DRAG THE ARROWS TO SET DIRECTION & SPEED</div></div>
-			<div class="table-wrap"><div class="table-labels"><span>LAYER</span><span>TEXTURE</span><span>COLOR</span><span>HOLE SIZE</span><span>MOTION VECTOR</span><span></span></div><div id="layerList"></div></div>
-			<div class="workspace-foot"><span><span class="status-dot"></span> ALL CHANGES APPEAR LIVE</span><span>TOP LAYER FIRST &nbsp; ↓ &nbsp; DEEPEST LAYER LAST</span></div>
+			<div class="panel" id="playgroundPanel">
+				<div class="panel-head">
+					<h2 id="workspaceTitle">Composition<span>.</span></h2>
+					<button id="resetButton" class="outline-button" type="button">↺ Reset</button>
+				</div>
+				<div class="global-bar">
+					<span class="global-label">Depth</span>
+					<input id="depthInput" type="range" min="0" max="50" value="10" aria-label="Depth dimming">
+					<output id="depthValue">10%</output>
+				</div>
+				<div class="layers-table" id="layerList"></div>
+			</div>
+
+			<div class="panel" id="matchPanel" hidden>
+				<div class="panel-head">
+					<h2>Phase match<span>.</span></h2>
+					<div class="match-actions">
+						<button id="matchGenerate" class="outline-button" type="button">↻ Generate</button>
+						<button id="matchRealign" class="outline-button" type="button">↺ Re-align</button>
+						<button id="matchSolve" class="primary-button" type="button">Solve</button>
+					</div>
+				</div>
+				<div class="match-grid">
+					<div class="match-size"><label for="matchSize">Tile</label><select id="matchSize"><option value="128">128</option><option value="256" selected>256</option><option value="512">512</option></select></div>
+					<div class="match-pad-wrap">
+						<canvas id="matchPad" width="58" height="58" tabindex="0" role="img" aria-label="Upper layer drift direction"></canvas>
+						<div class="match-meter"><div class="meter-track"><div class="meter-fill" id="matchMeter"></div></div><span class="meter-status" id="matchStatus">DRIFT</span></div>
+					</div>
+				</div>
+				<p class="match-hint">Drag the arrow to match the hidden drift. The word holds only while the layers stay aligned.</p>
+			</div>
 		</section>
-		<footer><span><span class="brand-mark">✳</span> noise/field</span><span>MADE FOR THE IN-BETWEEN MOMENTS.</span><a href="#top">BACK TO TOP ↑</a></footer>
 	</main>
 	<dialog id="editorDialog" aria-labelledby="editorTitle">
-		<div class="dialog-header"><div><div class="eyebrow muted">TEXTURE STUDIO / <span id="editorLayerLabel">LAYER 01</span></div><h2 id="editorTitle">Make your mark<span>.</span></h2><p>Paint directly onto the seamless tile. Strokes wrap around the edges.</p></div><button id="closeEditor" class="close-button" type="button" aria-label="Close editor">×</button></div>
-		<div class="editor-content"><div class="editor-canvas-wrap"><canvas id="editorCanvas" width="256" height="256" aria-label="Texture editor, paint with pointer"></canvas></div><div class="editor-controls"><div class="control-group"><label>TOOL</label><div class="segmented"><button id="paintTool" class="active" type="button">Paint</button><button id="eraseTool" type="button">Erase</button></div></div><div class="control-group"><label for="brushColor">BRUSH COLOR</label><input id="brushColor" type="color" value="#f2efdc"></div><div class="control-group"><label for="brushSize">BRUSH SIZE <output id="brushSizeValue">24 px</output></label><input id="brushSize" type="range" min="1" max="96" value="24"></div><div class="control-group"><label for="brushOpacity">OPACITY <output id="brushOpacityValue">100%</output></label><input id="brushOpacity" type="range" min="1" max="100" value="100"></div><p class="editor-note">Paint adds color and transparency. Erase reveals the layers underneath.</p><button id="regenerateEditor" class="outline-button" type="button">↻ &nbsp; Regenerate texture</button></div></div>
-		<div class="dialog-footer"><span>YOUR EDITS UPDATE THE CANVAS LIVE</span><button id="doneEditor" class="primary-button" type="button">Done editing &nbsp; ↗</button></div>
+		<div class="dialog-header">
+			<h2 id="editorTitle">Texture editor<span>.</span></h2>
+			<button id="closeEditor" class="close-button" type="button" aria-label="Close editor">×</button>
+		</div>
+		<div class="editor-content">
+			<div class="editor-canvas-wrap"><canvas id="editorCanvas" width="256" height="256" aria-label="Texture editor, paint with pointer"></canvas></div>
+			<div class="editor-controls">
+				<div class="control-group"><label>Tool</label><div class="segmented"><button id="paintTool" class="active" type="button">Paint</button><button id="eraseTool" type="button">Erase</button></div></div>
+				<div class="control-group"><label for="brushColor">Brush</label><input id="brushColor" type="color" value="#f2efdc"></div>
+				<div class="control-group"><label for="brushSize">Size <output id="brushSizeValue">24 px</output></label><input id="brushSize" type="range" min="1" max="96" value="24"></div>
+				<div class="control-group"><label for="brushOpacity">Opacity <output id="brushOpacityValue">100%</output></label><input id="brushOpacity" type="range" min="1" max="100" value="100"></div>
+				<button id="regenerateEditor" class="outline-button" type="button">↻ Regenerate</button>
+			</div>
+		</div>
+		<div class="dialog-footer"><button id="doneEditor" class="primary-button" type="button">Done ↗</button></div>
 	</dialog>
 	<script src="noise.js"></script>
 	<script src="renderer.js"></script>
 	<script src="editor.js"></script>
 	<script src="ui.js"></script>
+	<script src="match.js"></script>
 	<script src="main.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const app = {
 	canvas: $('artCanvas'), context: $('artCanvas').getContext('2d'),
-	layers: [], depth: 0.1, ratio: 1, lastTime: 0, paused: false, editing: null, erasing: false
+	layers: [], depth: 0.1, ratio: 1, lastTime: 0, paused: false, editing: null, erasing: false, mode: 'playground'
 };
 
 function resetComposition() {
@@ -23,9 +23,34 @@ function resetComposition() {
 	populateLayers();
 }
 
+function setMode(mode) {
+	app.mode = mode;
+	$('playgroundPanel').hidden = mode !== 'playground';
+	$('matchPanel').hidden = mode !== 'match';
+	document.querySelectorAll('.mode-switch button').forEach(button => button.classList.toggle('active', button.dataset.mode === mode));
+	if (mode === 'match' && !matchScene.generated) generateMatch();
+}
+
+function initControls() {
+	$('depthInput').addEventListener('input', event => {
+		app.depth = Number(event.target.value) / 100;
+		$('depthValue').textContent = event.target.value + '%';
+		for (const layer of app.layers) refreshLayer(layer);
+	});
+	$('pauseButton').addEventListener('click', event => {
+		app.paused = !app.paused;
+		event.currentTarget.textContent = app.paused ? '▶' : 'Ⅱ';
+		event.currentTarget.setAttribute('aria-label', app.paused ? 'Play animation' : 'Pause animation');
+	});
+	$('resetButton').addEventListener('click', resetComposition);
+}
+
 initControls();
 initEditor();
+initMatchUI();
 resetComposition();
 resizeArtwork();
 new ResizeObserver(resizeArtwork).observe(app.canvas);
+document.querySelectorAll('.mode-switch button').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
+setMode('playground');
 requestAnimationFrame(renderFrame);

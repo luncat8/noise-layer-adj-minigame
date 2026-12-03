@@ -2,7 +2,6 @@
 // edit for: paint tools, brush controls, and editor interactions
 function openEditor(layer) {
 	app.editing = layer;
-	$('editorLayerLabel').textContent = 'LAYER ' + String(layer.index + 1).padStart(2, '0');
 	updateEditorPreview();
 	$('editorDialog').showModal();
 }

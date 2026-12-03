@@ -31,18 +31,23 @@ function renderFrame(time) {
 	const height = app.canvas.height / app.ratio;
 	ctx.fillStyle = '#080a08';
 	ctx.fillRect(0, 0, width, height);
-	for (let i = app.layers.length - 1; i >= 0; i--) {
-		const layer = app.layers[i];
-		if (!layer.visible) continue;
-		if (!app.paused) {
-			layer.x = (layer.x + layer.vx * elapsed) % layer.canvas.width;
-			layer.y = (layer.y + layer.vy * elapsed) % layer.canvas.height;
+	if (app.mode === 'match') {
+		matchUpdate(elapsed);
+		matchRender(ctx, width, height);
+	} else {
+		for (let i = app.layers.length - 1; i >= 0; i--) {
+			const layer = app.layers[i];
+			if (!layer.visible) continue;
+			if (!app.paused) {
+				layer.x = (layer.x + layer.vx * elapsed) % layer.canvas.width;
+				layer.y = (layer.y + layer.vy * elapsed) % layer.canvas.height;
+			}
+			ctx.save();
+			ctx.translate(layer.x, layer.y);
+			ctx.fillStyle = layer.pattern;
+			ctx.fillRect(-layer.x, -layer.y, width, height);
+			ctx.restore();
 		}
-		ctx.save();
-		ctx.translate(layer.x, layer.y);
-		ctx.fillStyle = layer.pattern;
-		ctx.fillRect(-layer.x, -layer.y, width, height);
-		ctx.restore();
 	}
 	requestAnimationFrame(renderFrame);
 }

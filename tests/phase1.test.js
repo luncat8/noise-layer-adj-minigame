@@ -60,7 +60,7 @@ test('depth dimming preserves alpha and frame advances only while playing', () =
 test('page loads local classic scripts in dependency order', () => {
 	const html = fs.readFileSync('index.html', 'utf8');
 	const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(match => match[1]);
-	assert.deepEqual(scripts, ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'main.js']);
+	assert.deepEqual(scripts, ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'match.js', 'main.js']);
 	for (const path of scripts) assert.ok(fs.existsSync(path));
 	assert.doesNotMatch(html, /https?:\/\//);
 });
