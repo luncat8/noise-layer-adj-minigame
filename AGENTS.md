@@ -141,5 +141,5 @@ if something is not clear or you have better idea than draft - ask user with few
 - editor.js — owns tile painting and editor interactions. edit for brush tools.
 - ui.js — owns layer controls and motion vectors. edit for layer table behavior.
 - match.js — owns phase-match scene state, tiles, correlation/drift math, scene actions and drawing. edit for puzzle rules.
-- match-controls.js — owns match control panel: dial, speed, meters, phase scope, assist variants. edit for control feel and indicators.
+- match-controls.js — owns match control panel: motion vector, adaptive precision, meters, phase scope, assist variants. edit for control feel and indicators.
 - style.css — owns visual design and responsive layout. edit for styling.

@@ -1,4 +1,4 @@
-// owns: phase-match control panel — direction dial, speed, drift/phase meters, phase scope, assist variants
+// owns: phase-match control panel — motion vector, drift/phase meters, phase scope, assist variants
 // edit for: control feel, indicator scales, status hints, hidden/assist switches
 const DEG = Math.PI / 180;
 const DIAL = { c: 100, r: 78 };
@@ -9,13 +9,13 @@ const STATUS = {
 	locked: ['LOCKED', 'Locked. The word holds while drift stays at zero.'],
 	matched: ['MATCHED', 'Drift is matched but the layers are apart. Drag the scope toward its centre, or press Re-align.'],
 	hold: ['HOLD', 'Aligned for now, but still drifting. Fine-tune until drift reads zero.'],
-	close: ['CLOSE', 'Close. Switch on Fine or use the small steps to bring drift to zero.'],
-	drift: ['DRIFT', 'Turn the dial. Drift responds instantly: lower means closer. Then bring the phase back to centre.']
+	close: ['CLOSE', 'Close. Drag the arrow with Auto precision or hold Shift to bring drift to zero.'],
+	drift: ['DRIFT', 'Drag the motion arrow. Lower drift means closer; then bring the phase back to centre.']
 };
 
 const matchView = { angle: 0, speed: 0, drift: 0, dx: 0, dy: 0, size: 256, hidden: 'direction' };
 const controlState = {
-	assist: 'radar', fine: false,
+	assist: 'radar', fine: false, autoPrecision: true,
 	drawnAngle: NaN, drawnSpeed: NaN, drawnHidden: '',
 	driftQ: -1, phaseQ: -1, driftFillQ: -1, phaseFillQ: -1, status: '',
 	trail: new Float32Array(TRAIL.length * 2), trailHead: 0, trailCount: 0, trailClock: 0
@@ -39,14 +39,18 @@ function canvasPoint(canvas, event, out) {
 	return out;
 }
 
-function turnDial(delta) {
-	matchReadout(matchView);
-	setMatchAngle(matchView.angle + delta);
+// Drift measures velocity error, not phase: an aligned but fast-drifting layer still needs coarse control.
+function precisionGain(error) { return 0.02 + 0.98 * Math.min(1, Math.max(0, error) / 12) ** 2; }
+
+function motionGain(event) {
+	return fineGain(event) * (controlState.autoPrecision ? precisionGain(matchView.drift) : 1);
 }
 
-function shiftSpeed(delta) {
+function moveMotion(dx, dy, event) {
 	matchReadout(matchView);
-	setMatchSpeed(matchView.speed + delta);
+	const gain = motionGain(event);
+	setMatchVector(Math.cos(matchView.angle) * matchView.speed + dx * gain,
+		Math.sin(matchView.angle) * matchView.speed + dy * gain);
 }
 
 function drawDial() {
@@ -67,24 +71,16 @@ function drawDial() {
 		ctx.lineWidth = major ? 1.5 : 1;
 		ctx.beginPath(); ctx.moveTo(c + cos * inner, c + sin * inner); ctx.lineTo(c + cos * (r + 11), c + sin * (r + 11)); ctx.stroke();
 	}
-	const x = c + Math.cos(matchView.angle) * r, y = c + Math.sin(matchView.angle) * r;
+	const radius = matchView.hidden === 'speed' ? r * matchView.speed / MATCH_SPEED.max : r;
+	const x = c + Math.cos(matchView.angle) * radius, y = c + Math.sin(matchView.angle) * radius;
 	ctx.strokeStyle = '#c6e47b';
 	ctx.fillStyle = '#c6e47b';
 	ctx.lineWidth = 3;
 	ctx.lineCap = 'round';
 	ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(x, y); ctx.stroke();
 	ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
-	ctx.fillStyle = '#1d2219';
-	ctx.beginPath(); ctx.arc(c, c, 30, 0, Math.PI * 2); ctx.fill();
-	ctx.fillStyle = '#e9eadf';
-	ctx.textAlign = 'center';
-	ctx.textBaseline = 'middle';
-	ctx.font = 'bold 15px Arial, Helvetica, sans-serif';
-	ctx.fillText((matchView.angle / DEG).toFixed(1) + '°', c, c - 6);
-	ctx.fillStyle = '#898e81';
-	ctx.font = '10px Arial, Helvetica, sans-serif';
-	ctx.fillText(matchView.speed.toFixed(1) + ' px/s', c, c + 10);
-	$('dialCanvas').setAttribute('aria-valuenow', (matchView.angle / DEG).toFixed(1));
+	$('motionValue').textContent = (matchView.angle / DEG).toFixed(1) + '° · ' + matchView.speed.toFixed(2) + ' px/s' + (matchView.hidden === 'direction' ? ' · fixed speed' : '');
+	$('dialCanvas').setAttribute('aria-label', 'Motion vector: ' + $('motionValue').textContent + '. Drag or use arrow keys. Shift for fine control.');
 }
 
 function drawScopeGrid(ctx, size) {
@@ -181,15 +177,6 @@ function updateReadouts() {
 	$('matchHint').textContent = STATUS[status][1];
 }
 
-function syncSpeedControls() {
-	const v = matchView;
-	const fixed = v.hidden !== 'speed';
-	$('speedInput').disabled = fixed;
-	$('speedValue').textContent = v.speed.toFixed(1) + (fixed ? ' px/s · fixed' : ' px/s');
-	if (document.activeElement !== $('speedInput')) $('speedInput').value = v.speed;
-	$('speedSteps').classList.toggle('is-disabled', fixed);
-}
-
 function matchControlsFrame(elapsed) {
 	const s = controlState;
 	matchReadout(matchView);
@@ -199,7 +186,6 @@ function matchControlsFrame(elapsed) {
 		s.drawnSpeed = matchView.speed;
 		s.drawnHidden = matchView.hidden;
 		drawDial();
-		syncSpeedControls();
 	}
 	drawScope();
 	updateReadouts();
@@ -213,27 +199,34 @@ function redrawControls() {
 function bindDial() {
 	const canvas = $('dialCanvas');
 	const point = [0, 0];
-	let last = NaN;
-	// Relative jog instead of jump-to-pointer: grabbing anywhere never loses the current setting,
-	// and dragging farther from the centre gives finer angular control.
-	function pointerAngle(event) {
+	let lastX = 0, lastY = 0;
+	canvas.addEventListener('pointerdown', event => {
+		if (event.button !== 0) return;
+		canvas.setPointerCapture(event.pointerId);
 		canvasPoint(canvas, event, point);
-		const dx = point[0] - DIAL.c, dy = point[1] - DIAL.c;
-		return Math.hypot(dx, dy) < 12 ? NaN : Math.atan2(dy, dx);
-	}
-	canvas.addEventListener('pointerdown', event => { canvas.setPointerCapture(event.pointerId); last = pointerAngle(event); });
+		lastX = point[0]; lastY = point[1];
+		matchReadout(matchView);
+		const max = matchView.hidden === 'speed' ? MATCH_SPEED.max : MATCH_SPEED.fixed;
+		const x = Math.cos(matchView.angle) * matchView.speed;
+		const y = Math.sin(matchView.angle) * matchView.speed;
+		const handleDistance = Math.hypot(point[0] - DIAL.c - x / max * DIAL.r, point[1] - DIAL.c - y / max * DIAL.r);
+		// Grabbing the arrow never jumps; clicking elsewhere places it like the main vector pads.
+		if (handleDistance > 18 && !controlState.fine && !event.shiftKey) {
+			setMatchVector((point[0] - DIAL.c) / DIAL.r * max, (point[1] - DIAL.c) / DIAL.r * max);
+		}
+	});
 	canvas.addEventListener('pointermove', event => {
 		if (!canvas.hasPointerCapture(event.pointerId)) return;
-		const angle = pointerAngle(event);
-		if (!Number.isNaN(angle) && !Number.isNaN(last)) turnDial(Math.atan2(Math.sin(angle - last), Math.cos(angle - last)) * fineGain(event));
-		last = angle;
+		canvasPoint(canvas, event, point);
+		const max = matchView.hidden === 'speed' ? MATCH_SPEED.max : MATCH_SPEED.fixed;
+		moveMotion((point[0] - lastX) / DIAL.r * max, (point[1] - lastY) / DIAL.r * max, event);
+		lastX = point[0]; lastY = point[1];
 	});
-	canvas.addEventListener('wheel', event => { event.preventDefault(); turnDial(Math.sign(event.deltaY) * DEG * fineGain(event)); }, { passive: false });
 	canvas.addEventListener('keydown', event => {
-		const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[event.key];
+		const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
 		if (!step) return;
 		event.preventDefault();
-		turnDial(step * DEG * fineGain(event));
+		moveMotion(step[0], step[1], event);
 	});
 }
 
@@ -308,13 +301,10 @@ function setFine(fine) {
 }
 
 function bindSteps() {
-	$('matchPanel').querySelectorAll('[data-turn]').forEach(button => button.addEventListener('click', () => turnDial(Number(button.dataset.turn) * DEG)));
-	$('matchPanel').querySelectorAll('[data-speed]').forEach(button => button.addEventListener('click', () => shiftSpeed(Number(button.dataset.speed))));
 	$('matchPanel').querySelectorAll('[data-nudge]').forEach(button => button.addEventListener('click', event => {
 		const [dx, dy] = button.dataset.nudge.split(',').map(Number);
 		nudgeAlong(dx, dy, event);
 	}));
-	$('speedInput').addEventListener('input', event => setMatchSpeed(Number(event.target.value)));
 }
 
 function sceneAction(action) {
@@ -326,6 +316,7 @@ function initMatchControls() {
 	$('matchSolve').addEventListener('click', sceneAction(solveMatch));
 	$('matchRealign').addEventListener('click', sceneAction(realignMatch));
 	$('matchSize').addEventListener('change', event => { setMatchSize(Number(event.target.value)); clearTrail(); });
+	$('autoPrecision').addEventListener('change', event => { controlState.autoPrecision = event.target.checked; });
 	$('fineToggle').addEventListener('click', () => setFine(!controlState.fine));
 	bindSwitch('hiddenSwitch', 'hidden', hidden => { setMatchHidden(hidden); clearTrail(); redrawControls(); });
 	bindSwitch('assistSwitch', 'assist', setAssist);

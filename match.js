@@ -203,14 +203,11 @@ function setMatchHidden(hidden) {
 	generateMatch();
 }
 
-function setMatchAngle(angle) {
-	matchScene.angle = wrap(angle, Math.PI * 2);
-	applyVelocity(matchScene);
-}
-
-function setMatchSpeed(speed) {
-	if (matchScene.hidden !== 'speed') return;
-	matchScene.speed = Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, speed));
+function setMatchVector(vx, vy) {
+	const length = Math.hypot(vx, vy);
+	if (length) matchScene.angle = wrap(Math.atan2(vy, vx), Math.PI * 2);
+	matchScene.speed = matchScene.hidden === 'speed'
+		? Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, length)) : MATCH_SPEED.fixed;
 	applyVelocity(matchScene);
 }
 

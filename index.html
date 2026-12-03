@@ -49,18 +49,17 @@
 					<div class="match-option"><label class="global-label" for="matchSize">Tile</label><select id="matchSize"><option value="128">128</option><option value="256" selected>256</option><option value="512">512</option></select></div>
 					<div class="match-option"><span class="global-label">Hidden</span><div class="segmented" id="hiddenSwitch" role="group" aria-label="Hidden target"><button type="button" data-hidden="direction" class="active">Direction</button><button type="button" data-hidden="speed">Direction + speed</button></div></div>
 					<div class="match-option"><span class="global-label">Assist</span><div class="segmented" id="assistSwitch" role="group" aria-label="Phase assist"><button type="button" data-assist="radar" class="active">Radar</button><button type="button" data-assist="distance">Distance only</button></div></div>
-					<button id="fineToggle" class="outline-button fine-toggle" type="button" aria-pressed="false" title="Fine control: 10× slower dial, scope and nudges. Shift does the same while held.">Fine ×0.1</button>
+					<label class="precision-toggle" title="Slows motion adjustments as drift approaches zero. Drag the arrow for precision; click elsewhere to reposition."><input id="autoPrecision" type="checkbox" checked> Auto precision</label>
+					<button id="fineToggle" class="outline-button fine-toggle" type="button" aria-pressed="false" title="Fine control: 10× slower motion, scope and nudges. Shift does the same while held.">Fine ×0.1</button>
 				</div>
 				<div class="match-controls">
-					<section class="control-card" aria-label="Direction">
-						<div class="card-label">Direction</div>
-						<canvas id="dialCanvas" class="control-canvas dial" width="400" height="400" tabindex="0" role="slider" aria-label="Upper layer direction in degrees. Drag in a circle, scroll, or use arrow keys." aria-valuemin="0" aria-valuemax="360"></canvas>
-						<div class="step-row"><button type="button" data-turn="-10">−10°</button><button type="button" data-turn="-1">−1°</button><button type="button" data-turn="-0.1">−.1°</button><button type="button" data-turn="0.1">+.1°</button><button type="button" data-turn="1">+1°</button><button type="button" data-turn="10">+10°</button></div>
+					<section class="control-card" aria-label="Speed and direction">
+						<div class="card-label">Motion</div>
+						<canvas id="dialCanvas" class="control-canvas dial" width="400" height="400" tabindex="0" role="group" aria-label="Motion vector. Drag or use arrow keys. Shift for fine control."></canvas>
+						<output id="motionValue" class="motion-value"></output>
+						<p class="match-hint motion-help">Angle = direction · length = speed<br>Drag the arrow or use arrow keys. Shift = fine.<br>Auto precision slows dragging near a velocity match.</p>
 					</section>
-					<section class="control-card readouts" aria-label="Speed and indicators">
-						<div class="card-label"><label for="speedInput">Speed</label><output id="speedValue">40.0 px/s</output></div>
-						<input id="speedInput" type="range" min="10" max="70" step="0.1" value="40">
-						<div class="step-row" id="speedSteps"><button type="button" data-speed="-1">−1</button><button type="button" data-speed="-0.1">−.1</button><button type="button" data-speed="0.1">+.1</button><button type="button" data-speed="1">+1</button></div>
+					<section class="control-card readouts" aria-label="Match indicators">
 						<div class="meter-block">
 							<div class="card-label">Drift <output id="driftValue">0.00 px/s</output></div>
 							<div class="meter-track"><div class="meter-fill" id="driftFill"></div></div>
