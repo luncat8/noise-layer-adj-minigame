@@ -1,44 +1,82 @@
-// owns: Match motion circles (Polar drag & Direct follow) and adaptive time regression tests
-// edit for: polar drag, direct-follow pursuit, adaptive radar time scale and keyboard precision
+// owns: Match motion control (Direct follow & Polar drag), defaults and adaptive time regression tests
+// edit for: direct-follow pursuit, polar drag centre-crossing, mode switch, adaptive radar time and keyboard precision
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function makeCanvas() {
+function makeEl() {
 	const listeners = {};
+	const attrs = {};
+	return {
+		listeners, attrs, textContent: '', title: '', checked: false,
+		classList: { toggle() {} },
+		addEventListener(name, handler) { listeners[name] = handler; },
+		setAttribute(name, value) { attrs[name] = value; }
+	};
+}
+
+function makeCanvas() {
+	const base = makeEl();
 	let captured = false;
 	return {
-		listeners,
-		addEventListener(name, handler) { listeners[name] = handler; },
+		...base,
 		getBoundingClientRect() { return { left: 0, top: 0, width: 200, height: 200 }; },
 		setPointerCapture() { captured = true; },
 		hasPointerCapture() { return captured; },
 		fire(name, x, y, extra = {}) {
 			if (name === 'pointerup' || name === 'pointercancel') captured = false;
-			listeners[name]({ clientX: x, clientY: y, button: 0, pointerId: 1, ...extra });
+			base.listeners[name]({ clientX: x, clientY: y, button: 0, pointerId: 1, ...extra });
 		}
 	};
 }
 
 function controls() {
-	const dials = { dialCanvas: makeCanvas(), followCanvas: makeCanvas() };
+	const els = {
+		dialCanvas: makeCanvas(),
+		dialModeLabel: makeEl(),
+		dialHint: makeEl(),
+		dialModeSwitch: makeEl()
+	};
 	const sandbox = { $, Math, app: { paused: false } };
 	function $(id) {
-		assert.ok(id in dials, 'unexpected id: ' + id);
-		return dials[id];
+		assert.ok(id in els, 'unexpected id: ' + id);
+		return els[id];
 	}
 	vm.createContext(sandbox);
 	for (const file of ['match.js', 'match-controls.js']) vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox);
 	vm.runInContext("matchScene.hidden = 'speed'; matchScene.angle = 0; matchScene.speed = 40; matchScene.target = [40, 0]; applyVelocity(matchScene);", sandbox);
 	sandbox.bindDial();
-	sandbox.bindFollowDial();
+	els.dialModeSwitch.addEventListener('click', () => sandbox.setDialMode(sandbox.runDial()));
+	sandbox.runDial = () => vm.runInContext("controlState.dial === 'follow' ? 'polar' : 'follow'", sandbox);
+	sandbox.setDialMode('follow');
 	return {
+		els,
 		run: code => vm.runInContext(code, sandbox),
-		fire: (name, x, y, extra) => dials.dialCanvas.fire(name, x, y, extra),
-		fireFollow: (name, x, y, extra) => dials.followCanvas.fire(name, x, y, extra)
+		fire: (name, x, y, extra) => els.dialCanvas.fire(name, x, y, extra),
+		toggleMode: () => els.dialModeSwitch.listeners.click()
 	};
 }
+
+test('defaults enable Adaptive time, disable Auto precision, use Direct follow, and switch via symbol button', () => {
+	const c = controls();
+	assert.equal(c.run('controlState.autoPrecision'), false);
+	assert.equal(c.run('controlState.adaptiveTime'), true);
+	assert.equal(c.run('controlState.dial'), 'follow');
+	assert.equal(c.els.dialModeLabel.textContent, 'Direct follow');
+	c.toggleMode();
+	assert.equal(c.run('controlState.dial'), 'polar');
+	assert.equal(c.els.dialModeLabel.textContent, 'Polar drag');
+	assert.match(c.els.dialModeSwitch.title, /Direct follow/);
+	c.toggleMode();
+	assert.equal(c.run('controlState.dial'), 'follow');
+
+	const html = fs.readFileSync('index.html', 'utf8');
+	assert.match(html, /<input id="autoPrecision" type="checkbox">/);
+	assert.match(html, /<input id="adaptiveTime" type="checkbox" checked>/);
+	assert.match(html, /id="dialModeSwitch"[^>]*>⇄<\/button>/);
+	assert.doesNotMatch(html, /followCanvas/);
+});
 
 test('one vector controls angle and speed, clamps length, and retains direction at centre', () => {
 	const c = controls();
@@ -57,6 +95,7 @@ test('one vector controls angle and speed, clamps length, and retains direction 
 
 test('Polar drag places on click away, never jumps on grab, and tracks true pointer angle across chords', () => {
 	const c = controls();
+	c.run("setDialMode('polar')");
 	c.fire('pointerdown', 100, 139);
 	assert.equal(c.run('matchScene.speed'), 35);
 	assert.ok(Math.abs(c.run('matchScene.angle') - Math.PI / 2) < 1e-10);
@@ -66,7 +105,7 @@ test('Polar drag places on click away, never jumps on grab, and tracks true poin
 	assert.equal(c.run('matchScene.angle'), before);
 	c.fire('pointerup', 102, 139);
 
-	c.run("matchScene.hidden = 'direction'; controlState.autoPrecision = false; setMatchPolar(0, 40)");
+	c.run("matchScene.hidden = 'direction'; setMatchPolar(0, 40)");
 	c.fire('pointerdown', 178, 100);
 	for (let step = 1; step <= 40; step++) {
 		c.fire('pointermove', 178 - 78 * step / 40, 100 + 78 * step / 40);
@@ -74,34 +113,85 @@ test('Polar drag places on click away, never jumps on grab, and tracks true poin
 	assert.ok(Math.abs(c.run('matchScene.angle') - Math.PI / 2) < 1e-10);
 });
 
-test('Polar drag auto precision slows near-target rotation without freezing and can be disabled', () => {
+test('Polar drag never reverts direction when pointer crosses or grazes centre, while preserving 360 orbits', () => {
 	const c = controls();
+	c.run("setDialMode('polar'); matchScene.hidden = 'direction'; setMatchPolar(0, 40)");
+	c.fire('pointerdown', 178, 100);
+	c.fire('pointermove', 60, 100);
+	assert.equal(c.run('matchScene.angle'), 0);
+	c.fire('pointerup', 60, 100);
+
+	c.fire('pointerdown', 178, 100);
+	for (let step = 1; step <= 9; step++) {
+		c.fire('pointermove', 178 - 156 * step / 9, 100);
+	}
+	assert.equal(c.run('matchScene.angle'), 0);
+	c.fire('pointerup', 22, 100);
+
+	c.run('setMatchPolar(0, 40)');
+	c.fire('pointerdown', 178, 106);
+	for (let step = 1; step <= 15; step++) {
+		c.fire('pointermove', 178 - 156 * step / 15, 106);
+	}
+	const grazed = c.run('Math.min(matchScene.angle, Math.PI * 2 - matchScene.angle)');
+	assert.ok(grazed < Math.PI / 5, 'expected gentle deflection near centre, got ' + grazed);
+	c.fire('pointerup', 22, 106);
+
+	c.run('setMatchPolar(0, 40)');
+	c.fire('pointerdown', 99, 100);
+	assert.equal(c.run('matchScene.angle'), 0);
+	c.fire('pointerup', 99, 100);
+
+	c.run('setMatchPolar(0, 40)');
+	c.fire('pointerdown', 160, 100);
+	for (let step = 1; step <= 48; step++) {
+		const a = 2 * Math.PI * step / 48;
+		c.fire('pointermove', 100 + 60 * Math.cos(a), 100 + 60 * Math.sin(a));
+	}
+	const fullOrbitErr = c.run('Math.min(matchScene.angle, Math.PI * 2 - matchScene.angle)');
+	assert.ok(fullOrbitErr < 1e-10);
+});
+
+test('Polar drag tracks 1:1 by default and slows near-target rotation when Auto precision is enabled', () => {
+	const c = controls();
+	c.run("setDialMode('polar')");
 	assert.equal(c.run('precisionGain(12)'), 1);
 	assert.equal(c.run('precisionGain(0)'), 0.14);
 	c.fire('pointerdown', 100 + 40 / 70 * 78, 100);
 	c.fire('pointermove', 100 + 40 / 70 * 78, 110);
-	const precise = c.run('matchScene.upperVel[1]');
-	assert.ok(precise > 0.8 && precise < 1.6);
+	const direct = c.run('matchScene.upperVel[1]');
 	c.fire('pointerup', 100 + 40 / 70 * 78, 110);
-	c.run('controlState.autoPrecision = false; setMatchVector(40, 0)');
+
+	c.run('controlState.autoPrecision = true; setMatchVector(40, 0)');
 	c.fire('pointerdown', 100 + 40 / 70 * 78, 100);
 	c.fire('pointermove', 100 + 40 / 70 * 78, 110);
-	assert.ok(c.run('matchScene.upperVel[1]') > precise * 6);
+	const precise = c.run('matchScene.upperVel[1]');
+	assert.ok(precise > 0.8 && precise < 1.6);
+	assert.ok(direct > precise * 6);
 });
 
-test('Direct follow glides smoothly to actual pointer direction near target and holds on release', () => {
+test('Direct follow tracks 1:1 by default and glides smoothly with Shift or Auto precision, holding on release', () => {
 	const c = controls();
-	c.run("matchScene.hidden = 'direction'; matchScene.target = [40, 0]; setMatchPolar(0.05, 40)");
-	c.fireFollow('pointerdown', 178, 100);
+	c.run("matchScene.hidden = 'direction'; matchScene.target = [40, 0]; setMatchPolar(0.5, 40)");
+	c.fire('pointerdown', 178, 100);
+	assert.equal(c.run('matchScene.angle'), 0);
+	c.fire('pointerup', 178, 100);
+
+	c.run('setMatchPolar(0.05, 40)');
+	c.fire('pointerdown', 178, 100, { shiftKey: true });
 	assert.ok(Math.abs(c.run('matchScene.angle') - 0.05) < 1e-10);
 	c.run('stepFollowDial(0.2)');
-	const mid = c.run('matchScene.angle');
-	assert.ok(mid > 0 && mid < 0.05);
-	c.fireFollow('pointerup', 178, 100);
+	const shiftMid = c.run('matchScene.angle');
+	assert.ok(shiftMid > 0 && shiftMid < 0.05);
+	c.fire('pointerup', 178, 100);
 	c.run('stepFollowDial(1)');
-	assert.equal(c.run('matchScene.angle'), mid);
+	assert.equal(c.run('matchScene.angle'), shiftMid);
 
-	c.fireFollow('pointerdown', 178, 100);
+	c.run('controlState.autoPrecision = true; setMatchPolar(0.05, 40)');
+	c.fire('pointerdown', 178, 100);
+	c.run('stepFollowDial(0.2)');
+	const autoMid = c.run('matchScene.angle');
+	assert.ok(autoMid > 0 && autoMid < 0.05);
 	for (let i = 0; i < 10; i++) c.run('stepFollowDial(0.2)');
 	assert.ok(c.run('driftSpeed(matchScene)') < 1e-6);
 });
@@ -123,11 +213,10 @@ test('Adaptive time equalizes radar visual speed near alignment and restores ful
 
 test('arrow keys adjust both vector axes and Shift retains fine control', () => {
 	const c = controls();
-	c.run('controlState.autoPrecision = false');
 	let prevented = false;
 	c.fire('keydown', 0, 0, { key: 'ArrowRight', preventDefault() { prevented = true; } });
 	assert.equal(prevented, true);
 	assert.equal(c.run('matchScene.speed'), 41);
-	c.fireFollow('keydown', 0, 0, { key: 'ArrowDown', shiftKey: true, preventDefault() {} });
+	c.fire('keydown', 0, 0, { key: 'ArrowDown', shiftKey: true, preventDefault() {} });
 	assert.ok(Math.abs(c.run('matchScene.upperVel[1]') - 0.1) < 1e-10);
 });
