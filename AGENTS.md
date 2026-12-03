@@ -122,8 +122,8 @@ getObj().data().action()
 
 ## current workstream
 
-phase 2 done: compact gamma interface + phase-matching scene. next is 3.0 save/restore PNG.
-validate with `node --test tests/phase1.test.js tests/phase2.test.js tests/boot.test.js` and a manual pass (see archive/2.0-worklog.md).
+2.1 match controls done (hidden/assist variants switchable for play-testing). next: pick defaults from play, then 3.0 save/restore PNG.
+validate with `node --test tests/phase1.test.js tests/phase2.test.js tests/boot.test.js` and the manual pass in 2.1-plan.md.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 
@@ -140,5 +140,6 @@ if something is not clear or you have better idea than draft - ask user with few
 - renderer.js — owns compositing, depth dimming and animation. edit for drawing and timing.
 - editor.js — owns tile painting and editor interactions. edit for brush tools.
 - ui.js — owns layer controls and motion vectors. edit for layer table behavior.
-- match.js — owns phase-2 phase-matching scene, correlation, and matching controls. edit for match scene and drift UI.
+- match.js — owns phase-match scene state, tiles, correlation/drift math, scene actions and drawing. edit for puzzle rules.
+- match-controls.js — owns match control panel: dial, speed, meters, phase scope, assist variants. edit for control feel and indicators.
 - style.css — owns visual design and responsive layout. edit for styling.
