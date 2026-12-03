@@ -1,5 +1,5 @@
-// owns: phase-2 phase-matching scene, correlation math, and matching controls
-// edit for: match scene generation, correlation, match UI
+// owns: phase-match scene state, tile construction, correlation and drift math, scene drawing
+// edit for: puzzle generation, hidden target rules, scene actions (solve, realign, nudge)
 function seededRandom(seed) {
 	let s = seed >>> 0;
 	return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
@@ -52,25 +52,38 @@ function correlationScore(lower, upper, dx, dy, mask, size) {
 	return count ? 1 - sum / count / 127.5 : 0;
 }
 
-function angleMatch(a, b, tol) {
-	const diff = Math.abs(a - b) % 360;
-	return Math.min(diff, 360 - diff) <= tol;
-}
+function signedWrap(value, size) { return wrap(value + size / 2, size) - size / 2; }
 
-function applyAngle(state, angle) {
-	const s = state.speed;
-	state.upperVel = [Math.round(s * Math.cos(angle)), Math.round(s * Math.sin(angle))];
-}
-
-function applySolve(state) {
-	state.upperVel = state.target.slice();
-	state.ux = state.lx;
-	state.uy = state.ly;
+function applyVelocity(state) {
+	state.upperVel[0] = state.speed * Math.cos(state.angle);
+	state.upperVel[1] = state.speed * Math.sin(state.angle);
 }
 
 function applyRealign(state) {
 	state.ux = state.lx;
 	state.uy = state.ly;
+}
+
+function applySolve(state) {
+	state.angle = Math.atan2(state.target[1], state.target[0]);
+	state.speed = Math.hypot(state.target[0], state.target[1]);
+	applyVelocity(state);
+	applyRealign(state);
+}
+
+function applyNudge(state, dx, dy) {
+	state.ux = wrap(state.ux + dx, state.size);
+	state.uy = wrap(state.uy + dy, state.size);
+}
+
+function relativeOffset(state, out) {
+	out[0] = signedWrap(state.ux - state.lx, state.size);
+	out[1] = signedWrap(state.uy - state.ly, state.size);
+	return out;
+}
+
+function driftSpeed(state) {
+	return Math.hypot(state.target[0] - state.upperVel[0], state.target[1] - state.upperVel[1]);
 }
 
 function advanceMatch(state, elapsed, paused) {
@@ -82,10 +95,26 @@ function advanceMatch(state, elapsed, paused) {
 	state.uy = wrap(state.uy + state.upperVel[1] * elapsed, s);
 }
 
+const MATCH_SPEED = { fixed: 40, min: 10, max: 70, targetMin: 20, targetMax: 60 };
+
+// The start vector is 30-150 degrees off target so a fresh puzzle never begins solved,
+// yet starts aligned so the player sees the word dissolve and knows what to restore.
+function pickPuzzle(state, rng) {
+	const targetAngle = rng() * Math.PI * 2;
+	const hiddenSpeed = state.hidden === 'speed';
+	const targetSpeed = hiddenSpeed ? MATCH_SPEED.targetMin + rng() * (MATCH_SPEED.targetMax - MATCH_SPEED.targetMin) : MATCH_SPEED.fixed;
+	state.target[0] = targetSpeed * Math.cos(targetAngle);
+	state.target[1] = targetSpeed * Math.sin(targetAngle);
+	state.angle = wrap(targetAngle + (rng() < 0.5 ? -1 : 1) * (Math.PI / 6 + rng() * Math.PI * 2 / 3), Math.PI * 2);
+	state.speed = hiddenSpeed ? MATCH_SPEED.min + rng() * (MATCH_SPEED.max - MATCH_SPEED.min) : MATCH_SPEED.fixed;
+	applyVelocity(state);
+	state.lx = state.ly = state.ux = state.uy = 0;
+}
+
 const WORDS = ['FIELD', 'NOISE', 'DRIFT', 'PATTERN', 'TEXTURE', 'MOTION', 'SHAPE', 'GRAIN', 'FLOW', 'WAVE'];
 
 const matchScene = {
-	generated: false, size: 256, speed: 40,
+	generated: false, size: 256, hidden: 'direction', angle: 0, speed: MATCH_SPEED.fixed,
 	word: '', seed: 0, target: [0, 0], upperVel: [0, 0],
 	lx: 0, ly: 0, ux: 0, uy: 0,
 	lower: null, mask: null, upper: null,
@@ -142,38 +171,70 @@ function generateMatch() {
 	const rng = seededRandom(Math.floor(Math.random() * 1e9));
 	const word = WORDS[Math.floor(rng() * WORDS.length)];
 	const seed = Math.floor(rng() * 1e9);
-	const angle = rng() * Math.PI * 2;
-	const mask = wordMask(matchScene.size, word);
-	const tiles = buildMatchTiles(matchScene.size, seed, i => mask[i]);
-	Object.assign(matchScene, {
-		generated: true, word, seed,
-		target: [Math.round(matchScene.speed * Math.cos(angle)), Math.round(matchScene.speed * Math.sin(angle))],
-		upperVel: [0, 0], lx: 0, ly: 0, ux: 0, uy: 0,
-		lower: tiles.lower, mask: tiles.mask, upper: tiles.upper
-	});
-	rebuildMatchCanvases();
-	updateMatchFeedback();
+	pickPuzzle(matchScene, rng);
+	matchScene.generated = true;
+	matchScene.word = word;
+	matchScene.seed = seed;
+	buildSceneTiles();
 }
 
-function setMatchSize(size) {
-	matchScene.size = size;
-	if (!matchScene.generated) return;
-	const mask = wordMask(size, matchScene.word);
-	const tiles = buildMatchTiles(size, matchScene.seed, i => mask[i]);
+function buildSceneTiles() {
+	const mask = wordMask(matchScene.size, matchScene.word);
+	const tiles = buildMatchTiles(matchScene.size, matchScene.seed, i => mask[i]);
 	matchScene.lower = tiles.lower;
 	matchScene.mask = tiles.mask;
 	matchScene.upper = tiles.upper;
 	rebuildMatchCanvases();
-	updateMatchFeedback();
 }
 
-function solveMatch() { applySolve(matchScene); updateMatchFeedback(); }
-function realignMatch() { applyRealign(matchScene); updateMatchFeedback(); }
-function setMatchAngle(angle) { applyAngle(matchScene, angle); updateMatchFeedback(); }
+function ensureMatchScene() { if (!matchScene.generated) generateMatch(); }
+
+function setMatchSize(size) {
+	const s = matchScene;
+	s.size = size;
+	if (!s.generated) return;
+	s.lx = wrap(s.lx, size); s.ly = wrap(s.ly, size);
+	s.ux = wrap(s.ux, size); s.uy = wrap(s.uy, size);
+	buildSceneTiles();
+}
+
+function setMatchHidden(hidden) {
+	matchScene.hidden = hidden;
+	generateMatch();
+}
+
+function setMatchAngle(angle) {
+	matchScene.angle = wrap(angle, Math.PI * 2);
+	applyVelocity(matchScene);
+}
+
+function setMatchSpeed(speed) {
+	if (matchScene.hidden !== 'speed') return;
+	matchScene.speed = Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, speed));
+	applyVelocity(matchScene);
+}
+
+function solveMatch() { applySolve(matchScene); }
+function realignMatch() { applyRealign(matchScene); }
+function nudgeMatch(dx, dy) { applyNudge(matchScene, dx, dy); }
+
+const matchOffsetScratch = [0, 0];
+
+// Fills a caller-owned view so per-frame UI reads allocate nothing.
+function matchReadout(view) {
+	relativeOffset(matchScene, matchOffsetScratch);
+	view.angle = matchScene.angle;
+	view.speed = matchScene.speed;
+	view.drift = driftSpeed(matchScene);
+	view.dx = matchOffsetScratch[0];
+	view.dy = matchOffsetScratch[1];
+	view.size = matchScene.size;
+	view.hidden = matchScene.hidden;
+	return view;
+}
 
 function matchUpdate(elapsed) {
 	advanceMatch(matchScene, elapsed, app.paused);
-	updateMatchFeedback();
 }
 
 function matchRender(ctx, width, height) {
@@ -190,65 +251,7 @@ function matchRender(ctx, width, height) {
 	ctx.restore();
 }
 
-function drawMatchPad() {
-	const canvas = $('matchPad');
-	const ctx = canvas.getContext('2d');
-	ctx.clearRect(0, 0, 58, 58);
-	ctx.strokeStyle = '#45503e';
-	ctx.lineWidth = 1;
-	ctx.beginPath();
-	ctx.moveTo(29, 5); ctx.lineTo(29, 53); ctx.moveTo(5, 29); ctx.lineTo(53, 29);
-	ctx.stroke();
-	const angle = Math.atan2(matchScene.upperVel[1], matchScene.upperVel[0]);
-	const x = 29 + Math.cos(angle) * 23;
-	const y = 29 + Math.sin(angle) * 23;
-	ctx.strokeStyle = '#c6e47b';
-	ctx.fillStyle = '#c6e47b';
-	ctx.lineWidth = 2;
-	ctx.beginPath(); ctx.moveTo(29, 29); ctx.lineTo(x, y); ctx.stroke();
-	ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
-}
-
-function updateMatchFeedback() {
-	const s = matchScene;
-	const size = s.size;
-	const cdx = Math.min((s.ux - s.lx + size) % size, size - (s.ux - s.lx + size) % size);
-	const cdy = Math.min((s.uy - s.ly + size) % size, size - (s.uy - s.ly + size) % size);
-	const dist = Math.hypot(cdx, cdy);
-	const threshold = Math.max(2, size * 0.02);
-	const rel = Math.hypot(s.target[0] - s.upperVel[0], s.target[1] - s.upperVel[1]);
-	$('matchMeter').style.width = Math.round(Math.max(0, Math.min(1, 1 - dist / threshold)) * 100) + '%';
-	$('matchStatus').textContent = dist < threshold && rel < 0.5 ? 'LOCKED' : (dist < threshold ? 'HOLD' : 'DRIFT');
-	drawMatchPad();
-}
-
-function bindMatchPad() {
-	const canvas = $('matchPad');
-	function setAngle(event) {
-		const rect = canvas.getBoundingClientRect();
-		const x = ((event.clientX - rect.left) / rect.width * 58 - 29) / 23;
-		const y = ((event.clientY - rect.top) / rect.height * 58 - 29) / 23;
-		setMatchAngle(Math.atan2(y, x));
-	}
-	canvas.addEventListener('pointerdown', event => { canvas.setPointerCapture(event.pointerId); setAngle(event); });
-	canvas.addEventListener('pointermove', event => { if (canvas.hasPointerCapture(event.pointerId)) setAngle(event); });
-	canvas.addEventListener('keydown', event => {
-		const step = { ArrowLeft: -8, ArrowRight: 8, ArrowUp: -8, ArrowDown: 8 }[event.key];
-		if (!step) return;
-		event.preventDefault();
-		setMatchAngle(Math.atan2(matchScene.upperVel[1], matchScene.upperVel[0]) + step * Math.PI / 180);
-	});
-}
-
-function initMatchUI() {
-	$('matchGenerate').addEventListener('click', generateMatch);
-	$('matchSolve').addEventListener('click', solveMatch);
-	$('matchRealign').addEventListener('click', realignMatch);
-	$('matchSize').addEventListener('change', event => setMatchSize(Number(event.target.value)));
-	bindMatchPad();
-}
-
 if (typeof module !== 'undefined') module.exports = {
-	seededRandom, upperFromLower, makeLower, makeMask, buildMatchTiles,
-	correlationScore, angleMatch, applyAngle, applySolve, applyRealign, advanceMatch
+	seededRandom, upperFromLower, makeLower, makeMask, buildMatchTiles, correlationScore,
+	applyVelocity, applySolve, applyRealign, applyNudge, relativeOffset, driftSpeed, advanceMatch, pickPuzzle, MATCH_SPEED
 };
