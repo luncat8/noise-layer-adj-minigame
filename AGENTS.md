@@ -122,8 +122,8 @@ getObj().data().action()
 
 ## current workstream
 
-2.1 match controls done (hidden/assist variants switchable for play-testing). next: pick defaults from play, then 3.0 save/restore PNG.
-validate with `node --test tests/phase1.test.js tests/phase2.test.js tests/boot.test.js` and the manual pass in 2.1-plan.md.
+2.1 match controls, 3.0 editable PNG save/restore and 3.1 compact JS presets are implemented. Next: play-test hidden/assist variants and choose defaults.
+Validate with `node --test tests/*.test.js`; PNG manual/browser checks and format/API documentation live in archive/3.0-plan.md. Match feel checks remain in 2.1-plan.md.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 
@@ -142,4 +142,8 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui.js — owns layer controls and motion vectors. edit for layer table behavior.
 - match.js — owns phase-match scene state, tiles, correlation/drift math, scene actions and drawing. edit for puzzle rules.
 - match-controls.js — owns match control panel: motion vector, adaptive precision, meters, phase scope, assist variants. edit for control feel and indicators.
+- scene.js — owns versioned scene schema, playground serialization and atomic restoration. edit for saved settings and tile bytes.
+- png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
+- scene-file.js — owns local PNG save/open UI and downloads. edit for file interaction and errors.
+- presets.js — owns compact seeded built-in recipes and picker. edit for preset settings, names and loading.
 - style.css — owns visual design and responsive layout. edit for styling.

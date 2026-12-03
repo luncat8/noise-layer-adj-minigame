@@ -324,3 +324,24 @@ function initMatchControls() {
 	bindScope();
 	bindSteps();
 }
+
+function captureMatchControls() {
+	return { assist: controlState.assist, fine: controlState.fine, autoPrecision: controlState.autoPrecision };
+}
+
+function prepareMatchControls(data) {
+	sceneObject(data);
+	return {
+		assist: sceneChoice(data.assist, ['radar', 'distance']),
+		fine: sceneBoolean(data.fine), autoPrecision: sceneBoolean(data.autoPrecision)
+	};
+}
+
+function restoreMatchControls(prepared) {
+	Object.assign(controlState, prepared);
+	controlState.trailHead = controlState.trailClock = 0;
+	clearTrail();
+	$('autoPrecision').checked = prepared.autoPrecision;
+	$('assistSwitch').querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.assist === prepared.assist));
+	setFine(prepared.fine);
+}

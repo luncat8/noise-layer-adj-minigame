@@ -38,10 +38,10 @@ function boot() {
 		querySelectorAll() { return [makeEl('button'), makeEl('button')]; }
 	};
 	byId.artCanvas = makeEl('canvas');
-	const sandbox = { document, window: { addEventListener() {} }, requestAnimationFrame() {}, ResizeObserver: class { observe() {} }, console, Math, Date };
+	const sandbox = { document, window: { addEventListener() {} }, requestAnimationFrame() {}, ResizeObserver: class { observe() {} }, console, Math, Date, btoa, atob };
 	sandbox.globalThis = sandbox;
 	vm.createContext(sandbox);
-	for (const f of ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'match.js', 'match-controls.js', 'main.js']) {
+	for (const f of ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'match.js', 'match-controls.js', 'png.js', 'scene.js', 'scene-file.js', 'presets.js', 'main.js']) {
 		vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f });
 	}
 	return sandbox;
@@ -61,4 +61,96 @@ test('boot, playground render, match generate+render, and mode switch run clean'
 	sandbox.setMode('playground');
 	assert.equal(panel('matchPanel').hidden, true);
 	sandbox.renderFrame(64);
+});
+
+test('scene API round-trips settings and match bytes, rejects invalid data atomically', () => {
+	const sandbox = boot();
+	vm.runInContext(`
+		app.paused = true;
+		app.depth = 0.37;
+		app.layers[0].visible = false;
+		app.layers[1].distribution = 'brown';
+		app.layers[1].color = 'rgb';
+		app.layers[1].holeSize = 64;
+		app.layers[2].x = -12.375;
+		app.layers[2].vy = -24.25;
+	`, sandbox);
+	const initial = sandbox.captureScene();
+	sandbox.restoreScene(initial);
+	assert.deepEqual(sandbox.captureScene(), initial);
+	for (const size of [128, 256, 512]) {
+		sandbox.setMode('match');
+		sandbox.setMatchSize(size);
+		sandbox.setMatchHidden('speed');
+		sandbox.nudgeMatch(17.25, -3.5);
+		sandbox.setFine(true);
+		sandbox.setAssist('distance');
+		const before = sandbox.captureScene();
+		sandbox.restoreScene(before);
+		assert.deepEqual(sandbox.captureScene(), before);
+	}
+	const before = sandbox.captureScene();
+	const mutations = [
+		data => { data.version = 2; },
+		data => { data.mode = 'unknown'; },
+		data => { data.depth = NaN; },
+		data => { data.paused = 'yes'; },
+		data => { data.layers.pop(); },
+		data => { data.layers[0].pixels = 'AAAA'; },
+		data => { data.layers[3].distribution = 'invalid'; },
+		data => { data.layers[3].vx = Infinity; },
+		data => { data.match.size = 8192; },
+		data => { data.match.target = [0]; },
+		data => { data.match.upperVel = [0, 0]; },
+		data => { data.match.mask = btoa('x'.repeat(data.match.size ** 2)); },
+		data => { data.controls.assist = 'invalid'; },
+		data => { data.controls.fine = 1; }
+	];
+	for (const mutate of mutations) {
+		const data = structuredClone(before);
+		mutate(data);
+		assert.throws(() => sandbox.restoreScene(data));
+		assert.deepEqual(sandbox.captureScene(), before);
+	}
+});
+
+test('all built-in recipes prepare deterministically, load atomically and preserve the other mode', () => {
+	const sandbox = boot();
+	const { BUILTIN_PRESETS } = require('../presets.js');
+	assert.equal(new Set(BUILTIN_PRESETS.map(preset => preset.id)).size, BUILTIN_PRESETS.length);
+	vm.runInContext('app.paused = true', sandbox);
+	for (const recipe of BUILTIN_PRESETS) {
+		const before = sandbox.captureScene();
+		const built = sandbox.buildPresetScene(recipe.id);
+		assert.deepEqual(built, sandbox.buildPresetScene(recipe.id));
+		assert.deepEqual(sandbox.captureScene(), before);
+		sandbox.loadBuiltinPreset(recipe.id);
+		const after = sandbox.captureScene();
+		assert.equal(after.mode, recipe.mode);
+		assert.equal(after.paused, before.paused);
+		if (recipe.mode === 'playground') {
+			assert.deepEqual(after.match, before.match);
+			assert.deepEqual(after.controls, before.controls);
+			assert.equal(after.depth, recipe.depth);
+			for (let index = 0; index < after.layers.length; index++) {
+				const layer = after.layers[index];
+				const offset = recipe.offsets ? recipe.offsets[index] : [0, 0];
+				assert.equal(layer.visible, true);
+				assert.deepEqual([layer.x, layer.y], offset);
+				assert.deepEqual([layer.vx, layer.vy], recipe.vectors[index]);
+			}
+		} else {
+			assert.deepEqual(after.layers, before.layers);
+			assert.equal(after.depth, before.depth);
+			assert.equal(after.match.word, recipe.word);
+			assert.equal(after.match.hidden, recipe.hidden);
+			assert.equal(after.controls.assist, recipe.assist);
+		}
+	}
+	const before = sandbox.captureScene();
+	assert.throws(() => sandbox.loadBuiltinPreset('missing'), /Unknown/);
+	assert.deepEqual(sandbox.captureScene(), before);
+	vm.runInContext('app.paused = false', sandbox);
+	sandbox.loadBuiltinPreset(BUILTIN_PRESETS[0].id);
+	assert.equal(sandbox.captureScene().paused, false);
 });

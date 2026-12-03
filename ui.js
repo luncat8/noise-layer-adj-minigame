@@ -46,6 +46,11 @@ function buildLayerRow(layer) {
 	const row = document.createElement('div');
 	row.className = 'layer-row';
 	row.innerHTML = '<div class="layer-name"><input class="visibility" type="checkbox" checked aria-label="Show layer ' + (layer.index + 1) + '"><span class="layer-number">' + String(layer.index + 1).padStart(2, '0') + '</span></div><select class="distribution" aria-label="Layer ' + (layer.index + 1) + ' texture"><option value="white">White</option><option value="brown">Brown</option></select><select class="color-mode" aria-label="Layer ' + (layer.index + 1) + ' color"><option value="gray">Grey</option><option value="rgb">RGB</option></select><div class="hole-control"><select aria-label="Layer ' + (layer.index + 1) + ' hole size"><option value="8">8</option><option value="16">16</option><option value="32" selected>32</option><option value="64">64</option><option value="128">128</option></select></div><div class="vector-control"><canvas class="vector-pad" width="58" height="58" tabindex="0" role="img"></canvas><div class="vector-label"></div></div><button class="edit-button" type="button">Edit ↗</button>';
+	row.querySelector('.visibility').checked = layer.visible;
+	row.classList.toggle('is-hidden', !layer.visible);
+	row.querySelector('.distribution').value = layer.distribution;
+	row.querySelector('.color-mode').value = layer.color;
+	row.querySelector('.hole-control select').value = layer.holeSize;
 	row.querySelector('.visibility').addEventListener('change', event => { layer.visible = event.target.checked; row.classList.toggle('is-hidden', !layer.visible); });
 	function changeTexture() {
 		layer.distribution = row.querySelector('.distribution').value;
@@ -71,10 +76,14 @@ function initControls() {
 		$('depthValue').textContent = event.target.value + '%';
 		for (const layer of app.layers) refreshLayer(layer);
 	});
-	$('pauseButton').addEventListener('click', event => {
+	$('pauseButton').addEventListener('click', () => {
 		app.paused = !app.paused;
-		event.currentTarget.textContent = app.paused ? '▶' : 'Ⅱ';
-		event.currentTarget.setAttribute('aria-label', app.paused ? 'Play animation' : 'Pause animation');
+		syncPauseControl();
 	});
 	$('resetButton').addEventListener('click', resetComposition);
+}
+
+function syncPauseControl() {
+	$('pauseButton').textContent = app.paused ? '▶' : 'Ⅱ';
+	$('pauseButton').setAttribute('aria-label', app.paused ? 'Play animation' : 'Pause animation');
 }

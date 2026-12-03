@@ -33,17 +33,17 @@ function noisePixels(size, distribution, color, random = Math.random) {
 	return pixels;
 }
 
-function generateTile(layer) {
+function generateTile(layer, random = Math.random) {
 	const size = layer.canvas.width;
 	const ctx = layer.canvas.getContext('2d');
 	const image = ctx.createImageData(size, size);
-	image.data.set(noisePixels(size, layer.distribution, layer.color));
+	image.data.set(noisePixels(size, layer.distribution, layer.color, random));
 	ctx.putImageData(image, 0, 0);
 	ctx.save();
 	ctx.globalCompositeOperation = 'destination-out';
 	for (let y = 0; y < size; y += layer.holeSize) {
 		for (let x = 0; x < size; x += layer.holeSize) {
-			if (Math.random() >= 0.5) continue;
+			if (random() >= 0.5) continue;
 			ctx.beginPath();
 			ctx.roundRect(x, y, layer.holeSize, layer.holeSize, Math.min(2, layer.holeSize / 4));
 			ctx.fill();

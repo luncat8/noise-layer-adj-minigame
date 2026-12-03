@@ -17,6 +17,19 @@
 			</div>
 		</header>
 
+		<div class="scene-files" role="group" aria-label="Scene files">
+			<button id="savePNG" class="outline-button" type="button" title="Save a still PNG containing both editable scenes">Save PNG</button>
+			<button id="openPNG" class="outline-button" type="button">Open PNG</button>
+			<input id="scenePNGInput" type="file" accept="image/png,.png" hidden>
+			<p id="sceneFileStatus" role="status" aria-live="polite">A still image outside Noise / Field. An editable scene when reopened here.</p>
+		</div>
+
+		<div class="preset-bar" role="group" aria-label="Built-in presets">
+			<label for="presetSelect">Preset</label>
+			<select id="presetSelect" aria-describedby="presetHint"><option value="" disabled selected>Choose a preset…</option></select>
+			<p id="presetHint" role="status" aria-live="polite"></p>
+		</div>
+
 		<section class="stage" aria-label="Animated noise artwork">
 			<canvas id="artCanvas" aria-label="Animated layered noise artwork"></canvas>
 			<button id="pauseButton" class="pause-button" type="button" aria-label="Pause animation">Ⅱ</button>
@@ -104,6 +117,10 @@
 	<script src="ui.js"></script>
 	<script src="match.js"></script>
 	<script src="match-controls.js"></script>
+	<script src="png.js"></script>
+	<script src="scene.js"></script>
+	<script src="scene-file.js"></script>
+	<script src="presets.js"></script>
 	<script src="main.js"></script>
 </body>
 </html>

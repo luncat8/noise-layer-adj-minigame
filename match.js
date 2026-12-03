@@ -155,16 +155,16 @@ function putPixels(canvas, pixels) {
 	ctx.putImageData(image, 0, 0);
 }
 
-function rebuildMatchCanvases() {
-	const size = matchScene.size;
+function rebuildMatchCanvases(state = matchScene) {
+	const size = state.size;
 	const lower = document.createElement('canvas');
 	lower.width = lower.height = size;
-	putPixels(lower, matchScene.lower);
+	putPixels(lower, state.lower);
 	const upper = document.createElement('canvas');
 	upper.width = upper.height = size;
-	putPixels(upper, matchScene.upper);
-	matchScene.lowerPattern = app.context.createPattern(lower, 'repeat');
-	matchScene.upperPattern = app.context.createPattern(upper, 'repeat');
+	putPixels(upper, state.upper);
+	state.lowerPattern = app.context.createPattern(lower, 'repeat');
+	state.upperPattern = app.context.createPattern(upper, 'repeat');
 }
 
 function generateMatch() {
@@ -246,6 +246,58 @@ function matchRender(ctx, width, height) {
 	ctx.fillStyle = matchScene.upperPattern;
 	ctx.fillRect(-matchScene.ux, -matchScene.uy, width, height);
 	ctx.restore();
+}
+
+function captureMatchScene(source = matchScene) {
+	const state = { ...source, target: source.target.slice(), upperVel: source.upperVel.slice() };
+	delete state.lowerPattern;
+	delete state.upperPattern;
+	for (const key of ['lower', 'upper', 'mask']) state[key] = source.generated ? encodeSceneBytes(source[key]) : null;
+	return state;
+}
+
+function createMatchPreset(recipe) {
+	const state = {
+		generated: true, size: recipe.size, hidden: recipe.hidden, word: recipe.word,
+		seed: recipe.seed, target: [0, 0], upperVel: [0, 0]
+	};
+	pickPuzzle(state, seededRandom(recipe.seed));
+	const mask = wordMask(state.size, state.word);
+	Object.assign(state, buildMatchTiles(state.size, state.seed, i => mask[i]));
+	return captureMatchScene(state);
+}
+
+function prepareMatchScene(data) {
+	sceneObject(data);
+	const state = {
+		generated: sceneBoolean(data.generated), size: sceneChoice(data.size, [128, 256, 512]),
+		hidden: sceneChoice(data.hidden, ['direction', 'speed']),
+		angle: sceneNumber(data.angle, -Math.PI * 2, Math.PI * 2), speed: sceneNumber(data.speed, 10, 70),
+		seed: sceneNumber(data.seed, 0, 0xffffffff), word: data.word,
+		lowerPattern: null, upperPattern: null
+	};
+	if (!Number.isInteger(state.seed) || typeof state.word !== 'string' || state.word.length > 32) throw Error('Invalid match puzzle.');
+	for (const key of ['lx', 'ly', 'ux', 'uy']) state[key] = sceneNumber(data[key], 0, state.size);
+	for (const key of ['target', 'upperVel']) {
+		if (!Array.isArray(data[key]) || data[key].length !== 2) throw Error('Invalid match vector.');
+		state[key] = data[key].map(value => sceneNumber(value, -70, 70));
+	}
+	for (const key of ['lower', 'upper', 'mask']) state[key] = state.generated ? decodeSceneBytes(data[key], state.size * state.size) : null;
+	if (!state.generated) return state;
+	if (state.mask.some(value => value > 1)) throw Error('Invalid match mask.');
+	const speed = Math.hypot(...state.target);
+	if (speed < 20 - 1e-9 || speed > 60 + 1e-9 ||
+		Math.abs(state.upperVel[0] - state.speed * Math.cos(state.angle)) > 1e-9 ||
+		Math.abs(state.upperVel[1] - state.speed * Math.sin(state.angle)) > 1e-9 ||
+		(state.hidden === 'direction' && (Math.abs(speed - 40) > 1e-9 || Math.abs(state.speed - 40) > 1e-9))) throw Error('Inconsistent match velocity.');
+	rebuildMatchCanvases(state);
+	return state;
+}
+
+function restoreMatchScene(prepared) {
+	Object.assign(matchScene, prepared);
+	$('matchSize').value = matchScene.size;
+	$('hiddenSwitch').querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.hidden === matchScene.hidden));
 }
 
 if (typeof module !== 'undefined') module.exports = {

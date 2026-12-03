@@ -35,6 +35,8 @@ function setMode(mode) {
 initControls();
 initEditor();
 initMatchControls();
+initSceneFiles();
+initPresets();
 resetComposition();
 resizeArtwork();
 new ResizeObserver(resizeArtwork).observe(app.canvas);
