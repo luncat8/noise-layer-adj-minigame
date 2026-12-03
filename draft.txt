@@ -18,6 +18,7 @@ add noise texture generators:  white noise, brown and other distribution select 
 
 default preset:  white noise greyscale texture with white noise square alpha holes (selectable holes size, default 32x32)
 
+
 ### layout
 
 i suggest 4 layers each has row with controls like a table to easy edit on one screen. and similar settings near in columns
@@ -31,13 +32,31 @@ i recommend for this phase choose white noise textures
 
 these variants may help restrict area and make something useful because task looks not easy
 
+### hidden symbols
+
 add text that is visibility somehow proportional to match speed textures to some randomly generated angle. e.g. angle is 12, current is 35 - not visible, 12/20 - barely visible  noisy text. think about interesting forming text by textures. temporal phase matching sounds like idea.
 
 text should be formed with textures itself, or visible in holes of pixels in precise time or something similar that work by phase matching
 
+in hidden text game mode
+
+make good direction/speed adjustment control gui. think how user behave to solve it. and maybe more responsive and wide range indicator or 2 indicators. because now lost aligment almost impossible to restore again
+
 button to generate scene (good preset) and button to solve
 minimal html css js
 
+#### possible variants
+
+good to implement all.
+
+- speed and/or phase match of 2 layers 
+- split existing text in layers, it diverge, and occasionally may build up text again (being on different layers): in this mode need indication of angle and phase
+- invent new
+- don't forget - we also can make animated noise not only x-y movement but change pixels
+
+## phase 3 - support noise animation in time dimension (not only xy-moving)
+
+## gui
 
 settings slider size  mod2 , default 256x256, tiled, seamless
 
@@ -46,3 +65,5 @@ save load settings to url to easy share
 
 next
 save load png a. with metadata to restore scene
+
+
