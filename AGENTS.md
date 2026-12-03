@@ -122,7 +122,7 @@ getObj().data().action()
 
 ## current workstream
 
-2.1/2.3 dual match motion circles (`Polar drag` and `Direct follow`) + `Adaptive time`, 3.0 editable PNG save/restore and 3.1 compact JS presets are implemented. Next: play-test `Polar drag` vs `Direct follow` to pick the default motion circle, and choose default hidden/assist variants.
+1.0 layered playground, 2.0–2.4 phase-match scene + controls (`Direct follow` default with `⇄` switch to `Polar drag`, `Auto precision` off, `Adaptive time` on), 3.0 editable PNG save/restore and 3.1 compact JS presets are implemented. Next: choose and specify the next feature plan from `draft.txt` (4.0 temporal noise animation in time dimension, 2.5 binary-hole / split-layer match variants, or 3.2 URL hash sharing).
 Validate with `node --test tests/*.test.js`; PNG manual/browser checks and format/API documentation live in archive/3.0-plan.md. Match feel checks remain in 2.1-plan.md.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
