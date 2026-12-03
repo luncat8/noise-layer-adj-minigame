@@ -5,7 +5,10 @@
 art visual page, good for meditate or game background
 few moving seamless tiled textures. 
 draw with transparency. for good looking make clean antialiased borders of holes.
-in settings slider to fade next texture, so if holes match then deep layer will be faded
+
+
+settings Global depth dimming slider to fade next texture, so if holes match then deep layer will looks faded. should be global, but not per layer. 25% mean 2nd is 25, 3rd is 50, 4th is 75% fade to black. default 10%
+
 
 editor to generate textures with alpha holes and draw with brush color and transparency
 
@@ -13,6 +16,11 @@ set direction and speed for each layer with drag vector arrow. by default 4 laye
 
 add noise texture generators:  white noise, brown and other distribution select or sliders to adjust, greyscale | RGB
 
+default preset:  white noise greyscale texture with white noise square alpha holes (selectable holes size, default 32x32)
+
+### layout
+
+i suggest 4 layers each has row with controls like a table to easy edit on one screen. and similar settings near in columns
 
 ## phase 2
 
