@@ -76,6 +76,9 @@ test('scene API round-trips settings and match bytes, rejects invalid data atomi
 		app.layers[2].vy = -24.25;
 	`, sandbox);
 	const initial = sandbox.captureScene();
+	assert.equal(initial.controls.dial, 'follow');
+	assert.equal(initial.controls.autoPrecision, false);
+	assert.equal(initial.controls.adaptiveTime, true);
 	sandbox.restoreScene(initial);
 	assert.deepEqual(sandbox.captureScene(), initial);
 	for (const size of [128, 256, 512]) {
@@ -83,6 +86,7 @@ test('scene API round-trips settings and match bytes, rejects invalid data atomi
 		sandbox.setMatchSize(size);
 		sandbox.setMatchHidden('speed');
 		sandbox.nudgeMatch(17.25, -3.5);
+		sandbox.setDialMode('polar');
 		sandbox.setFine(true);
 		sandbox.setAssist('distance');
 		const before = sandbox.captureScene();
@@ -92,8 +96,10 @@ test('scene API round-trips settings and match bytes, rejects invalid data atomi
 	const before = sandbox.captureScene();
 	const legacy = structuredClone(before);
 	delete legacy.controls.adaptiveTime;
+	delete legacy.controls.dial;
 	sandbox.restoreScene(legacy);
 	assert.equal(sandbox.captureScene().controls.adaptiveTime, true);
+	assert.equal(sandbox.captureScene().controls.dial, 'follow');
 	sandbox.restoreScene(before);
 	const mutations = [
 		data => { data.version = 2; },
@@ -108,6 +114,7 @@ test('scene API round-trips settings and match bytes, rejects invalid data atomi
 		data => { data.match.target = [0]; },
 		data => { data.match.upperVel = [0, 0]; },
 		data => { data.match.mask = btoa('x'.repeat(data.match.size ** 2)); },
+		data => { data.controls.dial = 'invalid'; },
 		data => { data.controls.assist = 'invalid'; },
 		data => { data.controls.fine = 1; },
 		data => { data.controls.adaptiveTime = 'yes'; }
