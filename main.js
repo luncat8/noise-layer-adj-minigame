@@ -25,29 +25,16 @@ function resetComposition() {
 
 function setMode(mode) {
 	app.mode = mode;
+	document.body.dataset.mode = mode;
 	$('playgroundPanel').hidden = mode !== 'playground';
 	$('matchPanel').hidden = mode !== 'match';
 	document.querySelectorAll('.mode-switch button').forEach(button => button.classList.toggle('active', button.dataset.mode === mode));
-	if (mode === 'match' && !matchScene.generated) generateMatch();
-}
-
-function initControls() {
-	$('depthInput').addEventListener('input', event => {
-		app.depth = Number(event.target.value) / 100;
-		$('depthValue').textContent = event.target.value + '%';
-		for (const layer of app.layers) refreshLayer(layer);
-	});
-	$('pauseButton').addEventListener('click', event => {
-		app.paused = !app.paused;
-		event.currentTarget.textContent = app.paused ? '▶' : 'Ⅱ';
-		event.currentTarget.setAttribute('aria-label', app.paused ? 'Play animation' : 'Pause animation');
-	});
-	$('resetButton').addEventListener('click', resetComposition);
+	if (mode === 'match') ensureMatchScene();
 }
 
 initControls();
 initEditor();
-initMatchUI();
+initMatchControls();
 resetComposition();
 resizeArtwork();
 new ResizeObserver(resizeArtwork).observe(app.canvas);
