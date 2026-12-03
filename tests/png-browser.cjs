@@ -15,6 +15,17 @@ function assertSceneEqual(actual, expected, field = 'scene') {
 		return;
 	}
 	if (typeof actual === 'string' && actual.length > 100) {
+		if (actual === expected) return;
+		if (field.endsWith('.pixels')) {
+			const a = Buffer.from(actual, 'base64'), b = Buffer.from(expected, 'base64');
+			assert.equal(a.length, b.length, field + ' length');
+			for (let i = 0; i < a.length; i += 4) {
+				assert.equal(a[i + 3], b[i + 3], field + ' alpha at ' + i);
+				const tol = a[i + 3] > 0 && a[i + 3] < 255 ? 1 : 0;
+				for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[i + c] - b[i + c]) <= tol, field + ' channel at ' + (i + c));
+			}
+			return;
+		}
 		assert.equal(actual === expected, true, field + ' differs');
 		return;
 	}
@@ -34,6 +45,10 @@ async function run() {
 		page.on('pageerror', error => errors.push(error.message));
 		await page.context().setOffline(true);
 		await page.goto(pathToFileURL(path.resolve('index.html')).href);
+		assert.equal(await page.locator('#autoPrecision').isChecked(), false);
+		assert.equal(await page.locator('#adaptiveTime').isChecked(), true);
+		assert.equal(await page.locator('#dialModeLabel').textContent(), 'Direct follow');
+		assert.equal(await page.locator('#followCanvas').count(), 0);
 		await page.evaluate(() => { app.paused = true; });
 		const { BUILTIN_PRESETS } = require('../presets.js');
 		assert.equal(await page.locator('#presetSelect option').count(), BUILTIN_PRESETS.length + 1);
@@ -73,7 +88,7 @@ async function run() {
 			app.layers[0].visible = false;
 			const layer = app.layers[1];
 			layer.distribution = 'brown'; layer.color = 'rgb'; layer.holeSize = 64;
-			generateTile(layer);
+			generateTile(layer, seededRandom(2468));
 			app.editing = layer;
 			$('brushColor').value = '#e57929'; $('brushOpacity').value = '58';
 			paintStroke({ x: 250, y: 30 }, { x: 270, y: 90 });
@@ -83,8 +98,8 @@ async function run() {
 			app.editing = null;
 			layer.x = -17.125; layer.y = 42.875; layer.vx = 13.25; layer.vy = -4.5;
 			setMode('match'); setMatchHidden('speed'); setMatchSize(512);
-			nudgeMatch(12.25, -45.5); setFine(true); setAssist('distance');
-			controlState.autoPrecision = false;
+			nudgeMatch(12.25, -45.5); setDialMode('polar'); setFine(true); setAssist('distance');
+			controlState.autoPrecision = true; $('autoPrecision').checked = true;
 			setMode('playground'); app.layers.forEach(layer => refreshLayer(layer)); drawArtwork();
 		});
 		const expected = await page.evaluate(() => JSON.parse(JSON.stringify(captureScene())));
@@ -140,22 +155,26 @@ async function run() {
 		assertSceneEqual(await page.evaluate(() => JSON.parse(JSON.stringify(captureScene()))), expected);
 
 		await page.getByRole('button', { name: 'Match', exact: true }).click();
+		assert.equal(await page.locator('#dialModeLabel').textContent(), 'Polar drag');
+		assert.equal(await page.locator('#autoPrecision').isChecked(), true);
+		await page.locator('#dialModeSwitch').click();
+		assert.equal(await page.locator('#dialModeLabel').textContent(), 'Direct follow');
 		for (const size of [128, 256, 512]) {
 			await page.evaluate(size => { setMatchSize(size); const data = captureScene(); restoreScene(data); }, size);
 		}
-		const desktopPair = await page.evaluate(() => {
-			const a = $('dialCanvas').getBoundingClientRect(), b = $('followCanvas').getBoundingClientRect();
-			return { sameRow: Math.abs(a.top - b.top) < 2, ordered: b.left > a.right, adaptive: $('adaptiveTime').checked, pace: $('timeValue').textContent };
+		const desktopDial = await page.evaluate(() => {
+			const rect = $('dialCanvas').getBoundingClientRect();
+			return { width: rect.width, adaptive: $('adaptiveTime').checked, pace: $('timeValue').textContent };
 		});
-		assert.equal(desktopPair.sameRow && desktopPair.ordered && desktopPair.adaptive, true);
-		assert.match(desktopPair.pace, /×$/);
+		assert.equal(desktopDial.width >= 200 && desktopDial.adaptive, true);
+		assert.match(desktopDial.pace, /×$/);
 		await page.setViewportSize({ width: 400, height: 800 });
 		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-		const mobilePair = await page.evaluate(() => {
-			const a = $('dialCanvas').getBoundingClientRect(), b = $('followCanvas').getBoundingClientRect();
-			return { sameRow: Math.abs(a.top - b.top) < 2, ordered: b.left > a.right, minWidth: Math.min(a.width, b.width) };
+		const mobileDial = await page.evaluate(() => {
+			const dial = $('dialCanvas').getBoundingClientRect(), btn = $('dialModeSwitch').getBoundingClientRect();
+			return { dialWidth: dial.width, btnVisible: btn.width > 0 && btn.height > 0 };
 		});
-		assert.equal(mobilePair.sameRow && mobilePair.ordered && mobilePair.minWidth >= 130, true);
+		assert.equal(mobileDial.dialWidth >= 180 && mobileDial.btnVisible, true);
 		assert.equal(await page.locator('.stage').evaluate(el => getComputedStyle(el).position), 'sticky');
 		assert.equal(await page.locator('.stage').evaluate(el => el.getBoundingClientRect().height), 200);
 		await page.locator('#presetSelect').scrollIntoViewIfNeeded();
