@@ -62,26 +62,19 @@
 					<div class="match-option"><label class="global-label" for="matchSize">Tile</label><select id="matchSize"><option value="128">128</option><option value="256" selected>256</option><option value="512">512</option></select></div>
 					<div class="match-option"><span class="global-label">Hidden</span><div class="segmented" id="hiddenSwitch" role="group" aria-label="Hidden target"><button type="button" data-hidden="direction" class="active">Direction</button><button type="button" data-hidden="speed">Direction + speed</button></div></div>
 					<div class="match-option"><span class="global-label">Assist</span><div class="segmented" id="assistSwitch" role="group" aria-label="Phase assist"><button type="button" data-assist="radar" class="active">Radar</button><button type="button" data-assist="distance">Distance only</button></div></div>
-					<label class="precision-toggle" title="Slows motion adjustments as drift approaches zero."><input id="autoPrecision" type="checkbox" checked> Auto precision</label>
+					<label class="precision-toggle" title="Slows motion adjustments as drift approaches zero."><input id="autoPrecision" type="checkbox"> Auto precision</label>
 					<label class="precision-toggle" title="Slows simulation time near alignment so the radar mark moves at an even pace and emerging words are easy to catch."><input id="adaptiveTime" type="checkbox" checked> Adaptive time</label>
 					<button id="fineToggle" class="outline-button fine-toggle" type="button" aria-pressed="false" title="Fine control: 10× slower motion, scope and nudges. Shift does the same while held.">Fine ×0.1</button>
 				</div>
 				<div class="match-controls">
 					<section class="control-card motion-card" aria-label="Speed and direction">
 						<div class="card-label">Motion <output id="motionValue" class="motion-value"></output></div>
-						<div class="dial-pair">
-							<div class="dial-slot">
-								<span class="dial-title">Polar drag</span>
-								<canvas id="dialCanvas" class="control-canvas dial" width="400" height="400" tabindex="0" role="group" aria-label="Polar drag motion vector. Orbit or use arrow keys. Shift for fine control."></canvas>
-								<span class="dial-sub">Orbits smoothly · holds on stop</span>
-							</div>
-							<div class="dial-slot">
-								<span class="dial-title">Direct follow</span>
-								<canvas id="followCanvas" class="control-canvas dial" width="400" height="400" tabindex="0" role="group" aria-label="Direct follow motion vector. Point or hold to steer arrow. Shift for fine control."></canvas>
-								<span class="dial-sub">Glides to pointer · release to hold</span>
-							</div>
+						<div class="dial-mode">
+							<span class="dial-title" id="dialModeLabel">Direct follow</span>
+							<button id="dialModeSwitch" class="dial-switch" type="button" title="Switch to Polar drag" aria-label="Switch motion control to Polar drag">⇄</button>
 						</div>
-						<p class="match-hint motion-help">Angle = direction · length = speed · arrow keys nudge · Shift = fine.</p>
+						<canvas id="dialCanvas" class="control-canvas dial" width="400" height="400" tabindex="0" role="group" aria-label="Direct follow motion vector. Drag or use arrow keys. Shift for fine control."></canvas>
+						<p class="match-hint motion-help" id="dialHint">Points to cursor · Shift = fine glide</p>
 					</section>
 					<section class="control-card readouts" aria-label="Match indicators">
 						<div class="meter-block">
