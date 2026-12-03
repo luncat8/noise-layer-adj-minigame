@@ -134,3 +134,12 @@ if something is not clear or you have better idea than draft - ask user with few
 
 - this file is editable law: a rule that produced a bad outcome gets fixed in place, never worked around.
 - prune dead rules when a plan closes.
+
+## source map
+
+- main.js — owns shared application state, boot and wiring. edit for initialization.
+- noise.js — owns noise distributions and alpha-hole tile generation. edit for texture algorithms.
+- renderer.js — owns compositing, depth dimming and animation. edit for drawing and timing.
+- editor.js — owns tile painting and editor interactions. edit for brush tools.
+- ui.js — owns layer controls and motion vectors. edit for layer table behavior.
+- style.css — owns visual design and responsive layout. edit for styling.

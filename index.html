@@ -1,11 +1,51 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>/title>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="theme-color" content="#111310">
+	<title>Noise / Field</title>
+	<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<canvas id="canv"></canvas>
+	<main class="app-shell">
+		<header class="topbar">
+			<a class="brand" href="#top" aria-label="Noise Field home"><span class="brand-mark">✳</span><span>noise<span class="brand-slash">/</span>field</span></a>
+			<span class="top-note">A STUDY IN RANDOM MOTION</span>
+			<span class="edition">INTERACTIVE CANVAS <span>—</span> 01</span>
+		</header>
+
+		<section class="intro" id="top">
+			<div><div class="eyebrow"><span class="status-dot"></span> GENERATIVE PLAYGROUND <span class="eyebrow-divider">/</span> VOL. 01</div><h1>Find beauty in <em>the noise.</em></h1><p>Layer, move, and shape randomness into a little moment of calm.</p></div>
+			<div class="intro-index"><span>01 — 04</span><small>LAYERS IN MOTION</small></div>
+		</section>
+
+		<section class="stage" aria-label="Animated noise artwork">
+			<canvas id="artCanvas" aria-label="Animated layered noise artwork"></canvas>
+			<div class="stage-top"><span><i></i> LIVE CANVAS</span><span>GENERATIVE COMPOSITION / 001</span></div>
+			<div class="stage-bottom"><span>AN EVER-CHANGING FIELD<br><strong>Take a moment. Stay a while.</strong></span><span class="stage-corner">✳</span></div>
+			<button id="pauseButton" class="pause-button" type="button" aria-label="Pause animation">Ⅱ</button>
+		</section>
+		<div class="stage-caption"><span>FIG. 01 &nbsp; / &nbsp; THE SPACE BETWEEN PATTERNS</span><span>DESIGNED TO DRIFT <span class="caption-star">✳</span></span></div>
+
+		<section class="workspace" aria-labelledby="workspaceTitle">
+			<div class="section-heading"><div><div class="eyebrow muted">THE CONTROL ROOM <span class="eyebrow-divider">/</span> MAKE IT YOURS</div><h2 id="workspaceTitle">Shape the atmosphere<span>.</span></h2><p>Each layer is a world of its own. Adjust the details and see what emerges.</p></div><button id="resetButton" class="outline-button" type="button"><span>↺</span> Reset composition</button></div>
+			<div class="global-bar"><div class="global-title"><span class="global-icon">◐</span><div><strong>Depth dimming</strong><small>Fade deeper layers toward black</small></div></div><div class="global-slider"><input id="depthInput" type="range" min="0" max="50" value="10" aria-label="Depth dimming"><output id="depthValue">10%</output></div><div class="global-hint">GLOBAL SETTING <span>↗</span></div></div>
+			<div class="layers-heading"><div><span class="eyebrow muted">YOUR COMPOSITION</span><h3>Layers <span>04</span></h3></div><div class="layers-hint"><span>↗</span> DRAG THE ARROWS TO SET DIRECTION & SPEED</div></div>
+			<div class="table-wrap"><div class="table-labels"><span>LAYER</span><span>TEXTURE</span><span>COLOR</span><span>HOLE SIZE</span><span>MOTION VECTOR</span><span></span></div><div id="layerList"></div></div>
+			<div class="workspace-foot"><span><span class="status-dot"></span> ALL CHANGES APPEAR LIVE</span><span>TOP LAYER FIRST &nbsp; ↓ &nbsp; DEEPEST LAYER LAST</span></div>
+		</section>
+		<footer><span><span class="brand-mark">✳</span> noise/field</span><span>MADE FOR THE IN-BETWEEN MOMENTS.</span><a href="#top">BACK TO TOP ↑</a></footer>
+	</main>
+	<dialog id="editorDialog" aria-labelledby="editorTitle">
+		<div class="dialog-header"><div><div class="eyebrow muted">TEXTURE STUDIO / <span id="editorLayerLabel">LAYER 01</span></div><h2 id="editorTitle">Make your mark<span>.</span></h2><p>Paint directly onto the seamless tile. Strokes wrap around the edges.</p></div><button id="closeEditor" class="close-button" type="button" aria-label="Close editor">×</button></div>
+		<div class="editor-content"><div class="editor-canvas-wrap"><canvas id="editorCanvas" width="256" height="256" aria-label="Texture editor, paint with pointer"></canvas></div><div class="editor-controls"><div class="control-group"><label>TOOL</label><div class="segmented"><button id="paintTool" class="active" type="button">Paint</button><button id="eraseTool" type="button">Erase</button></div></div><div class="control-group"><label for="brushColor">BRUSH COLOR</label><input id="brushColor" type="color" value="#f2efdc"></div><div class="control-group"><label for="brushSize">BRUSH SIZE <output id="brushSizeValue">24 px</output></label><input id="brushSize" type="range" min="1" max="96" value="24"></div><div class="control-group"><label for="brushOpacity">OPACITY <output id="brushOpacityValue">100%</output></label><input id="brushOpacity" type="range" min="1" max="100" value="100"></div><p class="editor-note">Paint adds color and transparency. Erase reveals the layers underneath.</p><button id="regenerateEditor" class="outline-button" type="button">↻ &nbsp; Regenerate texture</button></div></div>
+		<div class="dialog-footer"><span>YOUR EDITS UPDATE THE CANVAS LIVE</span><button id="doneEditor" class="primary-button" type="button">Done editing &nbsp; ↗</button></div>
+	</dialog>
+	<script src="noise.js"></script>
+	<script src="renderer.js"></script>
+	<script src="editor.js"></script>
+	<script src="ui.js"></script>
+	<script src="main.js"></script>
 </body>
 </html>
