@@ -34,6 +34,7 @@ function renderFrame(time) {
 	if (app.mode === 'match') {
 		matchUpdate(elapsed);
 		matchRender(ctx, width, height);
+		matchControlsFrame(elapsed);
 	} else {
 		for (let i = app.layers.length - 1; i >= 0; i--) {
 			const layer = app.layers[i];
