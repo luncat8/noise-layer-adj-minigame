@@ -1,11 +1,44 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>/title>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Drift — layered noise studio</title>
+	<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<canvas id="canv"></canvas>
+	<main id="studio">
+		<canvas id="stage" aria-label="Animated seamless texture artwork"></canvas>
+		<header class="masthead"><a class="wordmark" href="#">drift<span> / noise studies</span></a><span class="edition">LIVE CANVAS · 01</span></header>
+		<section class="intro"><div class="eyebrow">A LITTLE ORDER. A LITTLE NOISE.</div><h1>Room to drift.</h1><p>Layers in motion. Nothing to get right.</p></section>
+		<div class="stage-tools"><button id="play-toggle" type="button">Pause motion</button><button id="focus-toggle" type="button">Hide studio ↗</button><span id="motion-status" role="status">4 layers · seamless motion</span></div>
+		<button id="focus-return" type="button" hidden>Show studio ↙</button>
+		<aside id="panel" aria-label="Texture studio">
+			<div class="panel-heading"><div><div class="eyebrow">THE STUDIO</div><h2>Make a little space.</h2></div><span class="live-dot" aria-hidden="true"></span></div>
+			<div class="section-label">01 / LAYERS <span>FRONT → BACK</span></div>
+			<div id="layer-list" class="layer-list" aria-label="Select layer"></div>
+			<div class="control-row"><label for="tile-size">Tile size</label><select id="tile-size"><option value="64">64 × 64</option><option value="128">128 × 128</option><option value="256" selected>256 × 256</option><option value="512">512 × 512</option></select></div>
+			<label class="slider-label" for="depth-fade">Global depth dimming <output id="fade-value"></output></label><input id="depth-fade" type="range" min="0" max="100" value="25"><p class="hint">Each deeper layer is darker by this amount, up to 100%. At 25%: 0%, 25%, 50%, 75% dimming. Transparency stays unchanged.</p>
+			<div class="section-label">02 / MATERIAL <span id="selected-name">LAYER 01</span></div>
+			<div class="two-columns"><label>Noise field<select id="noise-kind"><option value="cloud">Soft clouds</option><option value="white">White noise</option><option value="brown">Brown noise</option></select></label><label>Color space<select id="color-mode"><option value="rgb">RGB</option><option value="gray">Grayscale</option></select></label></div>
+			<label class="slider-label" for="hole-amount">Open space <output id="hole-value"></output></label><input id="hole-amount" type="range" min="0" max="85" value="46">
+			<label class="slider-label" for="layer-opacity">Layer opacity <output id="opacity-value"></output></label><input id="layer-opacity" type="range" min="0" max="100" value="100">
+			<button id="regenerate" class="wide-button" type="button">↻ &nbsp; Generate texture</button>
+			<div class="section-label">03 / MOTION <span id="vector-value"></span></div>
+			<div class="motion-row"><canvas id="vector-pad" width="140" height="100" tabindex="0" role="slider" aria-label="Layer motion vector; arrow keys adjust, Home stops" aria-valuemin="0" aria-valuemax="97"></canvas><p class="hint">Drag from the center.<br>Direction is movement.<br>Distance is speed.<br><button id="stop-layer" class="text-button" type="button">Stop this layer</button></p></div>
+			<div class="section-label">04 / TEXTURE BRUSH <span>WRAPS AT EDGES</span></div>
+			<div class="editor-row"><canvas id="tile-editor" width="256" height="256" aria-label="Texture editor; drag to paint on the selected tile"></canvas><div class="brush-tools"><label>Color<input id="brush-color" type="color" value="#e8bda3"></label><label>Mode<select id="brush-mode"><option value="paint">Paint</option><option value="erase">Erase</option></select></label></div></div>
+			<label class="slider-label" for="brush-size">Brush size <output id="brush-size-value">24 px</output></label><input id="brush-size" type="range" min="2" max="100" value="24">
+			<label class="slider-label" for="brush-alpha">Brush opacity <output id="brush-alpha-value">60%</output></label><input id="brush-alpha" type="range" min="1" max="100" value="60">
+			<p class="hint footer-note">Paint a color, or erase a window into the layers below.<br>Material changes or tile resizing replace painted edits.</p>
+		</aside>
+		<footer class="canvas-caption"><span class="live-dot"></span> ENDLESS, BY DESIGN <span class="caption-detail">Procedural textures / your own pace</span></footer>
+	</main>
+	<script src="js/texture.js"></script>
+	<script src="js/scene.js"></script>
+	<script src="js/renderer.js"></script>
+	<script src="js/editor.js"></script>
+	<script src="js/controls.js"></script>
+	<script src="js/main.js"></script>
 </body>
 </html>

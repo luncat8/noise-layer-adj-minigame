@@ -51,8 +51,14 @@ getObj().data().action()
 - relevance is decided from head -12. never read a full file just to learn what it is.
 
 - keep this map updated when ownership changes:
-	main.js — owns boot/wiring only. edit for load order, boot, wiring.
-	ui.js — owns <ui concern>. edit for <ui changes>.
+	js/main.js — owns boot/wiring only. edit for boot and feature wiring.
+	js/texture.js — owns procedural RGBA tiles and wrapping brush stamps. edit for generators and blending.
+	js/scene.js — owns layer model and simulation. edit for defaults, settings and motion.
+	js/renderer.js — owns viewport composition. edit for patterns, global depth dimming and frame timing.
+	js/editor.js — owns texture editor gestures and preview. edit for brush controls.
+	js/controls.js — owns studio settings and motion controls. edit for selection and interaction.
+	style.css — owns responsive studio presentation. edit for layout and visual styling.
+	index.html — owns document and classic script load order. edit for markup and load order.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
 - moves are pure moves: contiguous ranges, snap to enclosing declarations, no behavior change.
@@ -122,13 +128,11 @@ getObj().data().action()
 
 ## current workstream
 
-[rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
-
-e.g. splitting ui.js per plan 0.4: dom_smoke after each move, benches at end only.
-e.g. experiment loader derives scripts from index.html and runs them in one VM context.
-
-if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
-
+Phase 1 design and evidence: archive/1.0-plan.md and archive/1.0-worklog.md.
+Global depth dimming supersedes per-layer hole fade: archive/1.1-plan.md and archive/1.1-worklog.md.
+Explicit RGB-only shading and overlap checks: archive/1.2-plan.md and archive/1.2-worklog.md.
+Next design: plan-2.0.md. Run the paired-noise experiment and legibility gate before implementing puzzle UI.
+Later sharing/export design: plan-3.0.md. Runtime stays offline, classic-script and build-free.
 
 ## housekeeping
 

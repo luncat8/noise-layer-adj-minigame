@@ -1,0 +1,14 @@
+{
+	"name": "drift-noise-studio",
+	"version": "1.0.0",
+	"private": true,
+	"scripts": {
+		"test": "node --test tests/*.test.cjs",
+		"test:browser": "node tests/browser.cjs",
+		"check": "node tests/check.cjs"
+	},
+	"devDependencies": {
+		"@playwright/test": "1.65.2",
+		"@sparticuz/chromium": "158.0.0"
+	}
+}

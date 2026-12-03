@@ -1,0 +1,8 @@
+# Findings and pitfalls
+
+- Classic script top-level names share one lexical scope and can collide with `window[id]`. `tests/check.cjs` checks combined syntax, duplicate IDs and top-level names against HTML IDs. Feature-owned DOM refs stay inside feature creation functions.
+- A periodic sampled field does not require equal first and last pixels: those samples are one pixel apart across the repeat. Compare the boundary difference against normal local variation; lattice-neighbor wrapping produces smooth interpolation through the seam.
+- Global depth dimming scales only RGB bytes on a fresh copy of source tile ImageData; alpha bytes and the editable source remain unchanged. Cache by material revision and dimming to avoid steady-state pixel reads. Test with an overlapping saturated layer, not only isolated tiles: opacity loss reveals the background color, while RGB dimming does not.
+- Equal velocities preserve phase but never fix phase error. A direction-matching puzzle must explicitly define registration; Solve must restore phase as well as velocity.
+- Browser tests use npm-provided Chromium because runtime installation is not required. On minimal Linux, `libnspr4`, `libnss3` and `libnssutil3` can be missing. Extract the package's `al2023.tar.br` with its exported `inflate` function and launch with `LD_LIBRARY_PATH=/tmp/al2023/lib`; never commit extracted binaries. In Chromium 158 the CommonJS entry exposes the class as `.default`.
+- `tests/browser.cjs` writes ignored `.artifacts/` screenshots. Browser checks validate pixels and controls, not subjective visual calm or puzzle legibility.
