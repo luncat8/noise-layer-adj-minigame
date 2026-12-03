@@ -1,23 +1,29 @@
-// owns: phase-match control panel — motion vector, drift/phase meters, phase scope, assist variants
-// edit for: control feel, indicator scales, status hints, hidden/assist switches
+// owns: phase-match control panel — dual motion circles, adaptive time, meters, phase scope, assist variants
+// edit for: control feel, near-target precision, indicator scales, status hints, hidden/assist switches
 const DEG = Math.PI / 180;
-const DIAL = { c: 100, r: 78 };
+const DIAL = { c: 100, r: 78, hub: 8, grab: 18 };
 const SCOPE = { c: 100, r: 88, k: 0.5, rings: [1, 4, 16, 64], labels: ['1px', '4', '16', '64'] };
+const TIME_SCALE = { min: 0.05, span: 24 };
 const LOCK = { drift: 0.25, dist: 1, close: 3 };
 const TRAIL = { length: 90, step: 0.05 };
+const AIM_DASH = [3, 3];
+const SOLID_DASH = [];
 const STATUS = {
 	locked: ['LOCKED', 'Locked. The word holds while drift stays at zero.'],
 	matched: ['MATCHED', 'Drift is matched but the layers are apart. Drag the scope toward its centre, or press Re-align.'],
 	hold: ['HOLD', 'Aligned for now, but still drifting. Fine-tune until drift reads zero.'],
-	close: ['CLOSE', 'Close. Drag the arrow with Auto precision or hold Shift to bring drift to zero.'],
-	drift: ['DRIFT', 'Drag the motion arrow. Lower drift means closer; then bring the phase back to centre.']
+	close: ['CLOSE', 'Close. Use Polar drag or Direct follow (or hold Shift) to bring drift to zero.'],
+	drift: ['DRIFT', 'Aim a motion arrow. Lower drift means closer; then bring the phase back to centre.']
 };
 
 const matchView = { angle: 0, speed: 0, drift: 0, dx: 0, dy: 0, size: 256, hidden: 'direction' };
+const followTargetScratch = [0, 0];
+const polarPointer = { active: false, x: 0, y: 0 };
+const followPointer = { active: false, shift: false, x: 0, y: 0 };
 const controlState = {
-	assist: 'radar', fine: false, autoPrecision: true,
-	drawnAngle: NaN, drawnSpeed: NaN, drawnHidden: '',
-	driftQ: -1, phaseQ: -1, driftFillQ: -1, phaseFillQ: -1, status: '',
+	assist: 'radar', fine: false, autoPrecision: true, adaptiveTime: true,
+	drawnAngle: NaN, drawnSpeed: NaN, drawnHidden: '', drawnLocked: false, dialDirty: true,
+	driftQ: -1, phaseQ: -1, timeQ: -1, driftFillQ: -1, phaseFillQ: -1, status: '',
 	trail: new Float32Array(TRAIL.length * 2), trailHead: 0, trailCount: 0, trailClock: 0
 };
 
@@ -39,11 +45,22 @@ function canvasPoint(canvas, event, out) {
 	return out;
 }
 
-// Drift measures velocity error, not phase: an aligned but fast-drifting layer still needs coarse control.
-function precisionGain(error) { return 0.02 + 0.98 * Math.min(1, Math.max(0, error) / 12) ** 2; }
+// Velocity error drives motion gain; floor 0.14 gives ~7x finer rotation near zero without freezing.
+function precisionGain(error) { return 0.14 + 0.86 * Math.min(1, Math.max(0, error) / 12) ** 2; }
 
 function motionGain(event) {
 	return fineGain(event) * (controlState.autoPrecision ? precisionGain(matchView.drift) : 1);
+}
+
+// Cancels the 1/(k + dist) derivative of scopeRadius so the radar mark moves at an even visual pace near centre.
+function radarTimeScale(dist) {
+	return Math.min(1, Math.max(TIME_SCALE.min, (SCOPE.k + dist) / (SCOPE.k + TIME_SCALE.span)));
+}
+
+function matchTimeScale() {
+	if (!controlState.adaptiveTime) return 1;
+	matchReadout(matchView);
+	return radarTimeScale(Math.hypot(matchView.dx, matchView.dy));
 }
 
 function moveMotion(dx, dy, event) {
@@ -53,8 +70,109 @@ function moveMotion(dx, dy, event) {
 		Math.sin(matchView.angle) * matchView.speed + dy * gain);
 }
 
-function drawDial() {
-	const ctx = $('dialCanvas').getContext('2d');
+function handleDistanceFor(px, py) {
+	const max = matchView.hidden === 'speed' ? MATCH_SPEED.max : MATCH_SPEED.fixed;
+	const radius = matchView.speed / max * DIAL.r;
+	return Math.hypot(px - DIAL.c - Math.cos(matchView.angle) * radius, py - DIAL.c - Math.sin(matchView.angle) * radius);
+}
+
+function placeFromPoint(px, py) {
+	const max = matchView.hidden === 'speed' ? MATCH_SPEED.max : MATCH_SPEED.fixed;
+	setMatchVector((px - DIAL.c) / DIAL.r * max, (py - DIAL.c) / DIAL.r * max);
+}
+
+// Polar deltas keep clockwise orbit and radial speed orthogonal even when precision gain < 1.
+function movePolar(prevX, prevY, nextX, nextY, event) {
+	matchReadout(matchView);
+	const x0 = prevX - DIAL.c, y0 = prevY - DIAL.c;
+	const x1 = nextX - DIAL.c, y1 = nextY - DIAL.c;
+	const r0 = Math.hypot(x0, y0), r1 = Math.hypot(x1, y1);
+	const gain = motionGain(event);
+	const dAngle = r0 >= DIAL.hub && r1 >= DIAL.hub ? Math.atan2(x0 * y1 - y0 * x1, x0 * x1 + y0 * y1) : 0;
+	const dSpeed = (r1 - r0) / DIAL.r * MATCH_SPEED.max;
+	setMatchPolar(matchView.angle + dAngle * gain, matchView.speed + dSpeed * gain);
+}
+
+function followAim(px, py, out) {
+	const dx = px - DIAL.c, dy = py - DIAL.c;
+	const dist = Math.hypot(dx, dy);
+	out[0] = dist >= DIAL.hub ? Math.atan2(dy, dx) : matchView.angle;
+	out[1] = matchView.hidden === 'speed'
+		? Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, dist / DIAL.r * MATCH_SPEED.max))
+		: MATCH_SPEED.fixed;
+	return out;
+}
+
+// Bounded velocity slew lets the arrow always converge to actual pointer direction without blowing past zero drift.
+function stepFollowDial(elapsed) {
+	if (!followPointer.active || elapsed <= 0) return;
+	matchReadout(matchView);
+	followAim(followPointer.x, followPointer.y, followTargetScratch);
+	const fine = controlState.fine || followPointer.shift;
+	if (!fine && (!controlState.autoPrecision || matchView.drift >= 12)) {
+		setMatchPolar(followTargetScratch[0], followTargetScratch[1]);
+		return;
+	}
+	const dAngle = Math.atan2(Math.sin(followTargetScratch[0] - matchView.angle), Math.cos(followTargetScratch[0] - matchView.angle));
+	const dSpeed = followTargetScratch[1] - matchView.speed;
+	const gap = Math.hypot(matchView.speed * dAngle, dSpeed);
+	if (gap < 1e-6) return;
+	const driftRatio = controlState.autoPrecision ? Math.min(1, Math.max(0, matchView.drift) / 12) : 1;
+	const slew = (1.4 + 180 * driftRatio ** 2) * (fine ? 0.2 : 1);
+	const step = Math.min(1, slew * elapsed / gap);
+	setMatchPolar(matchView.angle + dAngle * step, matchView.speed + dSpeed * step);
+}
+
+function drawPointerCue(ctx, mode) {
+	const { c, r } = DIAL;
+	if (mode === 'polar' && polarPointer.active) {
+		const dx = polarPointer.x - c, dy = polarPointer.y - c;
+		if (Math.hypot(dx, dy) < DIAL.hub) return;
+		const angle = Math.atan2(dy, dx), cos = Math.cos(angle), sin = Math.sin(angle);
+		ctx.strokeStyle = '#daefa0';
+		ctx.lineWidth = 2;
+		ctx.beginPath(); ctx.moveTo(c + cos * (r + 1), c + sin * (r + 1)); ctx.lineTo(c + cos * (r + 13), c + sin * (r + 13)); ctx.stroke();
+		return;
+	}
+	if (mode === 'follow' && followPointer.active) {
+		followAim(followPointer.x, followPointer.y, followTargetScratch);
+		const aimRadius = matchView.hidden === 'speed' ? r * followTargetScratch[1] / MATCH_SPEED.max : r;
+		const ax = c + Math.cos(followTargetScratch[0]) * aimRadius;
+		const ay = c + Math.sin(followTargetScratch[0]) * aimRadius;
+		ctx.strokeStyle = 'rgba(218,239,160,0.42)';
+		ctx.lineWidth = 1.5;
+		ctx.setLineDash(AIM_DASH);
+		ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(ax, ay); ctx.stroke();
+		ctx.setLineDash(SOLID_DASH);
+		ctx.beginPath(); ctx.arc(ax, ay, 4.5, 0, Math.PI * 2); ctx.stroke();
+	}
+}
+
+function drawArrow(ctx, c, angle, radius, color) {
+	const cos = Math.cos(angle), sin = Math.sin(angle);
+	const x = c + cos * radius, y = c + sin * radius;
+	ctx.fillStyle = 'rgba(198,228,123,0.14)';
+	ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fill();
+	ctx.fillStyle = '#8c967f';
+	ctx.beginPath(); ctx.arc(c, c, 2.5, 0, Math.PI * 2); ctx.fill();
+	ctx.strokeStyle = color;
+	ctx.fillStyle = color;
+	if (radius > 9) {
+		ctx.lineWidth = 3;
+		ctx.lineCap = 'round';
+		ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(x - cos * 9, y - sin * 9); ctx.stroke();
+	}
+	ctx.beginPath();
+	ctx.moveTo(x, y);
+	ctx.lineTo(x - cos * 14 - sin * 6.5, y - sin * 14 + cos * 6.5);
+	ctx.lineTo(x - cos * 10.2, y - sin * 10.2);
+	ctx.lineTo(x - cos * 14 + sin * 6.5, y - sin * 14 - cos * 6.5);
+	ctx.closePath();
+	ctx.fill();
+}
+
+function drawSingleDial(canvas, mode) {
+	const ctx = canvas.getContext('2d');
 	const { c, r } = DIAL;
 	ctx.setTransform(2, 0, 0, 2, 0, 0);
 	ctx.clearRect(0, 0, 200, 200);
@@ -63,6 +181,11 @@ function drawDial() {
 	ctx.strokeStyle = controlState.fine ? '#c6e47b' : '#46503e';
 	ctx.lineWidth = controlState.fine ? 2 : 1;
 	ctx.stroke();
+	if (matchView.hidden === 'speed') {
+		ctx.strokeStyle = '#2b3226';
+		ctx.lineWidth = 1;
+		ctx.beginPath(); ctx.arc(c, c, r * MATCH_SPEED.fixed / MATCH_SPEED.max, 0, Math.PI * 2); ctx.stroke();
+	}
 	for (let deg = 0; deg < 360; deg += 5) {
 		const major = deg % 45 === 0;
 		const inner = r + (major ? 2 : 6);
@@ -71,16 +194,18 @@ function drawDial() {
 		ctx.lineWidth = major ? 1.5 : 1;
 		ctx.beginPath(); ctx.moveTo(c + cos * inner, c + sin * inner); ctx.lineTo(c + cos * (r + 11), c + sin * (r + 11)); ctx.stroke();
 	}
+	drawPointerCue(ctx, mode);
 	const radius = matchView.hidden === 'speed' ? r * matchView.speed / MATCH_SPEED.max : r;
-	const x = c + Math.cos(matchView.angle) * radius, y = c + Math.sin(matchView.angle) * radius;
-	ctx.strokeStyle = '#c6e47b';
-	ctx.fillStyle = '#c6e47b';
-	ctx.lineWidth = 3;
-	ctx.lineCap = 'round';
-	ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(x, y); ctx.stroke();
-	ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
-	$('motionValue').textContent = (matchView.angle / DEG).toFixed(1) + '° · ' + matchView.speed.toFixed(2) + ' px/s' + (matchView.hidden === 'direction' ? ' · fixed speed' : '');
-	$('dialCanvas').setAttribute('aria-label', 'Motion vector: ' + $('motionValue').textContent + '. Drag or use arrow keys. Shift for fine control.');
+	drawArrow(ctx, c, matchView.angle, radius, matchView.drift < LOCK.drift ? '#daefa0' : '#c6e47b');
+}
+
+function drawDial() {
+	drawSingleDial($('dialCanvas'), 'polar');
+	drawSingleDial($('followCanvas'), 'follow');
+	const summary = (matchView.angle / DEG).toFixed(1) + '° · ' + matchView.speed.toFixed(2) + ' px/s' + (matchView.hidden === 'direction' ? ' · fixed speed' : '');
+	$('motionValue').textContent = summary;
+	$('dialCanvas').setAttribute('aria-label', 'Polar drag motion vector: ' + summary + '. Orbit or use arrow keys. Shift for fine control.');
+	$('followCanvas').setAttribute('aria-label', 'Direct follow motion vector: ' + summary + '. Point or hold to steer arrow. Shift for fine control.');
 }
 
 function drawScopeGrid(ctx, size) {
@@ -166,12 +291,15 @@ function updateMeter(fillId, valueId, fill, value, keyFill, keyValue, digits, un
 
 function updateReadouts() {
 	const v = matchView;
+	const s = controlState;
 	const dist = Math.hypot(v.dx, v.dy);
 	updateMeter('driftFill', 'driftValue', logFill(v.drift, 0.1, 2 * MATCH_SPEED.max), v.drift, 'driftFillQ', 'driftQ', 2, ' px/s');
 	updateMeter('phaseFill', 'phaseValue', logFill(dist, SCOPE.k, v.size * Math.SQRT1_2), dist, 'phaseFillQ', 'phaseQ', 1, ' px');
+	const timeQ = Math.round((s.adaptiveTime ? radarTimeScale(dist) : 1) * 100);
+	if (timeQ !== s.timeQ) { s.timeQ = timeQ; $('timeValue').textContent = (timeQ / 100).toFixed(2) + '×'; }
 	const status = statusFor(v.drift, dist);
-	if (status === controlState.status) return;
-	controlState.status = status;
+	if (status === s.status) return;
+	s.status = status;
 	$('matchStatus').textContent = STATUS[status][0];
 	$('matchStatus').setAttribute('data-state', status);
 	$('matchHint').textContent = STATUS[status][1];
@@ -179,12 +307,17 @@ function updateReadouts() {
 
 function matchControlsFrame(elapsed) {
 	const s = controlState;
+	stepFollowDial(elapsed);
 	matchReadout(matchView);
 	if (!app.paused) pushTrail(elapsed);
-	if (matchView.angle !== s.drawnAngle || matchView.speed !== s.drawnSpeed || matchView.hidden !== s.drawnHidden) {
+	const locked = matchView.drift < LOCK.drift;
+	if (matchView.angle !== s.drawnAngle || matchView.speed !== s.drawnSpeed ||
+		matchView.hidden !== s.drawnHidden || locked !== s.drawnLocked || s.dialDirty) {
 		s.drawnAngle = matchView.angle;
 		s.drawnSpeed = matchView.speed;
 		s.drawnHidden = matchView.hidden;
+		s.drawnLocked = locked;
+		s.dialDirty = false;
 		drawDial();
 	}
 	drawScope();
@@ -193,41 +326,84 @@ function matchControlsFrame(elapsed) {
 
 function redrawControls() {
 	controlState.drawnAngle = NaN;
+	controlState.dialDirty = true;
 	matchReadout(matchView);
 }
 
-function bindDial() {
-	const canvas = $('dialCanvas');
-	const point = [0, 0];
-	let lastX = 0, lastY = 0;
-	canvas.addEventListener('pointerdown', event => {
-		if (event.button !== 0) return;
-		canvas.setPointerCapture(event.pointerId);
-		canvasPoint(canvas, event, point);
-		lastX = point[0]; lastY = point[1];
-		matchReadout(matchView);
-		const max = matchView.hidden === 'speed' ? MATCH_SPEED.max : MATCH_SPEED.fixed;
-		const x = Math.cos(matchView.angle) * matchView.speed;
-		const y = Math.sin(matchView.angle) * matchView.speed;
-		const handleDistance = Math.hypot(point[0] - DIAL.c - x / max * DIAL.r, point[1] - DIAL.c - y / max * DIAL.r);
-		// Grabbing the arrow never jumps; clicking elsewhere places it like the main vector pads.
-		if (handleDistance > 18 && !controlState.fine && !event.shiftKey) {
-			setMatchVector((point[0] - DIAL.c) / DIAL.r * max, (point[1] - DIAL.c) / DIAL.r * max);
-		}
-	});
-	canvas.addEventListener('pointermove', event => {
-		if (!canvas.hasPointerCapture(event.pointerId)) return;
-		canvasPoint(canvas, event, point);
-		const max = matchView.hidden === 'speed' ? MATCH_SPEED.max : MATCH_SPEED.fixed;
-		moveMotion((point[0] - lastX) / DIAL.r * max, (point[1] - lastY) / DIAL.r * max, event);
-		lastX = point[0]; lastY = point[1];
-	});
+function bindDialKeys(canvas) {
 	canvas.addEventListener('keydown', event => {
 		const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
 		if (!step) return;
 		event.preventDefault();
 		moveMotion(step[0], step[1], event);
 	});
+}
+
+function bindDial() {
+	const canvas = $('dialCanvas');
+	const point = [0, 0];
+	canvas.addEventListener('pointerdown', event => {
+		if (event.button !== 0) return;
+		canvas.setPointerCapture(event.pointerId);
+		canvasPoint(canvas, event, point);
+		polarPointer.active = true;
+		polarPointer.x = point[0]; polarPointer.y = point[1];
+		controlState.dialDirty = true;
+		matchReadout(matchView);
+		// Grabbing the arrow never jumps; clicking elsewhere places it directly.
+		if (handleDistanceFor(point[0], point[1]) > DIAL.grab && !controlState.fine && !event.shiftKey) {
+			placeFromPoint(point[0], point[1]);
+		}
+	});
+	canvas.addEventListener('pointermove', event => {
+		if (!polarPointer.active || !canvas.hasPointerCapture(event.pointerId)) return;
+		canvasPoint(canvas, event, point);
+		movePolar(polarPointer.x, polarPointer.y, point[0], point[1], event);
+		polarPointer.x = point[0]; polarPointer.y = point[1];
+		controlState.dialDirty = true;
+	});
+	const release = () => { polarPointer.active = false; controlState.dialDirty = true; };
+	canvas.addEventListener('pointerup', release);
+	canvas.addEventListener('pointercancel', release);
+	canvas.addEventListener('lostpointercapture', release);
+	bindDialKeys(canvas);
+}
+
+function bindFollowDial() {
+	const canvas = $('followCanvas');
+	const point = [0, 0];
+	canvas.addEventListener('pointerdown', event => {
+		if (event.button !== 0) return;
+		canvas.setPointerCapture(event.pointerId);
+		canvasPoint(canvas, event, point);
+		followPointer.active = true;
+		followPointer.x = point[0]; followPointer.y = point[1];
+		followPointer.shift = Boolean(event.shiftKey);
+		controlState.dialDirty = true;
+		matchReadout(matchView);
+		if (!controlState.fine && !event.shiftKey &&
+			(!controlState.autoPrecision || matchView.drift >= 12) &&
+			handleDistanceFor(point[0], point[1]) > DIAL.grab) {
+			placeFromPoint(point[0], point[1]);
+		}
+	});
+	canvas.addEventListener('pointermove', event => {
+		if (!followPointer.active || !canvas.hasPointerCapture(event.pointerId)) return;
+		canvasPoint(canvas, event, point);
+		followPointer.x = point[0]; followPointer.y = point[1];
+		followPointer.shift = Boolean(event.shiftKey);
+		controlState.dialDirty = true;
+		matchReadout(matchView);
+		if (!controlState.fine && !event.shiftKey && (!controlState.autoPrecision || matchView.drift >= 12)) {
+			followAim(point[0], point[1], followTargetScratch);
+			setMatchPolar(followTargetScratch[0], followTargetScratch[1]);
+		}
+	});
+	const release = () => { followPointer.active = false; followPointer.shift = false; controlState.dialDirty = true; };
+	canvas.addEventListener('pointerup', release);
+	canvas.addEventListener('pointercancel', release);
+	canvas.addEventListener('lostpointercapture', release);
+	bindDialKeys(canvas);
 }
 
 function nudgeAlong(dx, dy, event) {
@@ -317,31 +493,40 @@ function initMatchControls() {
 	$('matchRealign').addEventListener('click', sceneAction(realignMatch));
 	$('matchSize').addEventListener('change', event => { setMatchSize(Number(event.target.value)); clearTrail(); });
 	$('autoPrecision').addEventListener('change', event => { controlState.autoPrecision = event.target.checked; });
+	$('adaptiveTime').addEventListener('change', event => { controlState.adaptiveTime = event.target.checked; });
 	$('fineToggle').addEventListener('click', () => setFine(!controlState.fine));
 	bindSwitch('hiddenSwitch', 'hidden', hidden => { setMatchHidden(hidden); clearTrail(); redrawControls(); });
 	bindSwitch('assistSwitch', 'assist', setAssist);
 	bindDial();
+	bindFollowDial();
 	bindScope();
 	bindSteps();
 }
 
 function captureMatchControls() {
-	return { assist: controlState.assist, fine: controlState.fine, autoPrecision: controlState.autoPrecision };
+	return {
+		assist: controlState.assist, fine: controlState.fine,
+		autoPrecision: controlState.autoPrecision, adaptiveTime: controlState.adaptiveTime
+	};
 }
 
 function prepareMatchControls(data) {
 	sceneObject(data);
 	return {
 		assist: sceneChoice(data.assist, ['radar', 'distance']),
-		fine: sceneBoolean(data.fine), autoPrecision: sceneBoolean(data.autoPrecision)
+		fine: sceneBoolean(data.fine), autoPrecision: sceneBoolean(data.autoPrecision),
+		adaptiveTime: data.adaptiveTime === undefined ? true : sceneBoolean(data.adaptiveTime)
 	};
 }
 
 function restoreMatchControls(prepared) {
 	Object.assign(controlState, prepared);
+	polarPointer.active = followPointer.active = followPointer.shift = false;
 	controlState.trailHead = controlState.trailClock = 0;
+	controlState.timeQ = -1;
 	clearTrail();
 	$('autoPrecision').checked = prepared.autoPrecision;
+	$('adaptiveTime').checked = prepared.adaptiveTime;
 	$('assistSwitch').querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.assist === prepared.assist));
 	setFine(prepared.fine);
 }

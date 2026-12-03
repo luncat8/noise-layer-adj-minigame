@@ -90,6 +90,11 @@ test('scene API round-trips settings and match bytes, rejects invalid data atomi
 		assert.deepEqual(sandbox.captureScene(), before);
 	}
 	const before = sandbox.captureScene();
+	const legacy = structuredClone(before);
+	delete legacy.controls.adaptiveTime;
+	sandbox.restoreScene(legacy);
+	assert.equal(sandbox.captureScene().controls.adaptiveTime, true);
+	sandbox.restoreScene(before);
 	const mutations = [
 		data => { data.version = 2; },
 		data => { data.mode = 'unknown'; },
@@ -104,7 +109,8 @@ test('scene API round-trips settings and match bytes, rejects invalid data atomi
 		data => { data.match.upperVel = [0, 0]; },
 		data => { data.match.mask = btoa('x'.repeat(data.match.size ** 2)); },
 		data => { data.controls.assist = 'invalid'; },
-		data => { data.controls.fine = 1; }
+		data => { data.controls.fine = 1; },
+		data => { data.controls.adaptiveTime = 'yes'; }
 	];
 	for (const mutate of mutations) {
 		const data = structuredClone(before);

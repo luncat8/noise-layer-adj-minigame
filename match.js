@@ -203,12 +203,16 @@ function setMatchHidden(hidden) {
 	generateMatch();
 }
 
+function setMatchPolar(angle, speed) {
+	matchScene.angle = wrap(angle, Math.PI * 2);
+	matchScene.speed = matchScene.hidden === 'speed'
+		? Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, speed)) : MATCH_SPEED.fixed;
+	applyVelocity(matchScene);
+}
+
 function setMatchVector(vx, vy) {
 	const length = Math.hypot(vx, vy);
-	if (length) matchScene.angle = wrap(Math.atan2(vy, vx), Math.PI * 2);
-	matchScene.speed = matchScene.hidden === 'speed'
-		? Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, length)) : MATCH_SPEED.fixed;
-	applyVelocity(matchScene);
+	setMatchPolar(length ? Math.atan2(vy, vx) : matchScene.angle, length);
 }
 
 function solveMatch() { applySolve(matchScene); }
@@ -231,7 +235,7 @@ function matchReadout(view) {
 }
 
 function matchUpdate(elapsed) {
-	advanceMatch(matchScene, elapsed, app.paused);
+	advanceMatch(matchScene, elapsed * matchTimeScale(), app.paused);
 }
 
 function matchRender(ctx, width, height) {

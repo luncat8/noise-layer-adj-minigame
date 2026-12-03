@@ -143,8 +143,19 @@ async function run() {
 		for (const size of [128, 256, 512]) {
 			await page.evaluate(size => { setMatchSize(size); const data = captureScene(); restoreScene(data); }, size);
 		}
+		const desktopPair = await page.evaluate(() => {
+			const a = $('dialCanvas').getBoundingClientRect(), b = $('followCanvas').getBoundingClientRect();
+			return { sameRow: Math.abs(a.top - b.top) < 2, ordered: b.left > a.right, adaptive: $('adaptiveTime').checked, pace: $('timeValue').textContent };
+		});
+		assert.equal(desktopPair.sameRow && desktopPair.ordered && desktopPair.adaptive, true);
+		assert.match(desktopPair.pace, /×$/);
 		await page.setViewportSize({ width: 400, height: 800 });
 		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+		const mobilePair = await page.evaluate(() => {
+			const a = $('dialCanvas').getBoundingClientRect(), b = $('followCanvas').getBoundingClientRect();
+			return { sameRow: Math.abs(a.top - b.top) < 2, ordered: b.left > a.right, minWidth: Math.min(a.width, b.width) };
+		});
+		assert.equal(mobilePair.sameRow && mobilePair.ordered && mobilePair.minWidth >= 130, true);
 		assert.equal(await page.locator('.stage').evaluate(el => getComputedStyle(el).position), 'sticky');
 		assert.equal(await page.locator('.stage').evaluate(el => el.getBoundingClientRect().height), 200);
 		await page.locator('#presetSelect').scrollIntoViewIfNeeded();
@@ -174,7 +185,7 @@ async function run() {
 		}, (await fs.readFile(runningPath)).toString('base64'));
 		assert.equal(liveSnapshotMatches, true);
 		assert.deepEqual(errors, []);
-		console.log('builtin_presets=8 immediate_select=pass seeded_pixels=pass offline_roundtrip=pass painted_rgba=pass settings_ui=pass invalid_atomic=pass match_sizes=3 mobile_width_px=400 running_save=pass page_errors=0');
+		console.log('builtin_presets=' + BUILTIN_PRESETS.length + ' immediate_select=pass seeded_pixels=pass offline_roundtrip=pass painted_rgba=pass settings_ui=pass invalid_atomic=pass match_sizes=3 mobile_width_px=400 running_save=pass page_errors=0');
 	} finally {
 		await browser.close();
 		await fs.rm(temporary, { recursive: true, force: true });

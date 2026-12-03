@@ -38,6 +38,14 @@ function generateTile(layer, random = Math.random) {
 	const ctx = layer.canvas.getContext('2d');
 	const image = ctx.createImageData(size, size);
 	image.data.set(noisePixels(size, layer.distribution, layer.color, random));
+	if (layer.holeSize === 1) {
+		// 1px holes need crisp zero alpha and avoid 65k path fills per tile.
+		for (let i = 3; i < image.data.length; i += 4) {
+			if (random() < 0.5) image.data[i] = 0;
+		}
+		ctx.putImageData(image, 0, 0);
+		return;
+	}
 	ctx.putImageData(image, 0, 0);
 	ctx.save();
 	ctx.globalCompositeOperation = 'destination-out';

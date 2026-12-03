@@ -68,7 +68,7 @@ function buildPresetScene(id) {
 	scene.mode = recipe.mode;
 	if (recipe.mode === 'match') {
 		scene.match = createMatchPreset(recipe);
-		scene.controls = { assist: recipe.assist, fine: false, autoPrecision: true };
+		scene.controls = { assist: recipe.assist, fine: false, autoPrecision: true, adaptiveTime: true };
 		return scene;
 	}
 	const random = seededRandom(recipe.seed);
