@@ -129,6 +129,7 @@ function wordMask(size, word) {
 	ctx.fillStyle = '#fff';
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'middle';
+	ctx.letterSpacing = '0.1em';
 	let font = Math.floor(size * 0.5);
 	ctx.font = 'bold ' + font + 'px Arial, Helvetica, sans-serif';
 	const width = ctx.measureText(word).width;
