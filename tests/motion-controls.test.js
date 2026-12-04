@@ -16,11 +16,25 @@ function makeEl() {
 	};
 }
 
+function makeCtx(moves) {
+	const noop = () => {};
+	return {
+		setTransform: noop, clearRect: noop, beginPath: noop, closePath: noop,
+		arc: noop, fill: noop, stroke: noop, lineTo: noop, setLineDash: noop,
+		fillRect: noop, fillText: noop,
+		moveTo(x, y) { moves.push([x, y]); }
+	};
+}
+
 function makeCanvas() {
 	const base = makeEl();
+	const moves = [];
+	const ctx = makeCtx(moves);
 	let captured = false;
 	return {
 		...base,
+		moves,
+		getContext() { return ctx; },
 		getBoundingClientRect() { return { left: 0, top: 0, width: 200, height: 200 }; },
 		setPointerCapture() { captured = true; },
 		hasPointerCapture() { return captured; },
@@ -113,19 +127,19 @@ test('Polar drag places on click away, never jumps on grab, and tracks true poin
 	assert.ok(Math.abs(c.run('matchScene.angle') - Math.PI / 2) < 1e-10);
 });
 
-test('Polar drag never reverts direction when pointer crosses or grazes centre, while preserving 360 orbits', () => {
+test('Polar drag follows the pointer heading across the centre, grazes gently, and still preserves 360 orbits', () => {
 	const c = controls();
 	c.run("setDialMode('polar'); matchScene.hidden = 'direction'; setMatchPolar(0, 40)");
 	c.fire('pointerdown', 178, 100);
 	c.fire('pointermove', 60, 100);
-	assert.equal(c.run('matchScene.angle'), 0);
+	assert.ok(Math.abs(c.run('matchScene.angle') - Math.PI) < 1e-9, 'expected arrow to follow left, got ' + c.run('matchScene.angle'));
 	c.fire('pointerup', 60, 100);
 
 	c.fire('pointerdown', 178, 100);
 	for (let step = 1; step <= 9; step++) {
 		c.fire('pointermove', 178 - 156 * step / 9, 100);
 	}
-	assert.equal(c.run('matchScene.angle'), 0);
+	assert.ok(Math.abs(c.run('matchScene.angle') - Math.PI) < 1e-9, 'expected arrow to follow left, got ' + c.run('matchScene.angle'));
 	c.fire('pointerup', 22, 100);
 
 	c.run('setMatchPolar(0, 40)');
@@ -133,8 +147,8 @@ test('Polar drag never reverts direction when pointer crosses or grazes centre, 
 	for (let step = 1; step <= 15; step++) {
 		c.fire('pointermove', 178 - 156 * step / 15, 106);
 	}
-	const grazed = c.run('Math.min(matchScene.angle, Math.PI * 2 - matchScene.angle)');
-	assert.ok(grazed < Math.PI / 5, 'expected gentle deflection near centre, got ' + grazed);
+	const grazeTarget = Math.atan2(6, -78);
+	assert.ok(Math.abs(c.run('matchScene.angle') - grazeTarget) < 1e-9, 'expected graze to follow pointer, got ' + c.run('matchScene.angle'));
 	c.fire('pointerup', 22, 106);
 
 	c.run('setMatchPolar(0, 40)');
@@ -149,7 +163,22 @@ test('Polar drag never reverts direction when pointer crosses or grazes centre, 
 		c.fire('pointermove', 100 + 60 * Math.cos(a), 100 + 60 * Math.sin(a));
 	}
 	const fullOrbitErr = c.run('Math.min(matchScene.angle, Math.PI * 2 - matchScene.angle)');
-	assert.ok(fullOrbitErr < 1e-10);
+	assert.ok(fullOrbitErr < 1e-10, 'expected full orbit, got ' + fullOrbitErr);
+});
+
+test('Polar drag cue stays on the arrow heading when the pointer crosses centre', () => {
+	const c = controls();
+	c.run("setDialMode('polar'); matchScene.hidden = 'direction'; setMatchPolar(0, 40)");
+	c.fire('pointerdown', 178, 100);
+	c.fire('pointermove', 60, 100);
+	assert.ok(Math.abs(c.run('matchScene.angle') - Math.PI) < 1e-9);
+	c.els.dialCanvas.moves.length = 0;
+	c.run("matchReadout(matchView); drawPointerCue($('dialCanvas').getContext('2d'))");
+	const [x, y] = c.els.dialCanvas.moves[0];
+	const cue = Math.atan2(y - 100, x - 100);
+	const arrow = c.run('matchView.angle');
+	assert.ok(Math.abs(cue - arrow) < 1e-9, 'cue ' + cue + ' desynced from arrow ' + arrow);
+	c.fire('pointerup', 60, 100);
 });
 
 test('Polar drag tracks 1:1 by default and slows near-target rotation when Auto precision is enabled', () => {

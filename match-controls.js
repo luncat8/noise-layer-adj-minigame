@@ -95,26 +95,33 @@ function placeFromPoint(px, py) {
 	setMatchPolar(followTargetScratch[0], followTargetScratch[1]);
 }
 
-// Segment-hub guard and inner core damping prevent 180° flips when dragging across centre.
-function polarAngleDelta(x0, y0, x1, y1) {
+// Closest approach of the pointer segment to the hub and the endpoint dot product. One shared scratch
+// pair keeps pointer moves allocation-free; the crossing test and the orbit delta both read it.
+const polarScratch = [0, 0];
+function polarSegment(x0, y0, x1, y1) {
 	const dx = x1 - x0, dy = y1 - y0, seg2 = dx * dx + dy * dy;
 	const t = seg2 > 0 ? Math.min(1, Math.max(0, -(x0 * dx + y0 * dy) / seg2)) : 0;
-	const minR = Math.hypot(x0 + dx * t, y0 + dy * t);
-	const dot = x0 * x1 + y0 * y1;
-	if (minR < DIAL.hub || dot <= 0) return 0;
-	const weight = minR >= DIAL.core ? 1 : ((minR - DIAL.hub) / (DIAL.core - DIAL.hub)) ** 2;
-	return Math.atan2(x0 * y1 - y0 * x1, dot) * weight;
+	polarScratch[0] = Math.hypot(x0 + dx * t, y0 + dy * t);
+	polarScratch[1] = x0 * x1 + y0 * y1;
+	return polarScratch;
 }
 
-// Polar deltas keep clockwise orbit and radial speed orthogonal even when precision gain < 1.
+// Polar deltas keep clockwise orbit and radial speed orthogonal even when precision gain < 1. Inside the
+// core the orbit angle is unstable, so the arrow follows the pointer's absolute heading instead of holding
+// still and rendering reversed on the far side; outside it integrates the angular delta.
 function movePolar(prevX, prevY, nextX, nextY, event) {
 	matchReadout(matchView);
 	const x0 = prevX - DIAL.c, y0 = prevY - DIAL.c;
 	const x1 = nextX - DIAL.c, y1 = nextY - DIAL.c;
-	const r0 = Math.hypot(x0, y0), r1 = Math.hypot(x1, y1);
+	const seg = polarSegment(x0, y0, x1, y1);
+	if (seg[0] < DIAL.core || seg[1] <= 0) {
+		followAim(nextX, nextY, followTargetScratch);
+		setMatchPolar(followTargetScratch[0], followTargetScratch[1]);
+		return;
+	}
 	const gain = motionGain(event);
-	const dAngle = polarAngleDelta(x0, y0, x1, y1);
-	const dSpeed = x0 * x1 + y0 * y1 < 0 ? 0 : (r1 - r0) / DIAL.r * MATCH_SPEED.max;
+	const dAngle = Math.atan2(x0 * y1 - y0 * x1, seg[1]);
+	const dSpeed = (Math.hypot(x1, y1) - Math.hypot(x0, y0)) / DIAL.r * MATCH_SPEED.max;
 	setMatchPolar(matchView.angle + dAngle * gain, matchView.speed + dSpeed * gain);
 }
 
