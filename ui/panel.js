@@ -2,6 +2,7 @@
 // edit for: panel sections, brush behaviour, generator params
 
 const NOISE_SLOPES = { white: 0, pink: 1, brown: 2, blue: -1, violet: -2 };
+const BLEND_GLYPHS = { normal: "▪", screen: "◐", add: "+" };
 
 const panel = {
 	host: null,
@@ -160,6 +161,17 @@ function buildRows() {
 		const op = makeRange({ min: 0, max: 1, step: 0.01, value: l.opacity, onInput: (v) => (l.opacity = v) });
 		const sc = makeRange({ min: 0.3, max: 3, step: 0.01, value: l.scale, onInput: (v) => (l.scale = v) });
 
+		const blend = elt("button", "mini", BLEND_GLYPHS[l.blend]);
+		blend.type = "button";
+		blend.title = "Blend: " + l.blend;
+		blend.addEventListener("click", (e) => {
+			e.stopPropagation();
+			const names = Object.keys(BLENDS);
+			l.blend = names[(names.indexOf(l.blend) + 1) % names.length];
+			blend.textContent = BLEND_GLYPHS[l.blend];
+			blend.title = "Blend: " + l.blend;
+		});
+
 		const up = elt("button", "mini", "↑");
 		up.type = "button";
 		up.title = "Move up";
@@ -185,7 +197,7 @@ function buildRows() {
 		});
 
 		row.addEventListener("click", () => panel.act.select(i));
-		row.append(lid, vis, op, sc, up, rm);
+		row.append(lid, vis, op, sc, blend, up, rm);
 		panel.rowsBox.append(row);
 		panel.rowRefs.push({ el: row });
 	}
@@ -310,7 +322,7 @@ function generatorGroup() {
 
 	const holesPick = makePick({
 		label: "Holes",
-		options: ["none", "blobs", "veins", "bands", "cells", "dots", "squares"],
+		options: ["none", "blobs", "veins", "bands", "cells", "dots", "squares", "tone"],
 		value: g().holes,
 		onChange: (v) => {
 			g().holes = v;
@@ -354,6 +366,7 @@ function refreshHoles() {
 	const g = panelLayer().gen;
 	const off = g.holes === "none";
 	for (const r of panel.holeRows) r.el.hidden = off;
+	panel.genRefs.size.el.hidden = off || g.holes === "tone";
 	panel.slopeRow.el.hidden = off || (g.holes !== "blobs" && g.holes !== "veins" && g.holes !== "bands");
 }
 
