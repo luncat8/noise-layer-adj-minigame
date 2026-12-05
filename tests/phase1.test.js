@@ -1,66 +1,99 @@
-// owns: focused automated checks for phase 1 behavior
-// edit for: generation, compositing, and offline boot regressions
+// owns: shared-core unit checks — noise synthesis and world model
+// edit for: determinism, seam, hole edge, sim and solve regressions
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { noisePixels } = require('../noise.js');
+const noise = require('../noise.js');
+globalThis.rng = noise.rng;
+globalThis.clamp01 = noise.clamp01;
+globalThis.generate = noise.generate;
+globalThis.SPAN = noise.SPAN;
+const world = require('../world.js');
 
-function randomSequence() {
-	let value = 12345;
-	return () => { value = (value * 1664525 + 1013904223) >>> 0; return value / 4294967296; };
+function gen(overrides = {}) {
+	return { seed: 1234, mode: 'duo', slope: 1.6, smooth: 0.12, dist: 'uniform', contrast: 1, a: '#bdeff2', b: '#15607f', holes: 'none', amount: 0, hslope: 0.8, hsize: 0.6, edge: 0, rim: 0.4, ...overrides };
 }
 
-test('noise supports opaque greyscale, RGB and deterministic generation', () => {
-	const gray = noisePixels(16, 'white', 'gray', randomSequence());
-	assert.equal(gray.length, 16 * 16 * 4);
-	assert.deepEqual(gray, noisePixels(16, 'white', 'gray', randomSequence()));
-	for (let i = 0; i < gray.length; i += 4) {
-		assert.equal(gray[i], gray[i + 1]);
-		assert.equal(gray[i], gray[i + 2]);
-		assert.equal(gray[i + 3], 255);
-	}
-	const rgb = noisePixels(16, 'white', 'rgb', randomSequence());
-	assert.ok(rgb.some((value, i) => i % 4 === 0 && value !== rgb[i + 1]));
+test('generate is deterministic per seed and yields full RGBA bytes', () => {
+	const a = noise.generate(gen());
+	assert.equal(a.length, noise.TILE * noise.TILE * 4);
+	assert.deepEqual(a, noise.generate(gen()));
+	for (let i = 3; i < a.length; i += 4) assert.equal(a[i], 255);
+	let differs = false;
+	const other = noise.generate(gen({ seed: 5678 }));
+	for (let i = 0; i < a.length && !differs; i += 4) differs = a[i] !== other[i];
+	assert.ok(differs);
 });
 
-test('brown noise is smoother than white noise', () => {
-	const white = noisePixels(64, 'white', 'gray', randomSequence());
-	const brown = noisePixels(64, 'brown', 'gray', randomSequence());
-	function difference(pixels) {
-		let total = 0;
-		for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
-			const i = (y * 64 + x) * 4;
-			total += Math.abs(pixels[i] - pixels[(y * 64 + (x + 1) % 64) * 4]);
+test('spectral tiles are seamless: the wrap step is an ordinary neighbour step', () => {
+	const px = noise.generate(gen({ slope: 2, smooth: 0 }));
+	const n = noise.TILE;
+	let seam = 0, inner = 0;
+	for (let y = 0; y < n; y++) {
+		for (let x = 0; x < n; x++) {
+			const i = (y * n + x) * 4;
+			inner += Math.abs(px[i] - px[(y * n + ((x + 1) % n)) * 4]);
+			seam += Math.abs(px[(y * n + n - 1) * 4] - px[y * n * 4]);
 		}
-		return total;
 	}
-	assert.ok(difference(brown) < difference(white) / 2);
+	assert.ok(seam < inner * 1.2);
 });
 
-test('depth dimming preserves alpha and frame advances only while playing', () => {
-	const operations = [];
-	const tileContext = { clearRect() {}, drawImage() {}, fillRect() { operations.push([this.globalCompositeOperation, this.fillStyle]); } };
-	const context = { createPattern() { return {}; }, setTransform() {}, fillRect() {}, save() {}, restore() {}, translate() {} };
-	const layer = { index: 2, canvas: { width: 256, height: 256 }, renderCanvas: { getContext: () => tileContext }, x: 0, y: 0, vx: 10, vy: -5, visible: true };
-	const app = { depth: 0.1, context, canvas: { width: 256, height: 256 }, ratio: 1, layers: [layer], lastTime: 1000, paused: false };
-	const sandbox = { app, requestAnimationFrame() {} };
-	vm.createContext(sandbox);
-	vm.runInContext(fs.readFileSync('renderer.js', 'utf8'), sandbox);
-	sandbox.refreshLayer(layer);
-	assert.deepEqual(operations[0], ['source-atop', 'rgba(0,0,0,0.2)']);
-	sandbox.renderFrame(1050);
-	assert.equal(layer.x, 0.5);
-	assert.equal(layer.y, -0.25);
-	app.paused = true;
-	sandbox.renderFrame(1100);
-	assert.equal(layer.x, 0.5);
+test('rgb mode fills independent channels, duo mode blends the palette', () => {
+	const rgb = noise.generate(gen({ mode: 'rgb' }));
+	assert.ok(rgb.some((v, i) => i % 4 === 0 && v !== rgb[i + 1]));
+	const duo = noise.generate(gen());
+	for (let i = 0; i < duo.length; i += 4) {
+		// Duo pixels are one blend value v across all three channels: a=#bdeff2, b=#15607f.
+		const v = (189 - duo[i]) / 168;
+		assert.ok(Math.abs(duo[i + 1] - (239 - 143 * v)) < 1.01);
+		assert.ok(Math.abs(duo[i + 2] - (242 - 115 * v)) < 1.01);
+	}
 });
 
-test('page loads local classic scripts in dependency order', () => {
-	const html = fs.readFileSync('index.html', 'utf8');
-	const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(match => match[1]);
-	assert.deepEqual(scripts, ['noise.js', 'renderer.js', 'editor.js', 'ui.js', 'match.js', 'match-controls.js', 'png.js', 'scene.js', 'scene-file.js', 'presets.js', 'main.js']);
-	for (const path of scripts) assert.ok(fs.existsSync(path));
-	assert.doesNotMatch(html, /https?:\/\//);
+test('hole borders are antialiased, not binary', () => {
+	const px = noise.generate(gen({ holes: 'blobs', amount: 0.25, hslope: 1 }));
+	let transparent = 0, partial = 0, opaque = 0;
+	for (let i = 3; i < px.length; i += 4) {
+		const a = px[i];
+		if (a === 0) transparent++;
+		else if (a === 255) opaque++;
+		else partial++;
+	}
+	assert.ok(transparent > 100000 && opaque > 100000 && partial > 5000);
+});
+
+test('newScene builds four generated layers with a carried palette', () => {
+	const w = world.newScene();
+	assert.equal(w.layers.length, 4);
+	assert.ok(w.layers.every(l => l.pix && l.pix.length === noise.TILE * noise.TILE * 4 && l.dirty));
+	assert.equal(w.rate, 1);
+	assert.equal(w.tol, 8);
+	const w2 = world.newScene(w);
+	assert.equal(w2.tol, 8);
+	assert.notEqual(w2.pal, w.pal);
+});
+
+test('step advances offsets along the heading and coherence locks onto the secret', () => {
+	const w = world.newScene();
+	const l = w.layers[0];
+	l.angle = 0;
+	l.secret = 0;
+	l.speed = 40;
+	world.step(w, 0.5);
+	assert.ok(l.ox > 0 && l.oy === 0);
+	world.step(w, 0.5);
+	world.step(w, 0.5);
+	assert.ok(l.coh > 0.9);
+	assert.ok(w.lock > 0.2);
+});
+
+test('solve sweeps every layer to its secret heading and finishes', () => {
+	const w = world.newScene();
+	world.solve(w);
+	for (let i = 0; i < 40 && w.solve; i++) world.step(w, 0.1);
+	assert.equal(w.solve, null);
+	assert.ok(w.layers.every(l => {
+		const d = Math.abs(Math.atan2(Math.sin(l.secret - l.angle), Math.cos(l.secret - l.angle)));
+		return d < 0.05;
+	}));
 });
