@@ -314,7 +314,7 @@ function squareDist(sq, amount, x, y) {
 }
 
 function holeField(g) {
-	if (g.holes === "none" || g.holes === "squares" || g.amount <= 0.001) return null;
+	if (g.holes === "none" || g.holes === "squares" || g.holes === "tone" || g.amount <= 0.001) return null;
 	const cellular = g.holes === "cells" || g.holes === "dots";
 	const key = `h|${g.seed}|${g.holes}|${g.hsize}|${cellular ? "" : g.hslope}`;
 	return memo(key, () => {
@@ -330,6 +330,20 @@ function holeField(g) {
 		if (g.holes === "bands") for (let i = 0; i < f.length; i++) f[i] = Math.cos(f[i] * 5);
 		return [up2(f, FIELD)];
 	})[0];
+}
+
+// Darkest shaped values open first, leaving the bright crests (ergo prototype look).
+// Contrast is skipped: its clamp makes flat plateaus with no edge gradient.
+function toneField(g, C) {
+	return memo(`t|${g.seed}|${g.slope}|${g.smooth}|${g.mode}|${g.dist}`, () => {
+		const f = new Float32Array(C[0].length);
+		for (let i = 0; i < f.length; i++) {
+			f[i] = g.mode === "rgb"
+				? -(0.2126 * shape(C[0][i], g.dist, 1) + 0.7152 * shape(C[1][i], g.dist, 1) + 0.0722 * shape(C[2][i], g.dist, 1))
+				: -shape(C[0][i], g.dist, 1);
+		}
+		return f;
+	});
 }
 
 // Returns TILE x TILE RGBA bytes; no DOM so the core runs under node directly.
@@ -349,7 +363,7 @@ function generate(g) {
 		});
 	});
 	const sq = g.holes === "squares" && g.amount > 0.001 ? squareGrid(g) : null;
-	const H = sq ? null : holeField(g);
+	const H = sq ? null : g.holes === "tone" && g.amount > 0.001 ? toneField(g, C) : holeField(g);
 	const d = new Uint8ClampedArray(n * n * 4);
 	const A = hex(g.a);
 	const B = hex(g.b);
