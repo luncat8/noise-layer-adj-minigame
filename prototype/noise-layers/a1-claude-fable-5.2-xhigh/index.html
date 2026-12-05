@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- owns: page shell and script load order. edit for: load order, static markup.
+file map:
+main.js — owns wiring, boot tail. app.js — owns session state, actions, frame loop.
+engine/: noise — tile synthesis · world — scene model + sim · renderer — webgl.
+ui/: compass — drag arrows · panel — editor · ui — widget builders.
+-->
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Drift — layered noise, phase-locked</title>
+	<meta name="description" content="Slow, seamless layers of noise drifting over one another. Steer each layer to bring a hidden word into phase.">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<canvas id="canv"></canvas>
+	<p id="gl-note" class="gl-note" hidden>This piece needs WebGL to draw.</p>
+
+	<header id="hud" class="hud" hidden>
+		<span class="hud-title">Drift <span class="dim" id="scene-name"></span></span>
+		<button id="btn-new" class="btn" type="button" title="Generate a new scene with a new hidden word">New scene</button>
+		<button id="btn-solve" class="btn" type="button" title="Turn every arrow to its hidden heading">Solve</button>
+		<button id="btn-editor" class="btn" type="button" title="Layers, brush, noise generator, scene settings">Editor</button>
+		<button id="btn-hide" class="btn" type="button" title="Hide the interface (H)">Hide</button>
+	</header>
+	<button id="hud-show" class="show-btn" hidden title="Show the interface (H)">≡</button>
+
+	<div id="compass-box" class="compass" hidden></div>
+	<aside id="panel-box" class="panel thin" hidden></aside>
+
+	<script src="src/engine/noise.js"></script>
+	<script src="src/engine/world.js"></script>
+	<script src="src/engine/renderer.js"></script>
+	<script src="src/ui/ui.js"></script>
+	<script src="src/ui/compass.js"></script>
+	<script src="src/ui/panel.js"></script>
+	<script src="src/app.js"></script>
+	<script src="src/main.js"></script>
+</body>
+</html>
