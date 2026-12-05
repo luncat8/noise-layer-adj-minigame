@@ -93,10 +93,15 @@ function createRenderer(canvas) {
 				ctx.fillStyle = world.bg;
 				ctx.fillRect(0, 0, w, h);
 			}
-			ctx.globalAlpha = world.shadow * l.opacity;
-			drawTiled(e.shadePattern, l, w, h, 7, 11);
+			// A drop shadow under a glowing layer would only muddy what it lightens.
+			if (l.blend === 'normal' && world.shadow > 0) {
+				ctx.globalAlpha = world.shadow * l.opacity;
+				drawTiled(e.shadePattern, l, w, h, 7, 11);
+			}
 			ctx.globalAlpha = l.opacity;
+			ctx.globalCompositeOperation = BLENDS[l.blend];
 			drawTiled(e.pattern, l, w, h, 0, 0);
+			ctx.globalCompositeOperation = 'source-over';
 		}
 		ctx.globalAlpha = 1;
 		drawVignette(w, h);
