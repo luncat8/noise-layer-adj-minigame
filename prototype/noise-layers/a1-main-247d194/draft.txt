@@ -1,0 +1,99 @@
+
+
+## phase 1
+
+art visual page, good for meditate or game background
+few moving seamless tiled textures. 
+draw with transparency. for good looking make clean antialiased borders of holes.
+
+
+settings Global depth dimming slider to fade next texture, so if holes match then deep layer will looks faded. should be global, but not per layer. 25% mean 2nd is 25, 3rd is 50, 4th is 75% fade to black. default 10%
+
+
+editor to generate textures with alpha holes and draw with brush color and transparency
+
+set direction and speed for each layer with drag vector arrow. by default 4 layers
+
+add noise texture generators:  white noise, brown and other distribution select or sliders to adjust, greyscale | RGB
+
+default preset:  white noise greyscale texture with white noise square alpha holes (selectable holes size, default 32x32)
+
+
+### layout
+
+i suggest 4 layers each has row with controls like a table to easy edit on one screen. and similar settings near in columns
+
+## phase 2
+
+i recommend for this phase choose white noise textures
+- or 2 layers, top is 50% transparent
+- or 2 layers, top has pixels with 0 and 100% transparency
+- or top is mostly transparent and has sparse solid pixels
+
+these variants may help restrict area and make something useful because task looks not easy
+
+### hidden symbols
+
+add text that is visibility somehow proportional to match speed textures to some randomly generated angle. e.g. angle is 12, current is 35 - not visible, 12/20 - barely visible  noisy text. think about interesting forming text by textures. temporal phase matching sounds like idea.
+
+text should be formed with textures itself, or visible in holes of pixels in precise time or something similar that work by phase matching
+
+in hidden text game mode
+
+make good direction/speed adjustment control gui. think how user behave to solve it. and maybe more responsive and wide range indicator or 2 indicators. because now lost aligment almost impossible to restore again
+
+button to generate scene (good preset) and button to solve
+minimal html css js
+
+#### possible variants
+
+good to implement all.
+
+- speed and/or phase match of 2 layers 
+- split existing text in layers, it diverge, and occasionally may build up text again (being on different layers): in this mode need indication of angle and phase
+- invent new
+- don't forget - we also can make animated noise not only x-y movement but change pixels
+
+## phase 3 - support noise animation in time dimension (not only xy-moving)
+
+## gui
+
+settings slider size  mod2 , default 256x256, tiled, seamless
+
+### deferred:
+save load settings to url to easy share
+
+next
+save load png a. with metadata to restore scene
+
+
+
+match controls: implement switchable variants (direction vs direction+speed; radar vs distance-only phase assist) — play and decide defaults.
+
+# prototypes
+
+we have very good
+
+prototype/noise-layers/a1-claude-fable-5.2-xhigh
+
+i recommend to think is possible to combine it with current. 
+- port it to js
+- make GPU render optional with shared common js
+- or keep it separate and just deduplicate
+- or use it as main architecture
+
+problems: 
+- in sandbox it is better to test and develop js version because there is no good browser and swiftshader is slow, so good to implement new features in CPU code and port to GPU finally when all ok.
+- prototype/noise-layers/a1-claude-fable-5.2-xhigh probably has better architecture and gui. worth to use it as main, and fallback to CPU if webGL is not available
+- current gui worth to keep as separate html, and implement current generators to fable-version
+
+
+think is any good ideas from
+prototype/noise-layers/a1-ergo-1.0
+probably their generator (preset) is worth to implement in main
+
+because task is big, firstly make a plan that we will implement before proceed to other plans 2..
+
+### prototypes generic source and typescript
+
+(typically we dont need it to continue development): c4f92e7006fc9db664ad4ea63eb016a7f2922d9c
