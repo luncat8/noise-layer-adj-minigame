@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SCRIPTS = [
 	'noise.js', 'world.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
-	'renderer.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js',
+	'renderer.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
 
@@ -86,12 +86,20 @@ class ImageDataStub {
 	}
 }
 
-function boot() {
+function boot(options = {}) {
 	const byId = {};
 	const raf = [];
 	const patterns = { count: 0 };
 	const document = {
-		getElementById(id) { return byId[id] || (byId[id] = makeEl('div', patterns)); },
+		getElementById(id) {
+			if (byId[id]) return byId[id];
+			const el = makeEl('div', patterns);
+			if (id === 'canv') {
+				el.cloneNode = () => { const clone = makeEl('canvas', patterns); clone.cloneNode = el.cloneNode; clone.replaceWith = el.replaceWith; return clone; };
+				el.replaceWith = (next) => { byId[id] = next; };
+			}
+			return byId[id] = el;
+		},
 		body: makeEl('body', patterns),
 		createElement(tag) { return makeEl(tag, patterns); },
 		createElementNS(_ns, tag) { return makeEl(tag, patterns); },
@@ -106,11 +114,17 @@ function boot() {
 		atob,
 		TextEncoder,
 		TextDecoder,
+		URLSearchParams,
+		location: { search: options.search || "" },
+		navigator: options.navigator,
 		console,
 	};
 	sandbox.globalThis = sandbox;
 	vm.createContext(sandbox);
-	for (const f of SCRIPTS) vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f });
+	for (const f of SCRIPTS) {
+		if (f === 'main.js' && options.setup) options.setup(sandbox);
+		vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f });
+	}
 	return { sandbox, byId, raf, patterns };
 }
 
@@ -178,4 +192,59 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	assert.equal(byId['match-dial'].hidden, true);
 	assert.equal(byId['compass-box'].hidden, false);
 	raf[4](80);
+});
+
+
+test('GPU loss replaces canvas and renderer without restarting session or loop', async () => {
+	let notify, disposed = 0, rendered = 0;
+	const fake = { presentation: 'hdr', displayHint: true, render() { rendered++; }, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() { disposed++; }, snapshot() { return {}; } };
+	const { sandbox, byId, raf } = boot({ navigator: { gpu: {} }, setup: (s) => {
+		s.createWgpuRenderer = async (_canvas, onLost) => { notify = onLost; return fake; };
+	} });
+	await new Promise(setImmediate);
+	const app = vm.runInContext('app', sandbox);
+	assert.equal(app.renderer, fake);
+	const gpuCanvas = byId.canv;
+	const world = app.world;
+	app.paused = true;
+	world.layers[0].ox = 73;
+	assert.equal(raf.length, 1);
+	raf[0](16);
+	assert.equal(rendered, 1);
+	notify({ message: 'lost' });
+	assert.notEqual(byId.canv, gpuCanvas);
+	assert.equal(disposed, 1);
+	assert.equal(app.renderer.presentation, 'cpu');
+	assert.equal(app.world, world);
+	assert.equal(app.paused, true);
+	assert.equal(world.layers[0].ox, 73);
+	assert.equal(raf.length, 2);
+	notify({ message: 'again' });
+	assert.equal(disposed, 1);
+	raf[1](32);
+	assert.equal(raf.length, 3);
+	assert.equal(byId['renderer-status'].textContent, 'CPU · SDR');
+});
+
+test('forced CPU never probes WebGPU', () => {
+	let probes = 0;
+	const { sandbox } = boot({ search: '?renderer=cpu', navigator: { gpu: {} }, setup: (s) => {
+		s.createWgpuRenderer = () => { probes++; };
+	} });
+	assert.equal(probes, 0);
+	assert.equal(vm.runInContext('app.renderer.presentation', sandbox), 'cpu');
+});
+
+
+test('failed GPU setup keeps the untouched CPU canvas and reports fallback', async () => {
+	let candidate;
+	const { sandbox, byId } = boot({ search: '?renderer=wgpu', navigator: { gpu: {} }, setup: (s) => {
+		s.createWgpuRenderer = async (canvas) => { candidate = canvas; return null; };
+	} });
+	const original = byId.canv;
+	await new Promise(setImmediate);
+	assert.notEqual(candidate, original);
+	assert.equal(byId.canv, original);
+	assert.equal(vm.runInContext('app.renderer.presentation', sandbox), 'cpu');
+	assert.match(byId['hud-status'].textContent, /WebGPU unavailable/);
 });

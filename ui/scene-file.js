@@ -6,7 +6,7 @@ const sceneFile = {
 	saveBtn: null,
 	openBtn: null,
 	fileInput: null,
-	canvas: null,
+	getCanvas: null,
 	onStatus: null,
 };
 
@@ -27,7 +27,7 @@ async function saveScenePNG() {
 	try {
 		const scene = captureScene();
 		app.renderNow();
-		const src = sceneFile.canvas;
+		const src = sceneFile.getCanvas();
 		const snapshot = document.createElement("canvas");
 		const area = Math.max(1, src.width * src.height);
 		const scale = Math.min(1, 8192 / Math.max(1, src.width), 8192 / Math.max(1, src.height), Math.sqrt(8388608 / area));

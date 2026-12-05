@@ -170,7 +170,7 @@ function createRenderer(canvas) {
 		return mask;
 	};
 
-	return { render, renderMatch, refreshMatch, wordMask };
+	return { render, renderMatch, refreshMatch, wordMask, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
 }
 
 if (typeof module !== 'undefined') module.exports = { createRenderer };

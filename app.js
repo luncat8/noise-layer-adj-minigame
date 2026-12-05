@@ -184,6 +184,13 @@ app.applyPreparedScene = function (prepared) {
 	app.setMode(prepared.mode);
 };
 
+app.replaceRenderer = function (renderer) {
+	app.renderer = renderer;
+	app.lastTime = 0;
+	renderer.refreshMatch();
+	app.renderNow();
+};
+
 app.startLoop = function (renderer) {
 	app.renderer = renderer;
 	const frame = (now) => {
@@ -191,7 +198,7 @@ app.startLoop = function (renderer) {
 		app.lastTime = now;
 		if (app.mode === "playground") {
 			if (!app.paused) step(app.world, dt);
-			renderer.render(app.world);
+			app.renderer.render(app.world);
 			if (app.ui && now - app.compassClock > 66) {
 				app.compassClock = now;
 				updateCompass(app.world, selLayer());
@@ -199,7 +206,7 @@ app.startLoop = function (renderer) {
 		} else {
 			advanceMatch(matchScene, dt * matchTimeScale(), app.paused);
 			matchControlsFrame(dt, app.paused);
-			renderer.renderMatch(matchScene);
+			app.renderer.renderMatch(matchScene);
 		}
 		app.anim = requestAnimationFrame(frame);
 	};
