@@ -52,6 +52,26 @@ const BUILTIN_PRESETS = [
 		]
 	},
 	{
+		id: 'tide', name: 'Tide glow', mode: 'playground', seed: 417203, palette: 'Tide', heading: 35,
+		description: 'Teal undertow, sand bloom and violet dust screened over a deep sea ground.',
+		depth: 0, stack: 'glow'
+	},
+	{
+		id: 'kiln', name: 'Kiln haze', mode: 'playground', seed: 52061, palette: 'Kiln', heading: 200,
+		description: 'Warm brown-noise embers under a slow rust veil, cooled by drifting slate dust.',
+		depth: 0, stack: 'glow', overrides: { 3: { slope: 3, amount: 0.3 }, 1: { contrast: 1.6, amount: 0.5 } }
+	},
+	{
+		id: 'iris', name: 'Iris fog', mode: 'playground', seed: 90817, palette: 'Iris', heading: 300,
+		description: 'Lavender fog with folded cyan contours and rose grain, all light and no shadow.',
+		depth: 0.04, stack: 'glow', overrides: { 1: { dist: 'ridged', slope: 2.8, smooth: 0.5, amount: 0.5, edge: 6 } }
+	},
+	{
+		id: 'lichen', name: 'Lichen drift', mode: 'playground', seed: 33377, palette: 'Lichen', heading: 110,
+		description: 'Moss and ochre crusts spreading across each other, dusted with sage grain.',
+		depth: 0, stack: 'glow', overrides: { 0: { amount: 0.62 }, 3: { smooth: 0.5, edge: 16 } }
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -61,6 +81,15 @@ const BUILTIN_PRESETS = [
 		description: 'Match direction and speed, then recover phase with distance alone.',
 		size: 256, hidden: 'speed', word: 'WAVE', assist: 'distance'
 	}
+];
+
+// Top to deep, after the ergo prototype's Dust / Bloom / Veil / Undertow stack: fine grain,
+// small added clouds, a slow veil and a broad undertow. Ridged + tone holes turns to lace.
+const GLOW_STACK = [
+	{ turn: -118, speed: 8, scale: 0.55, opacity: 0.34, blend: 'screen', gen: { slope: 0, smooth: 0, dist: 'uniform', contrast: 1, amount: 0.5, edge: 0 } },
+	{ turn: 132, speed: 16, scale: 0.7, opacity: 0.5, blend: 'add', gen: { slope: 1.8, smooth: 0.3, dist: 'gauss', contrast: 1.3, amount: 0.45, edge: 3 } },
+	{ turn: -54, speed: 3, scale: 0.85, opacity: 0.65, blend: 'screen', gen: { slope: 2.2, smooth: 0.25, dist: 'gauss', contrast: 1.2, amount: 0.38, edge: 4 } },
+	{ turn: 8, speed: 12, scale: 1.05, opacity: 0.82, blend: 'screen', gen: { slope: 2.6, smooth: 0.35, dist: 'gauss', contrast: 1.2, amount: 0.25, edge: 8 } }
 ];
 
 function fallbackWordMask(size, word) {
@@ -93,40 +122,54 @@ function createMatchPreset(recipe, maskFn) {
 	return captureMatchScene(state);
 }
 
+function presetLayer(id, gen, angle, speed, scale, opacity, blend, ox, oy, secret) {
+	return {
+		id, gen, angle, speed: Math.min(MAX_SPEED, speed), scale, secret, opacity, blend, visible: true,
+		ox: (((ox % SPAN) + SPAN) % SPAN), oy: (((oy % SPAN) + SPAN) % SPAN), paint: null
+	};
+}
+
+function buildGlowWorld(recipe) {
+	const r = rng(recipe.seed);
+	const pi = PALETTES.findIndex(p => p.name === recipe.palette);
+	const pal = PALETTES[pi];
+	const layers = GLOW_STACK.map((role, i) => {
+		const col = pal.cols[i];
+		const gen = {
+			seed: (r() * 1e9) | 0, mode: 'duo', a: col[0], b: col[1],
+			holes: 'tone', hslope: 1, hsize: 0.5, rim: 0,
+			...role.gen, ...(recipe.overrides && recipe.overrides[i])
+		};
+		const angle = (recipe.heading + role.turn + r() * 5) * Math.PI / 180;
+		return presetLayer(i, gen, angle, role.speed * (0.85 + r() * 0.3), role.scale, role.opacity, role.blend, r() * SPAN, r() * SPAN, angle + 0.9 + r() * 4.4);
+	});
+	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers };
+}
+
 function buildPresetWorld(recipe) {
+	if (recipe.stack === 'glow') return buildGlowWorld(recipe);
 	const r = rng(recipe.seed);
 	const brown = recipe.distribution === 'brown';
 	const layers = recipe.vectors.map((vec, i) => {
 		const off = recipe.offsets ? recipe.offsets[i] : [0, 0];
 		const angle = Math.atan2(vec[1], vec[0]);
-		return {
-			id: i,
-			gen: {
-				seed: (r() * 1e9) | 0,
-				mode: recipe.color === 'rgb' ? 'rgb' : 'grey',
-				slope: brown ? 2 : 0,
-				smooth: brown ? 0.15 : 0,
-				dist: 'uniform',
-				contrast: brown ? 1.15 : 1,
-				a: '#ffffff',
-				b: '#000000',
-				holes: 'squares',
-				amount: 0.5,
-				hslope: 1,
-				hsize: HOLE_SIZE_STEP[recipe.holeSize] ?? 4 / 6,
-				edge: 0,
-				rim: recipe.holeSize === 1 ? 0 : 0.25
-			},
-			angle,
-			speed: Math.hypot(vec[0], vec[1]),
-			scale: 1,
-			secret: angle + 0.9 + r() * 4.4,
-			opacity: 1,
-			visible: true,
-			ox: (((off[0] % SPAN) + SPAN) % SPAN),
-			oy: (((off[1] % SPAN) + SPAN) % SPAN),
-			paint: null
+		const gen = {
+			seed: (r() * 1e9) | 0,
+			mode: recipe.color === 'rgb' ? 'rgb' : 'grey',
+			slope: brown ? 2 : 0,
+			smooth: brown ? 0.15 : 0,
+			dist: 'uniform',
+			contrast: brown ? 1.15 : 1,
+			a: '#ffffff',
+			b: '#000000',
+			holes: 'squares',
+			amount: 0.5,
+			hslope: 1,
+			hsize: HOLE_SIZE_STEP[recipe.holeSize] ?? 4 / 6,
+			edge: 0,
+			rim: recipe.holeSize === 1 ? 0 : 0.25
 		};
+		return presetLayer(i, gen, angle, Math.hypot(vec[0], vec[1]), 1, 1, 'normal', off[0], off[1], angle + 0.9 + r() * 4.4);
 	});
 	return {
 		pal: 7, name: recipe.name, bg: '#0b0b0d', ink: '#ff5a36',
