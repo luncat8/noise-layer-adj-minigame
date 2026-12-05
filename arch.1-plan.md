@@ -4,11 +4,12 @@
 
 Promote the fable prototype to the main implementation. A shared engine core runs on CPU
 and is the reference path: new features are developed and landed on the CPU renderer first,
-and the WebGL renderer is an optional layer over the same core, selected at boot with
-automatic CPU fallback. Main's current GUI becomes a separate standalone HTML page. Main's
-generators and presets, plus selected ergo features, move into the fable engine. The
-hidden-word match uses main's correlation-tiles mechanic: it is renderer-agnostic, so the
-word looks and behaves identically on CPU and GPU.
+and a WebGPU renderer is an optional HDR layer over the same core, selected at boot with
+automatic CPU fallback. (The earlier WebGL renderer is deferred — WebGPU is implemented
+first; see `renderer-webgpu.1-plan.md`.) Main's current GUI becomes a separate standalone
+HTML page. Main's generators and presets, plus selected ergo features, move into the fable
+engine. The hidden-word match uses main's correlation-tiles mechanic: it is renderer-agnostic,
+so the word looks and behaves identically on CPU and GPU.
 
 ## Scope
 
@@ -17,7 +18,7 @@ In scope:
 - Shared CPU core at the repository root: spectral tile generation, playground world model,
   correlation match scene, scene persistence, presets.
 - CPU Canvas2D renderer as the reference renderer.
-- WebGL renderer as an optional layer over the same world model.
+- WebGPU HDR renderer as an optional layer over the same world model.
 - Main page UI on the fable widget kit, including main's match instrument controls.
 - Main's GUI as a standalone `classic/` page.
 - Historical snapshot of the current main under `prototype/noise-layers/a1-main-247d194/`.
@@ -41,7 +42,7 @@ core, renderers, UI, session, boot.
 - png.js — owns bounded PNG chunk parsing and scene metadata encoding
 - presets.js — owns built-in scene recipes and picker
 - renderer.js — owns CPU Canvas2D compositing, depth dimming, match rendering (reference renderer)
-- renderer-gl.js — owns WebGL compositing of the same world (optional renderer)
+- renderer-wgpu.js — owns WebGPU HDR compositing of the same world (optional renderer)
 - ui/ui.js — owns panel widget builders: slider, pick, seg, swatch, button, check, group
 - ui/panel.js — owns editor panel: layer list, brush, generator and scene controls
 - ui/compass.js — owns compass card: one arrow per layer, drag to steer, lock readout
@@ -153,7 +154,12 @@ Canvas2D compositing of the world model:
   work is allocation-free.
 - This renderer is the reference: every visual decision is made here first.
 
-### renderer-gl.js — optional GPU renderer
+### renderer-gl.js — optional GPU renderer (deferred)
+
+DEFERRED — the WebGL renderer is not built. WebGPU is the planned GPU path and is
+implemented first; see `renderer-webgpu.1-plan.md`. The design below is retained as the
+reference for what a GPU renderer over this world must do (the WebGPU renderer covers the
+same responsibilities in HDR).
 
 WebGL compositing of the same world model. One program, one full-screen triangle:
 
@@ -167,11 +173,14 @@ WebGL compositing of the same world model. One program, one full-screen triangle
 
 ### Selection and boot
 
-`main.js` creates the GL renderer first; on null it falls back to the CPU renderer. A
-`?renderer=cpu|gl` query override forces a renderer for testing and debugging. The frame
-loop is identical for both: `step(world, dt)` then `renderer.render(world)`.
+`main.js` creates the GPU renderer first (WebGPU, see `renderer-webgpu.1-plan.md`); on null
+it falls back to the CPU renderer. A `?renderer=cpu|wgpu` query override forces a renderer
+for testing and debugging. The frame loop is identical for both: `step(world, dt)` then
+`renderer.render(world)`.
 
-## Ergo features
+## Ergo features (deferred)
+
+DEFERRED for now (Phase 5). The design below is retained for when these resume.
 
 Ported for the workflow value, not the noise math (the spectral engine supersedes ergo's
 fbm):
@@ -250,16 +259,15 @@ panel with log-scale drift/phase meters, adaptive time, and phase scope with rad
 assist), HUD preset picker (`presets.js`), and editable PNG save/open (`ui/scene-file.js`
 over `scene.js` v2 + `png.js`). Validation: L2 full suite + the manual pass list below.
 
-### Phase 4 — GPU renderer
+### Phase 4 — GPU renderer (deferred)
 
-`renderer-gl.js` over the same world; forced-renderer switching for parity checks.
-Validation: L1; manual parity pass: same scene on CPU and GL looks identical (composition,
-depth fade, word behavior).
+DEFERRED — the WebGL renderer is skipped. WebGPU is the planned GPU path and is implemented
+first; see `renderer-webgpu.1-plan.md`. `renderer-gl.js` is not built.
 
-### Phase 5 — ergo features
+### Phase 5 — ergo features (deferred)
 
-A/B crossfade next-texture, editor undo, multi-line hidden text. Validation: L1; manual pass
-on each feature.
+DEFERRED for now. A/B crossfade next-texture, editor undo, multi-line hidden text. Validation
+(when resumed): L1; manual pass on each feature.
 
 ### Phase 6 — classic page
 
@@ -287,11 +295,18 @@ manual pass: classic loads and plays as before.
 - Adaptive time keeps the radar mark at an even visual pace across the 16/4/1 px rings;
   unchecking restores full real-time motion.
 - All nine presets load and restore the full scene; save PNG and reopen restores the scene.
-- Forced CPU fallback (`?renderer=cpu`) renders the same composition as GL.
-- Editor: paint, erase, undo, regenerate, and next-texture crossfade all work.
+- Forced CPU fallback (`?renderer=cpu`) renders the same composition as GL. (Deferred — GL
+  renderer deferred in favor of WebGPU; see `renderer-webgpu.1-plan.md`.)
+- Editor: paint, erase, undo, regenerate, and next-texture crossfade all work. (Undo and
+  next-texture crossfade deferred with Phase 5.)
 - Classic page loads standalone and behaves exactly as the current main.
 
 ## Deferred
+
+### Radial ground glow (presets.1 next)
+
+A radial ground gradient under glow presets, from the palette's deep bg shade to its bright
+crest (ergo `bg[1] -> bg[0]`), drawn once behind the layers in the renderer. Deferred for now.
 
 ### Fable shader hidden-word effect
 

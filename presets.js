@@ -59,7 +59,7 @@ const BUILTIN_PRESETS = [
 	{
 		id: 'kiln', name: 'Kiln haze', mode: 'playground', seed: 52061, palette: 'Kiln', heading: 200,
 		description: 'Warm brown-noise embers under a slow rust veil, cooled by drifting slate dust.',
-		depth: 0, stack: 'glow', overrides: { 3: { slope: 3, amount: 0.3 }, 1: { contrast: 1.6, amount: 0.5 } }
+		depth: 0, stack: 'glow', overrides: { 3: { slope: 3, amount: 0.3 }, 1: { mode: 'rgb', tint: '#fff0af', contrast: 1.6, amount: 0.5 } }
 	},
 	{
 		id: 'iris', name: 'Iris fog', mode: 'playground', seed: 90817, palette: 'Iris', heading: 300,

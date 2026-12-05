@@ -367,6 +367,8 @@ function generate(g) {
 	const d = new Uint8ClampedArray(n * n * 4);
 	const A = hex(g.a);
 	const B = hex(g.b);
+	// Optional rgb tint: each channel scaled by one palette colour (ergo prototype look).
+	const tint = g.tint ? hex(g.tint) : null;
 	const m = n - 1;
 	const t = H ? quantile(H, 1 - g.amount) : 0;
 	const w = (sq ? 0.5 : 0.75) + g.edge * px;
@@ -410,9 +412,18 @@ function generate(g) {
 				d[o + 1] = (A[1] + (B[1] - A[1]) * v) * shade;
 				d[o + 2] = (A[2] + (B[2] - A[2]) * v) * shade;
 			} else if (g.mode === "rgb") {
-				d[o] = v * 255 * shade;
-				d[o + 1] = shape(C[1][i], g.dist, g.contrast) * 255 * shade;
-				d[o + 2] = shape(C[2][i], g.dist, g.contrast) * 255 * shade;
+				// Tint: each channel scaled by one palette colour (ergo prototype look).
+				const gg = shape(C[1][i], g.dist, g.contrast);
+				const bb = shape(C[2][i], g.dist, g.contrast);
+				if (tint) {
+					d[o] = (0.22 + v * 1.03) * tint[0] * shade;
+					d[o + 1] = (0.22 + gg * 1.03) * tint[1] * shade;
+					d[o + 2] = (0.22 + bb * 1.03) * tint[2] * shade;
+				} else {
+					d[o] = v * 255 * shade;
+					d[o + 1] = gg * 255 * shade;
+					d[o + 2] = bb * 255 * shade;
+				}
 			} else {
 				d[o] = d[o + 1] = d[o + 2] = v * 255 * shade;
 			}

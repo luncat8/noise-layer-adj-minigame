@@ -50,6 +50,18 @@ test('rgb mode fills independent channels, duo mode blends the palette', () => {
 	}
 });
 
+test('rgb tint scales each channel by one palette colour', () => {
+	const plain = noise.generate(gen({ mode: 'rgb' }));
+	const red = noise.generate(gen({ mode: 'rgb', tint: '#ff0000' }));
+	let greenOrBlue = 0;
+	for (let i = 0; i < red.length; i += 4) {
+		if (red[i + 1] || red[i + 2]) greenOrBlue++;
+		assert.ok(red[i] >= red[i + 1] && red[i] >= red[i + 2]);
+	}
+	assert.equal(greenOrBlue, 0);
+	assert.notDeepEqual(red, plain);
+});
+
 test('hole borders are antialiased, not binary', () => {
 	const px = noise.generate(gen({ holes: 'blobs', amount: 0.25, hslope: 1 }));
 	let transparent = 0, partial = 0, opaque = 0;

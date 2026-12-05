@@ -275,6 +275,7 @@ function generatorGroup() {
 		onChange: (v) => {
 			g().mode = v;
 			panel.duoBox.hidden = v !== "duo";
+			panel.rgbBox.hidden = v !== "rgb";
 			modeSeg.refresh();
 			paint();
 		},
@@ -286,6 +287,11 @@ function generatorGroup() {
 	const swB = makeSwatch({ title: "Colour B", value: g().b, onChange: (v) => { g().b = v; paint(); } });
 	panel.duoBox.append(swA, swB);
 	modeRow.append(panel.duoBox);
+	panel.rgbBox = elt("span", "duo-box");
+	panel.rgbBox.hidden = g().mode !== "rgb";
+	const swTint = makeSwatch({ title: "RGB tint", value: g().tint || "#ffffff", onChange: (v) => { g().tint = v; paint(); } });
+	panel.rgbBox.append(swTint);
+	modeRow.append(panel.rgbBox);
 	modeRow.append(makeBtn({ text: "Reseed", title: "New random seed", onClick: () => { g().seed = (Math.random() * 1e9) | 0; paint(); } }));
 	grp.body.append(modeRow);
 
@@ -338,7 +344,7 @@ function generatorGroup() {
 	const rim = makeSlider({ label: "Edge shade", min: -1, value: g().rim, onInput: (v) => { g().rim = v; paint(); } });
 	panel.holeRows = [amount, size, hslope, feather, rim];
 	panel.slopeRow = hslope;
-	panel.genRefs = { modeSeg, swA, swB, noisePick, slopeSlider, smooth, distPick, contrast, holesPick, amount, size, hslope, feather, rim };
+	panel.genRefs = { modeSeg, swA, swB, swTint, noisePick, slopeSlider, smooth, distPick, contrast, holesPick, amount, size, hslope, feather, rim };
 	refreshHoles();
 	for (const r of panel.holeRows) grp.body.append(r.el);
 	return grp.el;
@@ -350,8 +356,10 @@ function syncGenerator() {
 	const g = panelLayer().gen;
 	r.modeSeg.refresh();
 	panel.duoBox.hidden = g.mode !== "duo";
+	panel.rgbBox.hidden = g.mode !== "rgb";
 	r.swA.value = g.a;
 	r.swB.value = g.b;
+	r.swTint.value = g.tint || "#ffffff";
 	r.noisePick.select.value = slopePresetName(g.slope);
 	r.distPick.select.value = g.dist;
 	r.holesPick.select.value = g.holes;

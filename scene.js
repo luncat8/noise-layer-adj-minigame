@@ -183,7 +183,7 @@ function decodeLayerPaint(paint, gen) {
 function captureGen(g) {
 	return {
 		seed: g.seed | 0, mode: g.mode, slope: g.slope, smooth: g.smooth,
-		dist: g.dist, contrast: g.contrast, a: g.a, b: g.b,
+		dist: g.dist, contrast: g.contrast, a: g.a, b: g.b, tint: g.tint,
 		holes: g.holes, amount: g.amount, hslope: g.hslope, hsize: g.hsize,
 		edge: g.edge, rim: g.rim
 	};
@@ -200,6 +200,7 @@ function prepareGen(data) {
 		contrast: sceneNumber(data.contrast, 0, 2.5),
 		a: sceneHex(data.a),
 		b: sceneHex(data.b),
+		tint: data.tint ? sceneHex(data.tint) : undefined,
 		holes: sceneChoice(data.holes, GEN_HOLES),
 		amount: sceneNumber(data.amount, 0, 1),
 		hslope: sceneNumber(data.hslope, 0, 4),

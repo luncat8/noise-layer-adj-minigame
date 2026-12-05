@@ -122,7 +122,7 @@ getObj().data().action()
 
 ## current workstream
 
-arch.1 phases 0–3 are implemented: fable GUI + host architecture as main, shared DOM-free CPU core (`noise.js` with `squares` window/pixel-rain generator, `world.js`, `match.js`, `png.js`, `scene.js` v2 with lossless tile paint codec, `presets.js`), CPU reference renderer (`renderer.js`), fable UI (`ui/ui.js`, `ui/compass.js`, `ui/panel.js`, `ui/match-controls.js`, `ui/scene-file.js`). Next: arch.1 phase 4 (`renderer-gl.js` optional WebGL renderer over the same world + match tiles), then phase 5 (ergo features: A/B crossfade, editor undo, multi-line hidden text) and phase 6 (`classic/` standalone page).
+arch.1 phases 0–3 are implemented: fable GUI + host architecture as main, shared DOM-free CPU core (`noise.js` with `squares` window/pixel-rain generator, `world.js`, `match.js`, `png.js`, `scene.js` v2 with lossless tile paint codec, `presets.js`), CPU reference renderer (`renderer.js`), fable UI (`ui/ui.js`, `ui/compass.js`, `ui/panel.js`, `ui/match-controls.js`, `ui/scene-file.js`). Phase 4 (WebGL renderer) and phase 5 (ergo features: A/B crossfade, editor undo, multi-line hidden text) are deferred. The planned GPU path is WebGPU with HDR — see `renderer-webgpu.1-plan.md` (implemented before the deferred WebGL renderer). Phase 6 (`classic/` standalone page) is pending.
 Validate with `node --test tests/*.test.js`; manual pass criteria live in `arch.1-plan.md`, `2.1-plan.md`, and `archive/3.0-plan.md`.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
@@ -145,6 +145,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - scene.js — owns v2 scene schema, lossless tile paint stream codec, validation and atomic preparation. edit for persistence schema.
 - presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
 - renderer.js — owns the CPU reference renderer: playground compositing, tile upload, word mask, match drawing. edit for drawing.
+- renderer-wgpu.js — owns the WebGPU HDR renderer: playground compositing, tile upload, word mask, match drawing in HDR (planned; see renderer-webgpu.1-plan.md). edit for GPU drawing.
 - ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.
 - ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
 - ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator and scene controls. edit for editor UX.

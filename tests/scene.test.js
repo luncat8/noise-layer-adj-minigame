@@ -176,6 +176,11 @@ test('glow presets screen four tone-cut duo layers in a named palette and surviv
 		const prepared = scene.prepareScene(built);
 		assert.deepEqual(prepared.world.layers.map(l => l.blend), ['screen', 'add', 'screen', 'screen']);
 		assert.deepEqual(scene.captureScene(prepared).world.layers.map(l => l.blend), ['screen', 'add', 'screen', 'screen']);
+		if (id === 'kiln') {
+			const bloom = prepared.world.layers[1];
+			assert.equal(bloom.gen.mode, 'rgb');
+			assert.equal(bloom.gen.tint, '#fff0af');
+		}
 	}
 	const classic = presets.buildPresetScene('classic', current);
 	assert.ok(classic.world.layers.every(l => l.blend === 'normal'));
