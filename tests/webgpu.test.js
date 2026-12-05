@@ -22,6 +22,7 @@ function gpuHarness(opts = {}) {
 		createRenderPipelineAsync: async () => { if (opts.pipelineFail) throw Error('pipeline'); return { getBindGroupLayout: () => ({}) }; },
 		createBuffer: () => ({ destroy() {} }),
 		createTexture: () => { const t = { destroy() { t.destroyed = true; }, createView: () => ({}) }; calls.textures.push(t); return t; },
+		createSampler: () => ({}),
 		createBindGroup: () => ({}),
 		createCommandEncoder: () => ({ beginRenderPass: () => pass, finish: () => ({}) }),
 		queue: { writeBuffer() {}, copyExternalImageToTexture() { calls.copies++; }, submit() { calls.submitted++; } },
@@ -62,8 +63,10 @@ test('extended setup, resize, display hint and loss disposal', async () => {
 	h.canvas.clientWidth = 30;
 	r.renderMatch({});
 	assert.equal(h.calls.submitted, 2);
-	assert.equal(h.calls.textures.length, 4);
-	assert.ok(h.calls.textures[0].destroyed && h.calls.textures[1].destroyed);
+	assert.equal(h.calls.textures.length, 12);
+	// resize destroys the previous ping-pong targets but keeps the staging textures.
+	assert.ok(h.calls.textures[2].destroyed && h.calls.textures[3].destroyed);
+	assert.ok(!h.calls.textures[0].destroyed && !h.calls.textures[1].destroyed);
 	h.media.matches = false;
 	h.media.listener();
 	assert.equal(r.headroom, 1);
