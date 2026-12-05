@@ -5,6 +5,8 @@ const MAX_LAYERS = 6;
 const MAX_SPEED = 64;
 // Arrow colour per layer id.
 const HUES = ["#ff9b6a", "#ffd66b", "#5fe0c3", "#72b0ff", "#c79bff", "#ff86c2"];
+// Layer blend name -> canvas composite op. Screen/add glow over dark grounds.
+const BLENDS = { normal: "source-over", screen: "screen", add: "lighter" };
 
 const PALETTES = [
 	{
@@ -64,6 +66,31 @@ const PALETTES = [
 		mode: "rgb",
 		cols: [["#ffffff", "#cccccc"], ["#bbbbbb", "#888888"], ["#777777", "#555555"], ["#444444", "#222222"]],
 	},
+	// Glow palettes: each depth runs from a deep shade of one tint up to its bright crest.
+	{
+		name: "Tide",
+		bg: "#0b2529",
+		ink: "#d2fff3",
+		cols: [["#25202d", "#b298d9"], ["#352d23", "#ffd9a6"], ["#122023", "#5598a8"], ["#1e342f", "#91fae3"]],
+	},
+	{
+		name: "Kiln",
+		bg: "#2b1716",
+		ink: "#ffe6c7",
+		cols: [["#1a2324", "#7aa9ae"], ["#393225", "#fff0af"], ["#291916", "#c5776a"], ["#39291d", "#ffc28a"]],
+	},
+	{
+		name: "Iris",
+		bg: "#19152e",
+		ink: "#e5ddff",
+		cols: [["#352731", "#fcb9e9"], ["#203234", "#9aeff8"], ["#1a1929", "#7d76c6"], ["#2b273b", "#ccbaff"]],
+	},
+	{
+		name: "Lichen",
+		bg: "#182419",
+		ink: "#eff5cf",
+		cols: [["#202826", "#9abeb8"], ["#342e1f", "#fade95"], ["#19221a", "#76a17d"], ["#2a2f1f", "#cadf94"]],
+	},
 ];
 
 // Regenerate a layer's tile bytes from its generator settings. The core never
@@ -109,7 +136,7 @@ function makeLayer(id, gen, angle, speed, scale, secret) {
 	const l = {
 		id, gen, angle, speed, scale, secret,
 		pix: null, painted: false,
-		opacity: 1, visible: true, ox: 0, oy: 0, ex: 1, ey: 1, coh: 0, phase: 0, dirty: true,
+		opacity: 1, blend: "normal", visible: true, ox: 0, oy: 0, ex: 1, ey: 1, coh: 0, phase: 0, dirty: true,
 	};
 	regen(l);
 	return l;
@@ -212,4 +239,4 @@ function step(w, dt) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, PALETTES, recipe, regen, makeLayer, newScene, addLayer, solve, step };
+	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, BLENDS, PALETTES, recipe, regen, makeLayer, newScene, addLayer, solve, step };
