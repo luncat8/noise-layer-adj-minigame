@@ -62,6 +62,29 @@ test('hole borders are antialiased, not binary', () => {
 	assert.ok(transparent > 100000 && opaque > 100000 && partial > 5000);
 });
 
+test('squares holes yield crisp zero-alpha 1px pixel rain and antialiased rounded windows', () => {
+	const rain = noise.generate(gen({ mode: 'rgb', slope: 0, holes: 'squares', amount: 0.5, hsize: 0, rim: 0 }));
+	let zero = 0, mid = 0, full = 0;
+	for (let i = 3; i < rain.length; i += 4) {
+		const a = rain[i];
+		if (a === 0) zero++;
+		else if (a === 255) full++;
+		else mid++;
+	}
+	assert.equal(mid, 0);
+	assert.ok(zero > 400000 && full > 400000);
+
+	const win = noise.generate(gen({ mode: 'grey', slope: 0, holes: 'squares', amount: 0.5, hsize: 4 / 6 }));
+	let wZero = 0, wMid = 0, wFull = 0;
+	for (let i = 3; i < win.length; i += 4) {
+		const a = win[i];
+		if (a === 0) wZero++;
+		else if (a === 255) wFull++;
+		else wMid++;
+	}
+	assert.ok(wZero > 300000 && wFull > 300000 && wMid > 500);
+});
+
 test('newScene builds four generated layers with a carried palette', () => {
 	const w = world.newScene();
 	assert.equal(w.layers.length, 4);

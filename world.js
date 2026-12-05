@@ -70,6 +70,7 @@ const PALETTES = [
 // touches canvases: the renderer uploads pix when it sees dirty.
 function regen(l) {
 	l.pix = generate(l.gen);
+	l.painted = false;
 	l.dirty = true;
 }
 
@@ -107,7 +108,7 @@ function recipe(r, pal, k, n) {
 function makeLayer(id, gen, angle, speed, scale, secret) {
 	const l = {
 		id, gen, angle, speed, scale, secret,
-		pix: null,
+		pix: null, painted: false,
 		opacity: 1, visible: true, ox: 0, oy: 0, ex: 1, ey: 1, coh: 0, phase: 0, dirty: true,
 	};
 	regen(l);

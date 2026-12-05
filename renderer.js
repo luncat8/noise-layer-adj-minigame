@@ -2,40 +2,33 @@
 // edit for: drawing, depth fade, shadows, match rendering
 function createRenderer(canvas) {
 	const ctx = canvas.getContext('2d');
-	const tiles = new Map(); // layer -> { pattern, shadePattern }
+	const tiles = new Map();
 	const matchTiles = { lowerPattern: null, upperPattern: null };
 	let vignette = null;
 	let vw = 0;
 	let vh = 0;
 
-	const layerCanvas = (bytes) => {
-		const c = document.createElement('canvas');
-		c.width = c.height = TILE;
-		c.getContext('2d').putImageData(new ImageData(bytes, TILE, TILE), 0, 0);
-		return c;
-	};
-
-	const shaded = (source) => {
-		const c = document.createElement('canvas');
-		c.width = c.height = TILE;
-		const cx = c.getContext('2d');
-		cx.drawImage(source, 0, 0);
+	const upload = (l, entry) => {
+		if (!entry) {
+			const tile = document.createElement('canvas');
+			const shade = document.createElement('canvas');
+			tile.width = tile.height = shade.width = shade.height = TILE;
+			entry = { tile, tileCtx: tile.getContext('2d'), shade, shadeCtx: shade.getContext('2d'), pattern: null, shadePattern: null };
+			tiles.set(l, entry);
+		}
+		entry.tileCtx.putImageData(new ImageData(l.pix, TILE, TILE), 0, 0);
+		entry.shadeCtx.globalCompositeOperation = 'copy';
+		entry.shadeCtx.drawImage(entry.tile, 0, 0);
 		// source-atop keeps the hole shape: the shadow exists only where the layer has pixels.
-		cx.globalCompositeOperation = 'source-atop';
-		cx.fillStyle = '#000';
-		cx.fillRect(0, 0, TILE, TILE);
-		return c;
-	};
-
-	const upload = (l) => {
-		const tile = layerCanvas(l.pix);
-		const entry = { pattern: ctx.createPattern(tile, 'repeat'), shadePattern: ctx.createPattern(shaded(tile), 'repeat') };
-		tiles.set(l, entry);
+		entry.shadeCtx.globalCompositeOperation = 'source-atop';
+		entry.shadeCtx.fillStyle = '#000';
+		entry.shadeCtx.fillRect(0, 0, TILE, TILE);
+		entry.pattern = ctx.createPattern(entry.tile, 'repeat');
+		entry.shadePattern = ctx.createPattern(entry.shade, 'repeat');
 		l.dirty = false;
 		return entry;
 	};
 
-	// Drop textures of layers that no longer exist; deletion during forEach is safe for Maps.
 	let curLayers = null;
 	const dropStale = (entry, l) => {
 		for (let i = 0; i < curLayers.length; i++) if (curLayers[i] === l) return;
@@ -54,8 +47,6 @@ function createRenderer(canvas) {
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	};
 
-	// One repeating tile pattern covering the viewport: translate by the layer
-	// offset, scale texels to screen size, fill the inverse-mapped rect.
 	const drawTiled = (pattern, l, width, height, dx, dy) => {
 		const k = (SPAN * l.scale) / TILE;
 		ctx.save();
@@ -87,16 +78,21 @@ function createRenderer(canvas) {
 		tiles.forEach(dropStale);
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
+		ctx.globalAlpha = 1;
+		ctx.fillStyle = world.bg;
+		ctx.fillRect(0, 0, w, h);
+		let drawn = 0;
 		for (let i = world.layers.length - 1; i >= 0; i--) {
 			const l = world.layers[i];
 			if (!l.visible) continue;
 			let e = tiles.get(l);
-			if (!e || l.dirty) e = upload(l);
-			// Everything already drawn fades toward the background before this
-			// layer lands, so deeper layers sit closer to it.
-			ctx.globalAlpha = world.fade;
-			ctx.fillStyle = world.bg;
-			ctx.fillRect(0, 0, w, h);
+			if (!e || l.dirty) e = upload(l, e);
+			// Deeper layers already on canvas fade toward bg before this layer lands.
+			if (drawn++ > 0 && world.fade > 0) {
+				ctx.globalAlpha = world.fade;
+				ctx.fillStyle = world.bg;
+				ctx.fillRect(0, 0, w, h);
+			}
 			ctx.globalAlpha = world.shadow * l.opacity;
 			drawTiled(e.shadePattern, l, w, h, 7, 11);
 			ctx.globalAlpha = l.opacity;
@@ -119,17 +115,18 @@ function createRenderer(canvas) {
 		return c;
 	};
 
-	// Rebuild match patterns after the scene tiles change (generate, size switch, restore).
 	const refreshMatch = () => {
+		if (!matchScene.generated || !matchScene.lower || !matchScene.upper) return;
 		matchTiles.lowerPattern = ctx.createPattern(greyCanvas(matchScene.lower, matchScene.size), 'repeat');
 		matchTiles.upperPattern = ctx.createPattern(greyCanvas(matchScene.upper, matchScene.size), 'repeat');
 	};
 
-	// The match is two repeating patterns translated by the layer offsets, upper at 50% alpha.
+	// Two repeating patterns translated by the layer offsets, upper at 50% alpha.
 	const renderMatch = (s) => {
 		resize();
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
+		if (!matchTiles.lowerPattern || !matchTiles.upperPattern) return;
 		ctx.save();
 		ctx.translate(s.lx, s.ly);
 		ctx.fillStyle = matchTiles.lowerPattern;

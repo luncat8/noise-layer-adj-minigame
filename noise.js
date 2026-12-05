@@ -1,12 +1,10 @@
 // owns: seamless tile synthesis — spectral noise, hole fields, raw pixel output
 // edit for: noise math, tile generation
 
-/** Tile resolution in texels. */
 const TILE = 1024;
-/** Noise is synthesised at half that and upsampled before holes are cut. */
 const FIELD = TILE / 2;
-/** Size of one tile on screen, in CSS px, at scale 1. */
 const SPAN = 512;
+const SQUARE_CELLS = [2, 8, 16, 32, 64, 128, 256];
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -15,7 +13,6 @@ const hex = (h) => {
 	return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
 
-// mulberry32
 const rng = (seed) => {
 	let a = seed >>> 0;
 	return () => {
@@ -25,8 +22,6 @@ const rng = (seed) => {
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
 };
-
-// ---------------------------------------------------------------- FFT
 
 let fftTab = null;
 
@@ -109,9 +104,7 @@ function unit(f) {
 	for (let i = 0; i < f.length; i++) f[i] *= k;
 }
 
-// 2x periodic Catmull-Rom upsample: hole contours get twice the edge
-// resolution, so borders stay crisp when a tile is magnified or shown on a
-// high-DPI screen.
+// 2x periodic Catmull-Rom upsample: hole contours get twice the edge resolution.
 function up2(src, n) {
 	const N = n * 2;
 	const m = n - 1;
@@ -149,9 +142,7 @@ function up2(src, n) {
 	return out;
 }
 
-// Power-law ("coloured") noise: amplitude ~ f^(-beta/2), optionally low-passed
-// at `cut` cycles per tile. One transform yields two independent fields, each
-// zero-mean, unit-variance and gaussian.
+// Power-law ("coloured") noise: amplitude ~ f^(-beta/2), optionally low-passed at `cut`.
 function spectral(n, beta, cut, rand) {
 	const re = new Float32Array(n * n);
 	const im = new Float32Array(n * n);
@@ -177,7 +168,6 @@ function spectral(n, beta, cut, rand) {
 	return [re, im];
 }
 
-// Tileable cellular noise on a jittered grid: [F1, F2 - F1].
 function worley(n, g, rand) {
 	const px = new Float32Array(g * g);
 	const py = new Float32Array(g * g);
@@ -217,11 +207,8 @@ function worley(n, g, rand) {
 	return [f1, f21];
 }
 
-// ---------------------------------------------------------------- shaping
-
 const cdf = (v) => 1 / (1 + Math.exp(-1.702 * v));
 
-// Map a unit gaussian sample to 0..1 with the chosen value distribution.
 function shape(v, dist, contrast) {
 	let o;
 	if (dist === "gauss") o = 0.5 + v * 0.2;
@@ -260,8 +247,6 @@ function quantile(f, q) {
 	return hi;
 }
 
-// Raw fields are the expensive part; keep the last few so that dragging a
-// slider that only reshapes them stays responsive.
 const fieldCache = new Map();
 
 function memo(key, make) {
@@ -277,9 +262,59 @@ function memo(key, make) {
 	return v;
 }
 
-// Scalar field whose high values become holes, at full tile resolution.
+function squareGrid(g) {
+	const cell = SQUARE_CELLS[Math.min(6, Math.max(0, Math.round(g.hsize * 6)))];
+	const gcount = TILE / cell;
+	const vals = memo(`sq|${g.seed}|${cell}`, () => {
+		const rand = rng(g.seed * 7919 + 13);
+		const f = new Float32Array(gcount * gcount);
+		for (let i = 0; i < f.length; i++) f[i] = rand();
+		return f;
+	});
+	return { vals, cell, gcount, gm: gcount - 1 };
+}
+
+function boxSdf(pxc, pyc, x0, x1, y0, y1, rad) {
+	const qx = Math.abs(pxc - (x0 + x1) * 0.5) - ((x1 - x0) * 0.5 - rad);
+	const qy = Math.abs(pyc - (y0 + y1) * 0.5) - ((y1 - y0) * 0.5 - rad);
+	return rad - (qx > 0 && qy > 0 ? Math.hypot(qx, qy) : (qx > qy ? qx : qy));
+}
+
+// Orthogonal bar union suppresses seams between adjacent windows without bleeding into diagonal solids.
+function squareDist(sq, amount, x, y) {
+	const { vals, cell, gcount, gm } = sq;
+	const gx = (x / cell) | 0;
+	const gy = (y / cell) | 0;
+	const pxc = x + 0.5;
+	const pyc = y + 0.5;
+	const dx0 = pxc - gx * cell < cell * 0.5 ? -1 : 0;
+	const dy0 = pyc - gy * cell < cell * 0.5 ? -1 : 0;
+	const rad = Math.min(6, cell * 0.2);
+	let best = -1e6;
+	for (let dy = dy0; dy <= dy0 + 1; dy++) {
+		const ny = (gy + dy) & gm;
+		const yc0 = (gy + dy) * cell;
+		const yc1 = yc0 + cell;
+		for (let dx = dx0; dx <= dx0 + 1; dx++) {
+			const nx = (gx + dx) & gm;
+			if (vals[ny * gcount + nx] >= amount) continue;
+			const xc0 = (gx + dx) * cell;
+			const xc1 = xc0 + cell;
+			const extL = vals[ny * gcount + ((nx - 1) & gm)] < amount ? cell : 0;
+			const extR = vals[ny * gcount + ((nx + 1) & gm)] < amount ? cell : 0;
+			const extT = vals[((ny - 1) & gm) * gcount + nx] < amount ? cell : 0;
+			const extB = vals[((ny + 1) & gm) * gcount + nx] < amount ? cell : 0;
+			const sdH = boxSdf(pxc, pyc, xc0 - extL, xc1 + extR, yc0, yc1, rad);
+			const sdV = boxSdf(pxc, pyc, xc0, xc1, yc0 - extT, yc1 + extB, rad);
+			const sd = sdH > sdV ? sdH : sdV;
+			if (sd > best) best = sd;
+		}
+	}
+	return best;
+}
+
 function holeField(g) {
-	if (g.holes === "none" || g.amount <= 0.001) return null;
+	if (g.holes === "none" || g.holes === "squares" || g.amount <= 0.001) return null;
 	const cellular = g.holes === "cells" || g.holes === "dots";
 	const key = `h|${g.seed}|${g.holes}|${g.hsize}|${cellular ? "" : g.hslope}`;
 	return memo(key, () => {
@@ -297,11 +332,10 @@ function holeField(g) {
 	})[0];
 }
 
-// Returns TILE x TILE RGBA bytes. No DOM here: the renderer wraps the bytes
-// in its own canvases, so the generator runs under node tests unchanged.
+// Returns TILE x TILE RGBA bytes; no DOM so the core runs under node directly.
 function generate(g) {
 	const n = TILE;
-	const px = TILE / SPAN; // texels per screen px at scale 1
+	const px = TILE / SPAN;
 	const need = g.mode === "rgb" ? 3 : 1;
 	const cut = g.smooth > 0.001 ? (FIELD / 2) * Math.pow(2, -7 * g.smooth) : 1e9;
 	const C = memo(`c|${g.seed}|${g.slope}|${g.smooth}|${need}`, () => {
@@ -314,21 +348,36 @@ function generate(g) {
 			return u;
 		});
 	});
-	const H = holeField(g);
+	const sq = g.holes === "squares" && g.amount > 0.001 ? squareGrid(g) : null;
+	const H = sq ? null : holeField(g);
 	const d = new Uint8ClampedArray(n * n * 4);
 	const A = hex(g.a);
 	const B = hex(g.b);
 	const m = n - 1;
 	const t = H ? quantile(H, 1 - g.amount) : 0;
-	const w = 0.75 + g.edge * px;
+	const w = (sq ? 0.5 : 0.75) + g.edge * px;
 
 	for (let y = 0, i = 0; y < n; y++) {
 		for (let x = 0; x < n; x++, i++) {
 			let alpha = 1;
 			let shade = 1;
-			if (H) {
-				// (field - threshold) / |gradient| ~ signed distance to the edge in px,
-				// which gives an even, clean antialiased border whatever the field.
+			if (sq) {
+				// 1px screen holes write alpha=0 directly to stay crisp rather than half-grey.
+				if (sq.cell === 2) {
+					if (sq.vals[((y >> 1) << 9) + (x >> 1)] < g.amount) continue;
+				} else {
+					const dist = squareDist(sq, g.amount, x, y);
+					if (dist > -14 * px - 2 * w) {
+						const c = clamp01(dist / (2 * w) + 0.5);
+						alpha = 1 - c * c * (3 - 2 * c);
+						if (alpha <= 0) continue;
+						if (g.rim) {
+							const e = clamp01(1 + dist / (14 * px));
+							shade = 1 - g.rim * 0.6 * e * e;
+						}
+					}
+				}
+			} else if (H) {
 				const gx = H[y * n + ((x + 1) & m)] - H[y * n + ((x - 1) & m)];
 				const gy = H[((y + 1) & m) * n + x] - H[((y - 1) & m) * n + x];
 				const dist = (H[i] - t) / Math.max(1e-6, 0.5 * Math.sqrt(gx * gx + gy * gy));
@@ -360,4 +409,4 @@ function generate(g) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { TILE, SPAN, rng, clamp01, generate };
+	module.exports = { TILE, SPAN, SQUARE_CELLS, rng, clamp01, generate };

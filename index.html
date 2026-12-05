@@ -1,15 +1,16 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- owns: page shell and script load order. edit for: load order, static markup.
+<!-- owns: page shell, mount containers and script load order. edit for: load order, static markup.
 file map:
-main.js — wiring, boot tail. app.js — session state, actions, frame loop.
-core: noise — tile synthesis · world — scene model + sim · match — hidden-word tiles.
-renderer — CPU canvas reference renderer (GL layer lands in phase 4).
+core: noise · world · match · png · scene · presets.
+renderers: renderer (CPU reference; GL layer lands in phase 4).
+ui/: ui · compass · panel · match-controls · scene-file.
+session/boot: app · main.
 -->
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Drift — layered noise playground</title>
+	<title>Drift — layered noise, phase-locked</title>
 	<meta name="description" content="Slow, seamless layers of noise drifting over one another, plus a hidden-word match scene built from correlation tiles.">
 	<link rel="stylesheet" href="style.css">
 </head>
@@ -18,22 +19,43 @@ renderer — CPU canvas reference renderer (GL layer lands in phase 4).
 
 	<header id="hud" class="hud">
 		<span class="hud-title">Drift <span class="dim" id="scene-name"></span></span>
-		<button id="btn-new" class="btn" type="button" title="Generate a new scene">New scene</button>
-		<button id="btn-solve" class="btn" type="button" title="Turn every arrow to its hidden heading">Solve</button>
-		<button id="btn-mode" class="btn" type="button" title="Switch between the playground and the hidden-word match">Match</button>
-		<span id="match-box" hidden>
-			<button id="matchGenerate" class="btn" type="button" title="New word, seed and hidden target">Generate</button>
-			<button id="matchSolve" class="btn" type="button" title="Point the upper tile at the hidden target">Solve</button>
-			<button id="matchRealign" class="btn" type="button" title="Drop the displacement, keep the velocity">Re-align</button>
+		<span class="seg hud-seg" role="group" aria-label="Scene mode">
+			<button id="mode-play" type="button" class="on">Playground</button>
+			<button id="mode-match" type="button">Match</button>
 		</span>
+		<select id="preset-select" class="pick hud-pick" aria-label="Built-in presets">
+			<option value="" disabled selected>Presets…</option>
+		</select>
+		<button id="btn-new" class="btn" type="button" title="Generate a new scene">New scene</button>
+		<button id="btn-solve" class="btn" type="button" title="Solve toward the hidden heading">Solve</button>
+		<button id="btn-realign" class="btn" type="button" hidden title="Drop displacement, keep velocity">Re-align</button>
+		<button id="btn-pause" class="btn" type="button" title="Pause or resume animation (Space)" aria-label="Pause animation">Ⅱ</button>
+		<button id="btn-editor" class="btn" type="button" title="Layers, brush, noise generator, scene settings">Editor</button>
+		<button id="btn-save" class="btn" type="button" title="Save a still PNG containing the editable scene">Save PNG</button>
+		<button id="btn-open" class="btn" type="button" title="Open a PNG with an embedded scene">Open PNG</button>
+		<input id="png-input" type="file" accept="image/png,.png" hidden>
 		<button id="btn-hide" class="btn" type="button" title="Hide the interface (H)">Hide</button>
+		<span id="hud-status" class="hud-status" role="status" aria-live="polite" hidden></span>
 	</header>
 	<button id="hud-show" class="show-btn" hidden title="Show the interface (H)">≡</button>
+
+	<div id="compass-box" class="compass" hidden></div>
+	<aside id="panel-box" class="panel thin" hidden></aside>
+	<div id="match-dial" class="compass match-dial" hidden></div>
+	<aside id="match-panel" class="panel thin" hidden></aside>
 
 	<script src="noise.js"></script>
 	<script src="world.js"></script>
 	<script src="match.js"></script>
+	<script src="png.js"></script>
+	<script src="scene.js"></script>
+	<script src="presets.js"></script>
 	<script src="renderer.js"></script>
+	<script src="ui/ui.js"></script>
+	<script src="ui/compass.js"></script>
+	<script src="ui/panel.js"></script>
+	<script src="ui/match-controls.js"></script>
+	<script src="ui/scene-file.js"></script>
 	<script src="app.js"></script>
 	<script src="main.js"></script>
 </body>

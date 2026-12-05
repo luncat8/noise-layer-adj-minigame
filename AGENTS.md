@@ -122,8 +122,8 @@ getObj().data().action()
 
 ## current workstream
 
-1.0 layered playground, 2.0–2.4 phase-match scene + controls (`Direct follow` default with `⇄` switch to `Polar drag`, `Auto precision` off, `Adaptive time` on), 3.0 editable PNG save/restore and 3.1 compact JS presets are implemented. Next: choose and specify the next feature plan from `draft.txt` (4.0 temporal noise animation in time dimension, 2.5 binary-hole / split-layer match variants, or 3.2 URL hash sharing).
-Validate with `node --test tests/*.test.js`; PNG manual/browser checks and format/API documentation live in archive/3.0-plan.md. Match feel checks remain in 2.1-plan.md.
+arch.1 phases 0–3 are implemented: fable GUI + host architecture as main, shared DOM-free CPU core (`noise.js` with `squares` window/pixel-rain generator, `world.js`, `match.js`, `png.js`, `scene.js` v2 with lossless tile paint codec, `presets.js`), CPU reference renderer (`renderer.js`), fable UI (`ui/ui.js`, `ui/compass.js`, `ui/panel.js`, `ui/match-controls.js`, `ui/scene-file.js`). Next: arch.1 phase 4 (`renderer-gl.js` optional WebGL renderer over the same world + match tiles), then phase 5 (ergo features: A/B crossfade, editor undo, multi-line hidden text) and phase 6 (`classic/` standalone page).
+Validate with `node --test tests/*.test.js`; manual pass criteria live in `arch.1-plan.md`, `2.1-plan.md`, and `archive/3.0-plan.md`.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 
@@ -135,13 +135,20 @@ if something is not clear or you have better idea than draft - ask user with few
 
 ## source map
 
-- main.js — owns root refs, event wiring and the boot tail. edit for wiring and boot order.
-- app.js — owns session state, actions and the frame loop. edit for action flows and loop order.
-- noise.js — owns spectral tile synthesis (FFT noise, cellular holes, shaping, raw pixel output). edit for texture algorithms.
-- world.js — owns playground layer model, palettes, recipes and per-frame sim. edit for layer behaviour and tuning.
-- match.js — owns match scene state, correlation tiles, drift math and scene actions. edit for puzzle rules.
-- renderer.js — owns the CPU reference renderer: playground compositing, tile upload, word mask, match drawing. edit for drawing.
-- style.css — owns visual design and responsive layout. edit for styling.
+- index.html — owns page shell, mount containers and script load order. edit for load order and static markup.
+- main.js — owns root refs, renderer selection, event/host wiring and boot tail. edit for wiring and boot order.
+- app.js — owns session state, mode/UI/pause toggles, busy actions, atomic scene swap and frame loop. edit for action flows and loop order.
+- noise.js — owns spectral tile synthesis (FFT noise, cellular + grid-window `squares` holes, shaping, raw pixel output). edit for texture algorithms.
+- world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
+- match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
-- transitional (main-page legacy, not loaded by the new page; ported in arch.1 phases 3-6 or moved to classic/): ui.js, editor.js, match-controls.js, scene.js, scene-file.js, presets.js.
+- scene.js — owns v2 scene schema, lossless tile paint stream codec, validation and atomic preparation. edit for persistence schema.
+- presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
+- renderer.js — owns the CPU reference renderer: playground compositing, tile upload, word mask, match drawing. edit for drawing.
+- ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.
+- ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
+- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator and scene controls. edit for editor UX.
+- ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
+- ui/scene-file.js — owns PNG snapshot export, file import and image decode checks. edit for file I/O UI.
+- style.css — owns visual design and responsive layout. edit for styling.
 - prototype/ — read-only prototypes and the historical a1-main-247d194 snapshot.

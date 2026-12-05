@@ -77,6 +77,34 @@ function applyNudge(state, dx, dy) {
 	state.uy = wrap(state.uy + dy, state.size);
 }
 
+function setMatchPolar(state, angle, speed) {
+	state.angle = wrap(angle, Math.PI * 2);
+	state.speed = state.hidden === 'speed'
+		? Math.min(MATCH_SPEED.max, Math.max(MATCH_SPEED.min, speed))
+		: MATCH_SPEED.fixed;
+	applyVelocity(state);
+}
+
+function setMatchVector(state, vx, vy) {
+	const len = Math.hypot(vx, vy);
+	setMatchPolar(state, len ? Math.atan2(vy, vx) : state.angle, len);
+}
+
+const matchOffsetScratch = [0, 0];
+
+// Fills a caller-owned view so per-frame UI reads allocate nothing.
+function matchReadout(state, view) {
+	relativeOffset(state, matchOffsetScratch);
+	view.angle = state.angle;
+	view.speed = state.speed;
+	view.drift = driftSpeed(state);
+	view.dx = matchOffsetScratch[0];
+	view.dy = matchOffsetScratch[1];
+	view.size = state.size;
+	view.hidden = state.hidden;
+	return view;
+}
+
 function relativeOffset(state, out) {
 	out[0] = signedWrap(state.ux - state.lx, state.size);
 	out[1] = signedWrap(state.uy - state.ly, state.size);
@@ -140,5 +168,6 @@ function buildSceneTiles(state, hit) {
 if (typeof module !== 'undefined') module.exports = {
 	seededRandom, wrap, signedWrap, upperFromLower, makeLower, makeMask, buildMatchTiles, buildSceneTiles,
 	correlationScore, relativeOffset, driftSpeed, advanceMatch, pickPuzzle, generateMatch,
-	applyVelocity, applySolve, applyRealign, applyNudge, MATCH_SPEED, WORDS, matchScene
+	applyVelocity, applySolve, applyRealign, applyNudge, setMatchPolar, setMatchVector, matchReadout,
+	MATCH_SPEED, WORDS, matchScene
 };

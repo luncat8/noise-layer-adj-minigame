@@ -1,0 +1,161 @@
+// owns: v2 scene schema, lossless painted tile persistence, PNG round-trip and preset regressions
+// edit for: schema rules, paint codec bounds, preset determinism and untouched-mode preservation
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const zlib = require('node:zlib');
+const noise = require('../noise.js');
+Object.assign(globalThis, noise);
+const world = require('../world.js');
+Object.assign(globalThis, world);
+const match = require('../match.js');
+Object.assign(globalThis, match);
+const png = require('../png.js');
+Object.assign(globalThis, png);
+const scene = require('../scene.js');
+Object.assign(globalThis, scene);
+const presets = require('../presets.js');
+
+function pngChunk(type, data = Buffer.alloc(0)) {
+	const out = Buffer.alloc(data.length + 12);
+	out.writeUInt32BE(data.length);
+	out.write(type, 4);
+	out.set(data, 8);
+	out.writeUInt32BE(png.pngChecksum(out, 4, out.length - 4), out.length - 4);
+	return out;
+}
+
+function tinyPng() {
+	const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+	return Buffer.concat([
+		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+		pngChunk('IHDR', ihdr),
+		pngChunk('IDAT', zlib.deflateSync(Buffer.from([0, 10, 20, 30, 255]))),
+		pngChunk('IEND'),
+	]);
+}
+
+function makeMatchState(size = 256, hidden = 'speed') {
+	const s = {
+		generated: true, size, hidden, word: 'DRIFT', seed: 12345,
+		angle: 0, speed: 40, target: [0, 0], upperVel: [0, 0],
+		lx: 12.5, ly: 34.25, ux: 20, uy: 8, lower: null, mask: null, upper: null
+	};
+	match.pickPuzzle(s, match.seededRandom(77));
+	s.lx = 12.5; s.ly = 34.25; s.ux = 20; s.uy = 8;
+	match.buildSceneTiles(s, (i) => ((i % size) > 30 && (i % size) < size - 30 ? 1 : 0));
+	return s;
+}
+
+test('v2 scene round-trips unedited and painted 1024px layers losslessly inside a PNG under 16 MiB', () => {
+	const w = world.newScene();
+	world.addLayer(w);
+	w.layers[0].visible = false;
+	// Paint brush strokes on layer 1 (delta path) and flood-clear layer 2 (direct path).
+	w.layers[1].painted = true;
+	for (let y = 80; y < 260; y++) {
+		for (let x = 90; x < 340; x++) {
+			const o = (y * noise.TILE + x) * 4;
+			w.layers[1].pix[o] = 230;
+			w.layers[1].pix[o + 1] = 95;
+			w.layers[1].pix[o + 2] = 45;
+			w.layers[1].pix[o + 3] = 172;
+		}
+	}
+	w.layers[2].painted = true;
+	w.layers[2].pix.fill(0);
+
+	const m = makeMatchState(256, 'speed');
+	const controls = { dial: 'polar', assist: 'distance', fine: true, autoPrecision: true, adaptiveTime: false };
+	const captured = scene.captureScene({ mode: 'playground', paused: true, world: w, match: m, controls });
+	assert.equal(captured.version, 2);
+	assert.equal(captured.world.layers[0].paint, null);
+	assert.equal(typeof captured.world.layers[1].paint, 'string');
+	assert.equal(typeof captured.world.layers[2].paint, 'string');
+
+	const embedded = png.embedPNGScene(tinyPng(), captured);
+	assert.ok(embedded.length < png.PNG_LIMIT);
+	const restoredData = png.extractPNGScene(embedded);
+	const prepared = scene.prepareScene(restoredData);
+
+	assert.equal(prepared.mode, 'playground');
+	assert.equal(prepared.paused, true);
+	assert.equal(prepared.world.layers.length, 5);
+	assert.equal(prepared.world.layers[0].visible, false);
+	assert.equal(prepared.world.layers[0].painted, false);
+	assert.equal(prepared.world.layers[1].painted, true);
+	assert.equal(prepared.world.layers[2].painted, true);
+	assert.deepEqual(prepared.world.layers[0].pix, w.layers[0].pix);
+	assert.deepEqual(prepared.world.layers[1].pix, w.layers[1].pix);
+	assert.deepEqual(prepared.world.layers[2].pix, w.layers[2].pix);
+	assert.deepEqual(prepared.match.lower, m.lower);
+	assert.deepEqual(prepared.match.upper, m.upper);
+	assert.deepEqual(prepared.match.mask, m.mask);
+	assert.deepEqual(prepared.controls, controls);
+});
+
+test('prepareScene rejects v1 scenes, bad bounds, duplicate ids, inconsistent match vectors and corrupt paint', () => {
+	const w = world.newScene();
+	const m = makeMatchState(128, 'direction');
+	const controls = { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true };
+	const base = scene.captureScene({ mode: 'match', paused: false, world: w, match: m, controls });
+
+	assert.throws(() => scene.prepareScene({ ...base, version: 1 }), /version/);
+	assert.throws(() => scene.prepareScene({ ...base, format: 'other' }), /version/);
+	assert.throws(() => scene.prepareScene({ ...base, mode: 'unknown' }), /Unsupported/);
+	assert.throws(() => scene.prepareScene({ ...base, world: { ...base.world, layers: [] } }), /1 to 6/);
+	assert.throws(() => scene.prepareScene({
+		...base,
+		world: { ...base.world, layers: [base.world.layers[0], { ...base.world.layers[1], id: base.world.layers[0].id }] },
+	}), /Duplicate/);
+	assert.throws(() => scene.prepareScene({
+		...base,
+		world: { ...base.world, layers: [{ ...base.world.layers[0], paint: 'AAAA' }] },
+	}), /pixel data/);
+	assert.throws(() => scene.prepareScene({
+		...base,
+		match: { ...base.match, speed: 55 },
+	}), /Inconsistent/);
+	assert.throws(() => scene.prepareScene({
+		...base,
+		mode: 'match',
+		match: { ...base.match, generated: false, lower: null, upper: null, mask: null },
+	}), /Missing match/);
+});
+
+test('all nine built-in presets build deterministically, preserve pause and untouched mode, and reject unknown ids', () => {
+	assert.equal(presets.BUILTIN_PRESETS.length, 9);
+	const w = world.newScene();
+	w.layers[0].painted = true;
+	w.layers[0].pix[0] = 77;
+	w.layers[0].pix[3] = 200;
+	const m = makeMatchState(128, 'direction');
+	const current = {
+		mode: 'playground', paused: true, world: w, match: m,
+		controls: { dial: 'polar', assist: 'radar', fine: true, autoPrecision: false, adaptiveTime: true },
+	};
+
+	assert.throws(() => presets.buildPresetScene('missing', current), /Unknown/);
+
+	const matchPreset = presets.buildPresetScene('velocity', current);
+	assert.equal(matchPreset.mode, 'match');
+	assert.equal(matchPreset.paused, true);
+	assert.equal(matchPreset.controls.assist, 'distance');
+	const prepMatch = scene.prepareScene(matchPreset);
+	assert.equal(prepMatch.world.layers[0].pix[0], 77);
+	assert.equal(prepMatch.match.word, 'WAVE');
+	assert.equal(prepMatch.match.hidden, 'speed');
+
+	for (const recipe of presets.BUILTIN_PRESETS) {
+		const a = presets.buildPresetScene(recipe.id, current);
+		const b = presets.buildPresetScene(recipe.id, current);
+		assert.deepEqual(a, b, 'deterministic preset ' + recipe.id);
+		assert.equal(a.mode, recipe.mode);
+		assert.equal(a.paused, true);
+		if (recipe.mode === 'playground') assert.equal(a.world.fade, recipe.depth);
+	}
+
+	const crosswind = scene.prepareScene(presets.buildPresetScene('crosswind', current));
+	assert.equal(crosswind.world.layers.length, 4);
+	assert.deepEqual(crosswind.match.lower, m.lower);
+	assert.ok(crosswind.world.layers[0].oy > 159 && crosswind.world.layers[0].oy < 161);
+});
