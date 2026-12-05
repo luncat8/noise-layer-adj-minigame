@@ -135,15 +135,13 @@ if something is not clear or you have better idea than draft - ask user with few
 
 ## source map
 
-- main.js — owns shared application state, boot and wiring. edit for initialization.
-- noise.js — owns noise distributions and alpha-hole tile generation. edit for texture algorithms.
-- renderer.js — owns compositing, depth dimming and animation. edit for drawing and timing.
-- editor.js — owns tile painting and editor interactions. edit for brush tools.
-- ui.js — owns layer controls and motion vectors. edit for layer table behavior.
-- match.js — owns phase-match scene state, tiles, correlation/drift math, scene actions and drawing. edit for puzzle rules.
-- match-controls.js — owns match control panel: motion vector, adaptive precision, meters, phase scope, assist variants. edit for control feel and indicators.
-- scene.js — owns versioned scene schema, playground serialization and atomic restoration. edit for saved settings and tile bytes.
-- png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
-- scene-file.js — owns local PNG save/open UI and downloads. edit for file interaction and errors.
-- presets.js — owns compact seeded built-in recipes and picker. edit for preset settings, names and loading.
+- main.js — owns root refs, event wiring and the boot tail. edit for wiring and boot order.
+- app.js — owns session state, actions and the frame loop. edit for action flows and loop order.
+- noise.js — owns spectral tile synthesis (FFT noise, cellular holes, shaping, raw pixel output). edit for texture algorithms.
+- world.js — owns playground layer model, palettes, recipes and per-frame sim. edit for layer behaviour and tuning.
+- match.js — owns match scene state, correlation tiles, drift math and scene actions. edit for puzzle rules.
+- renderer.js — owns the CPU reference renderer: playground compositing, tile upload, word mask, match drawing. edit for drawing.
 - style.css — owns visual design and responsive layout. edit for styling.
+- png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
+- transitional (main-page legacy, not loaded by the new page; ported in arch.1 phases 3-6 or moved to classic/): ui.js, editor.js, match-controls.js, scene.js, scene-file.js, presets.js.
+- prototype/ — read-only prototypes and the historical a1-main-247d194 snapshot.

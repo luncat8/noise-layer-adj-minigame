@@ -13,3 +13,5 @@
 - `roundRect(x, y, 1, 1, 0.25)` with `destination-out` antialiases all four corners of a 1px hole so alpha never reaches `0` and issues 65k path fills per 256px tile; write `alpha = 0` directly in `ImageData` when `holeSize === 1`.
 - Headless check without the Playwright CDN: npm `@sparticuz/chromium` + `playwright-core`. Extract `bin/al2.tar.br` (brotli) and set LD_LIBRARY_PATH to its lib/ plus /tmp for libnss3.
 - Canvas2D stores pixels premultiplied: `putImageData` followed by `getImageData` is lossless for `alpha = 0` or `255`, but semi-transparent pixels (`0 < alpha < 255`) can quantize unpremultiplied RGB by `±1` LSB while keeping premultiplied rendered output identical.
+- Node `vm.runInContext` keeps top-level `const`/`let` lexical: they are invisible as sandbox properties. Boot tests fetch refs with `runInContext('app', sandbox)`, `function` declarations land on globalThis normally.
+- `applySolve` recomputes velocity through `cos/sin`, so post-solve drift is ~1e-14 float noise; assert with a tolerance, never `=== 0`.
