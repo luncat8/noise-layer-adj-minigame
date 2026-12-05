@@ -122,8 +122,8 @@ test('prepareScene rejects v1 scenes, bad bounds, duplicate ids, inconsistent ma
 	}), /Missing match/);
 });
 
-test('all nine built-in presets build deterministically, preserve pause and untouched mode, and reject unknown ids', () => {
-	assert.equal(presets.BUILTIN_PRESETS.length, 9);
+test('all built-in presets build deterministically, preserve pause and untouched mode, and reject unknown ids', () => {
+	assert.equal(presets.BUILTIN_PRESETS.length, 13);
 	const w = world.newScene();
 	w.layers[0].painted = true;
 	w.layers[0].pix[0] = 77;
@@ -158,4 +158,31 @@ test('all nine built-in presets build deterministically, preserve pause and unto
 	assert.equal(crosswind.world.layers.length, 4);
 	assert.deepEqual(crosswind.match.lower, m.lower);
 	assert.ok(crosswind.world.layers[0].oy > 159 && crosswind.world.layers[0].oy < 161);
+});
+
+test('glow presets screen four tone-cut duo layers in a named palette and survive a scene round-trip', () => {
+	const current = { mode: 'playground', paused: false, world: world.newScene(), match: makeMatchState(128, 'direction'), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } };
+	for (const id of ['tide', 'kiln', 'iris', 'lichen']) {
+		const built = presets.buildPresetScene(id, current);
+		const pal = world.PALETTES[built.world.pal];
+		assert.equal(pal.name.toLowerCase(), presets.BUILTIN_PRESETS.find(p => p.id === id).palette.toLowerCase());
+		assert.equal(built.world.bg, pal.bg);
+		assert.deepEqual(built.world.layers.map(l => l.blend), ['screen', 'add', 'screen', 'screen']);
+		for (const [i, l] of built.world.layers.entries()) {
+			assert.equal(l.gen.holes, 'tone');
+			assert.equal(l.gen.a, pal.cols[i][0]);
+			assert.ok(l.speed > 0 && l.speed <= world.MAX_SPEED);
+		}
+		const prepared = scene.prepareScene(built);
+		assert.deepEqual(prepared.world.layers.map(l => l.blend), ['screen', 'add', 'screen', 'screen']);
+		assert.deepEqual(scene.captureScene(prepared).world.layers.map(l => l.blend), ['screen', 'add', 'screen', 'screen']);
+	}
+	const classic = presets.buildPresetScene('classic', current);
+	assert.ok(classic.world.layers.every(l => l.blend === 'normal'));
+	const legacy = presets.buildPresetScene('classic', current);
+	for (const l of legacy.world.layers) delete l.blend;
+	assert.ok(scene.prepareScene(legacy).world.layers.every(l => l.blend === 'normal'));
+	const bad = presets.buildPresetScene('classic', current);
+	bad.world.layers[0].blend = 'multiply';
+	assert.throws(() => scene.prepareScene(bad), /Unsupported|Invalid/);
 });
