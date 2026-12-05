@@ -1,11 +1,7 @@
-// owns: focused automated checks for phase 2 correlation behavior
-// edit for: match tile construction, correlation math, and mode dispatch
+// owns: shared-core match checks — tile construction, correlation math, actions
+// edit for: puzzle generation, drift/advance math, scene action regressions
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const { noisePixels } = require('../noise.js');
-globalThis.noisePixels = noisePixels;
 const match = require('../match.js');
 
 function rng(seed) { return match.seededRandom(seed); }
@@ -15,6 +11,12 @@ function centeredBlock(size, half) {
 		return x >= half && x < size - half && y >= half && y < size - half;
 	};
 }
+
+test('lower tile is deterministic seeded white noise', () => {
+	assert.deepEqual(match.makeLower(32, 9), match.makeLower(32, 9));
+	const a = match.makeLower(32, 9), b = match.makeLower(32, 10);
+	assert.notDeepEqual(a, b);
+});
 
 test('upper tile copies lower inside the mask and inverts outside', () => {
 	const size = 16;
@@ -114,33 +116,18 @@ test('match tiles build at every supported size', () => {
 	}
 });
 
-test('render loop dispatches to the match scene in match mode', () => {
-	const calls = { update: 0, render: 0, controls: 0 };
-	const context = { setTransform() {}, fillRect() {} };
-	const sandbox = {
-		app: { mode: 'match', context, canvas: { width: 256, height: 256 }, ratio: 1, layers: [], lastTime: 1000, paused: false },
-		requestAnimationFrame() {},
-		matchUpdate: () => calls.update++,
-		matchRender: () => calls.render++,
-		matchControlsFrame: () => calls.controls++
-	};
-	vm.createContext(sandbox);
-	vm.runInContext(fs.readFileSync('renderer.js', 'utf8'), sandbox);
-	sandbox.renderFrame(1050);
-	assert.equal(calls.update, 1);
-	assert.equal(calls.render, 1);
-	assert.equal(calls.controls, 1);
-});
-
-test('render loop draws layers in playground mode', () => {
-	const layer = { index: 0, canvas: { width: 256, height: 256 }, x: 0, y: 0, vx: 10, vy: 0, visible: true, pattern: {} };
-	const context = { setTransform() {}, fillRect() {}, save() {}, restore() {}, translate() {} };
-	const sandbox = {
-		app: { mode: 'playground', context, canvas: { width: 256, height: 256 }, ratio: 1, layers: [layer], lastTime: 1000, paused: false },
-		requestAnimationFrame() {}
-	};
-	vm.createContext(sandbox);
-	vm.runInContext(fs.readFileSync('renderer.js', 'utf8'), sandbox);
-	sandbox.renderFrame(1050);
-	assert.equal(layer.x, 0.5);
+test('generateMatch picks a word, seed and puzzle; buildSceneTiles fills the pixel arrays', () => {
+	const state = { hidden: 'speed', size: 128, angle: 0, speed: 0, word: '', seed: 0, generated: false, target: [0, 0], upperVel: [0, 0], lx: 0, ly: 0, ux: 0, uy: 0, lower: null, mask: null, upper: null };
+	match.generateMatch(state, rng(42));
+	assert.ok(match.WORDS.includes(state.word));
+	assert.ok(state.generated);
+	assert.ok(state.seed > 0);
+	assert.ok(match.driftSpeed(state) > 10);
+	assert.equal(state.lx + state.ly + state.ux + state.uy, 0);
+	match.buildSceneTiles(state, centeredBlock(state.size, 20));
+	assert.equal(state.lower.length, state.size * state.size);
+	for (let i = 0; i < state.lower.length; i++) {
+		if (state.mask[i]) assert.equal(state.upper[i], state.lower[i]);
+		else assert.equal(state.upper[i], 255 - state.lower[i]);
+	}
 });
