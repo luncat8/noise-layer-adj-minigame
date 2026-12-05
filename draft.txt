@@ -56,6 +56,19 @@ good to implement all.
 
 ## phase 3 - support noise animation in time dimension (not only xy-moving)
 
+## phase 4: add light sources:
+
+checkbox to dim scene light
+checkbox to enable light source in the background under all layers
+checkbox to enable light source attached to deepest layer and moving with it
+
+i expect light come through alpha holes . if this is difficult - then no need be very physical - just make light not dim as deep layers and visible will work.
+
+## phase 5: new mode hide text in layers
+
+in this mode text has better rendering:
+text draw only in solid pixels of layers. wrong angle/phase cause text from deep layers in not sync with above alpha holes or shifted. need to think how it should be better to make it not very difficult and user should see that his action gradually improve text visibility. avoid simple fade or other things that are not use layers properly
+
 ## gui
 
 settings slider size  mod2 , default 256x256, tiled, seamless
