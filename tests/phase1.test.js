@@ -85,6 +85,30 @@ test('squares holes yield crisp zero-alpha 1px pixel rain and antialiased rounde
 	assert.ok(wZero > 300000 && wFull > 300000 && wMid > 500);
 });
 
+test('tone holes open the darkest values first and keep the bright crests', () => {
+	const g = gen({ mode: 'grey', slope: 2.2, smooth: 0.25, dist: 'gauss', holes: 'tone', amount: 0.4, edge: 4, rim: 0 });
+	const px = noise.generate(g);
+	const full = noise.generate({ ...g, holes: 'none' });
+	const lum = [];
+	for (let i = 0; i < full.length; i += 4) lum.push(full[i]);
+	const cut = lum.sort((x, y) => x - y)[Math.floor(lum.length * 0.4)];
+	let open = 0, partial = 0, kept = 0, keptDark = 0;
+	for (let i = 0; i < px.length; i += 4) {
+		const a = px[i + 3];
+		if (a < 128) open++;
+		if (a > 0 && a < 255) partial++;
+		if (a === 255) {
+			kept++;
+			if (full[i] < cut - 4) keptDark++;
+		}
+	}
+	const coverage = open / (px.length / 4);
+	assert.ok(coverage > 0.36 && coverage < 0.44, 'half-alpha contour sits at the 40% cut, got ' + coverage);
+	assert.ok(partial > 10000, 'feathered edge');
+	assert.ok(keptDark / kept < 0.01, 'opaque pixels sit above the tone cut');
+	assert.deepEqual(px, noise.generate(g));
+});
+
 test('newScene builds four generated layers with a carried palette', () => {
 	const w = world.newScene();
 	assert.equal(w.layers.length, 4);
