@@ -4,7 +4,7 @@ const SCENE_FORMAT = 'noise-field/scene';
 const SCENE_VERSION = 2;
 const GEN_MODES = ['grey', 'rgb', 'duo'];
 const GEN_DISTS = ['gauss', 'uniform', 'bimodal', 'ridged', 'terrace'];
-const GEN_HOLES = ['none', 'blobs', 'veins', 'bands', 'cells', 'dots', 'squares'];
+const GEN_HOLES = ['none', 'blobs', 'veins', 'bands', 'cells', 'dots', 'squares', 'tone'];
 
 function sceneObject(value) {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid scene object.');
@@ -213,7 +213,7 @@ function captureSceneLayer(l) {
 	return {
 		id: l.id, gen: captureGen(l.gen),
 		angle: l.angle, speed: l.speed, scale: l.scale, secret: l.secret,
-		opacity: l.opacity, visible: l.visible, ox: l.ox, oy: l.oy,
+		opacity: l.opacity, blend: l.blend, visible: l.visible, ox: l.ox, oy: l.oy,
 		paint: encodeLayerPaint(l)
 	};
 }
@@ -234,6 +234,8 @@ function prepareSceneLayer(data, seenIds) {
 		scale,
 		secret: sceneNumber(data.secret, -1e6, 1e6),
 		opacity: sceneNumber(data.opacity, 0, 1),
+		// Scenes saved before blend modes existed are all plain source-over.
+		blend: data.blend === undefined ? 'normal' : sceneChoice(data.blend, Object.keys(BLENDS)),
 		visible: sceneBoolean(data.visible),
 		ox: (((sceneNumber(data.ox, -period * 4, period * 4) % period) + period) % period),
 		oy: (((sceneNumber(data.oy, -period * 4, period * 4) % period) + period) % period),
