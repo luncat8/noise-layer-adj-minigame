@@ -1,166 +1,189 @@
-# renderer-webgpu.1 — WebGPU HDR renderer over the shared world
+# renderer-webgpu.1 — WebGPU composition and native HDR presentation
 
-## Goal
+## Goal and rendering contracts
 
-Add a WebGPU renderer over the same shared core as the CPU reference renderer, with HDR
-compositing. It is the planned GPU path: the deferred WebGL renderer (`renderer-gl.js`) is
-not built, and WebGPU lands first. The renderer is an optional layer over the DOM-free world
-model, selected at boot with automatic CPU fallback, and exposes the same interface as
-`renderer.js` so `app.js` and the frame loop are renderer-agnostic.
+Add an optional WebGPU renderer over the [shared core](arch.1-core-plan.md), with automatic
+CPU fallback. No WebGL renderer is required. Preserve scene geometry, alpha holes, layer
+order and controls, rather than promising identical colors from two different blend spaces.
 
-HDR is the point of choosing WebGPU: compositing happens in half-float linear light, so the
-additive and screen glow layers can exceed 1.0 before a single tone-map pass maps the frame
-to display sRGB. The 8-bit CPU renderer clips those highlights to white; the HDR path keeps
-them bright and rolling off, which is exactly the glow-preset look the CPU renderer cannot
-fully reproduce.
+There are three distinct outputs:
 
-## Scope
+- **WebGPU HDR playground:** linear-light `rgba16float` composition and an extended-range
+  float canvas. Highlights above reference white survive presentation on a capable display.
+- **WebGPU SDR playground:** the same HDR intermediate, highlight-compressed to an ordinary
+  SDR canvas. This is HDR rendering with SDR presentation, not native display HDR.
+- **Correlation match:** encoded-sRGB byte arithmetic, independent of playground exposure,
+  lighting and tone mapping. Its exact cancellation is part of the puzzle mechanic.
 
-In scope:
+CPU remains the geometry/coverage reference and a usable SDR fallback. It does not define
+linear-HDR playground colors. WebGPU is not uniquely capable of float rendering; native
+extended-range canvas presentation is the relevant benefit here.
 
-- `renderer-wgpu.js` — WebGPU renderer owning HDR compositing of playground layers and match
-  tiles, with the same `{ render, renderMatch, refreshMatch, wordMask }` interface as
-  `renderer.js`.
-- HDR pipeline: linear-light compositing in an `RGBA16F` framebuffer, tone mapping to sRGB on
-  output.
-- Renderer selection in `main.js` (`pickRenderer`): try WebGPU first, fall back to CPU;
-  `?renderer=cpu|wgpu` override.
-- `index.html` load order: add `renderer-wgpu.js` after `renderer.js`.
+## Reference and corrections
 
-Out of scope (deferred):
+Reference: [galaxy WebGPU example](https://github.com/luncat8/galaxy-star-movement-demo/blob/dec55eff2a1c24f8032a18c72678232ef69a7b84/simple/simple-friction-field-webGPU.html),
+revision `dec55eff2a1c24f8032a18c72678232ef69a7b84`.
 
-- WebGL renderer (`renderer-gl.js`) — deferred; WebGPU is implemented first.
-- Fable shader hidden-word effect, holographic persistent word — deferred (see `arch.1-plan.md`).
-- Ergo features (A/B crossfade, editor undo, multi-line hidden text) — deferred (Phase 5).
+Useful reference decisions: separate float scene and presentation passes; canvas format
+`rgba16float`, `colorSpace: 'srgb'`, `toneMapping: { mode: 'extended' }`, opaque output;
+exposure before presentation; peak-based RGB scaling to preserve highlight chromaticity.
+Its high-dynamic-range media query chooses a default, not a measured display headroom.
 
-## Target file map
+The design must not confuse a float intermediate with HDR output, encode gamma twice,
+apply per-channel ACES clipping to colored emitters, or treat successful `configure()` as
+proof that the display is physically showing HDR. Ordinary screen blending also cannot
+create energy above 1 from bounded inputs; additive emission is the explicit HDR source.
 
-- renderer-wgpu.js — owns the WebGPU HDR renderer: framebuffer, layer/match textures,
-  compositing shader, tone mapping, render/refresh/wordMask. edit for GPU drawing and HDR.
-- main.js — owns renderer selection (`pickRenderer`). edit to try WebGPU before CPU.
-- index.html — owns script load order. edit to load `renderer-wgpu.js` after `renderer.js`.
+## Owners and interface
 
-`renderer.js` (CPU reference) is unchanged and remains the reference path: every visual
-decision is made there first, and the WebGPU renderer must match it within tolerance.
+- `renderer-wgpu.js`: device, shaders, textures, upload cache, composition, presentation,
+  resize, disposal, device-loss notification. It does not change scene data.
+- `renderer.js`: CPU reference. Share the existing mask rasterizer through a named owner
+  `text-mask.js` (pure move first), rather than duplicating word layout.
+- `text-mask.js`: Canvas2D glyph rasterization, shared by both renderers and later layer text.
+- `main.js`: asynchronous selection/boot and wiring; no shader or simulation logic.
+- `app.js`: one active renderer, loop suspension during replacement, refresh after a swap.
+- `ui/scene-file.js`: resolves the current canvas at save time, not a stale captured canvas.
+- `index.html`: local script order; mask helper before renderers, WebGPU after CPU.
 
-## HDR pipeline
+`async createWgpuRenderer(canvas, onLost)` returns a renderer or null.
+Keep `{ render, renderMatch, refreshMatch, wordMask }`; add `dispose()` and read-only
+presentation state (`hdr`, `sdr`, or CPU equivalent) for diagnostics. `refreshMatch` retains
+the existing call contract. Unavailable WebGPU is normal, not a fatal boot error.
 
-The frame is composited in linear light into an `RGBA16F` target, then tone-mapped and
-gamma-encoded to sRGB in the final pass.
+## Device, surface and fallback lifecycle
 
-- **Linear-light compositing.** Layer `pix` bytes are 8-bit sRGB. They are uploaded as
-  `RGBA8U` textures and decoded to linear in the shader (`sRGB -> linear`), then composited
-  with the layer's blend op in half-float. Additive (`lighter`) and screen layers can now
-  exceed 1.0; the bright crests of glow presets roll off instead of clipping to white.
-- **Tone mapping.** One final full-screen pass maps HDR to display sRGB. ACES filmic is the
-  default: it preserves bright highlights and gives the glow a filmic rolloff. A Reinhard
-  option is kept as a simpler fallback. The tone-map and gamma are a single output shader
-  step, not per-layer.
-- **Reference.** The CPU renderer composites in 8-bit sRGB and clips. After tone mapping, the
-  WebGPU output matches the CPU renderer within a per-channel tolerance on ordinary layers;
-  on glow layers the WebGPU path is intentionally brighter where the CPU path clips. The
-  hidden-word match is renderer-agnostic and must look identical on both.
+1. Honor `?renderer=cpu` without probing WebGPU. Otherwise request adapter/device only in a
+   secure/trustworthy context where `navigator.gpu` is available. Keep file-friendly CPU boot.
+2. Prepare WebGPU on a fresh unattached canvas. Compile pipelines asynchronously and use
+   validation error scopes; asynchronous validation failures do not reliably throw from
+   `configure()`. Check configuration where supported as well as error scopes.
+3. Try an `rgba16float` extended canvas. If unsupported, use
+   `navigator.gpu.getPreferredCanvasFormat()` with standard SDR presentation. The intermediate
+   remains `rgba16float` in either case. If WebGPU setup fails, dispose partial resources and
+   select CPU on an untouched/fresh canvas.
+4. Attach the selected canvas before wiring hosts, scene-file export and the frame loop.
+   Carry over id, class, dimensions and accessibility attributes. A canvas that acquired a
+   WebGPU context cannot subsequently acquire a 2D context; returning null alone is not a
+   sufficient fallback strategy.
+5. On `device.lost`, suspend GPU frames, dispose idempotently, replace the canvas and select
+   CPU once. Keep scene, pause state and offsets; refresh match resources and export target.
+   Do not restart the app, add a second loop, or re-register UI listeners.
 
-## Renderer design
+`?renderer=wgpu` requests WebGPU but still falls back with visible status when unavailable.
+Show GPU presentation mode separately from display capability. `(dynamic-range: high)` is
+only a capability hint; default requested headroom H to 4 with that hint and 1 otherwise,
+with a 1–4 user override. Re-evaluate the hint on display changes unless overridden. Do not
+advertise an exact measured headroom or guarantee physical brightness from this query.
 
-`createWgpuRenderer(canvas)` returns `{ render, renderMatch, refreshMatch, wordMask }`, or
-`null` when WebGPU is unavailable (no `navigator.gpu`, or adapter/device request fails).
-`main.js` falls back to `createRenderer(canvas)` on null.
+## Color, alpha and textures
 
-- **Boot and device.** Request `navigator.gpu.requestAdapter()` then `requestDevice()`
-  asynchronously; return null on any failure. The canvas is an `HTMLCanvasElement`; the
-  WebGPU surface is created from it (`canvas.getContext('webgpu')` / `GPUCanvasContext`).
-  Resize recreates the surface and framebuffer to the canvas backing size (DPR-capped).
-- **Textures.** One texture per layer, uploaded when `l.dirty` (same trigger as the CPU
-  renderer's `upload`). `RGBA8U` with repeat wrap and mipmaps (generated after upload) so
-  scaled-down layers stay smooth. Stale textures for removed layers are released. Match
-  tiles (lower/upper grey canvases) are uploaded as textures on `refreshMatch`.
-- **Compositing shader.** One full-screen triangle, one program. Per layer, sample the layer
-  texture at the layer's offset/scale, apply opacity and the blend op:
-  - `normal` (source-over): standard alpha blend.
-  - `screen`: `dst + src * (1 - dst)` in linear HDR.
-  - `add` (lighter): `dst + src` in linear HDR (the HDR-relevant case).
-  Depth fade, shadow and vignette match the CPU renderer's math, applied in linear space.
-  Layers composite deep-to-top, the same order as the CPU renderer.
-- **Match render.** The two match tiles drawn as repeating textures translated by the layer
-  offsets, upper at 50% alpha — identical math to the CPU renderer, so the word behaves the
-  same on both.
-- **wordMask.** Rasterizes the hidden word to a `Uint8Array` mask. This is not a GPU concern
-  (the mask feeds `match.js`, not the compositor); the WebGPU renderer reuses the same
-  canvas2D rasterization as the CPU renderer so the mask is byte-identical.
-- **No per-frame allocation.** Buffers, bind groups and scratch are created once at setup and
-  mutated in place; the frame loop only updates offsets and draws.
+Use WebGPU format names: `rgba8unorm`, `rgba8unorm-srgb`, `rgba16float`.
+Layer `pix` is straight-alpha encoded sRGB; alpha is linear coverage, never gamma-decoded.
+At upload, convert RGB to linear, premultiply by alpha, and cache it in a float texture.
+Generate mip levels explicitly (WebGPU has no automatic mipmap generation) by averaging
+linear premultiplied RGBA. Filter premultiplied values with repeat addressing; holes must
+not acquire dark/colored fringes. Dirty tiles alone regenerate uploads and mips. A conversion
+render pass can sample `rgba8unorm-srgb` for automatic RGB decode, then write linear
+premultiplied `rgba16float`; do not also decode manually. No float32 filtering feature is needed.
 
-## Renderer selection and boot
+Blend a premultiplied sample S with effective alpha a over the opaque scene D:
 
-`main.js` `pickRenderer(canvas)`:
+- Normal: `S + D * (1 - a)`.
+- Add: `D + S` (emission may exceed 1).
+- Screen: use bounded straight source color C and coverage a,
+  `D + a * C * (1 - clamp(D, 0, 1))`. This explicitly extends SDR screen without
+  subtracting existing HDR energy when D > 1; it is artistic, not physical transport.
 
-- Read `?renderer=` query. `cpu` forces the CPU renderer. `wgpu` forces WebGPU (fall back to
-  CPU if unavailable, for testing).
-- Otherwise try `createWgpuRenderer(canvas)` first; on null, use `createRenderer(canvas)`.
-- `app.startLoop(renderer)` is unchanged: the frame loop calls `step(world, dt)` then
-  `renderer.render(world)` (or `renderer.renderMatch(s)`), identical for CPU and WebGPU.
+Opacity multiplies both premultiplied RGB and alpha. Depth fade mixes the accumulated
+non-emissive scene toward linear `world.bg` between visible layers, matching CPU order.
+Shadow uses the same alpha silhouette and screen offset (7, 11 CSS px), only for normal
+layers. Vignette applies once after composition. Lighting adds an emission path specified
+in [phase 3](lighting.3-plan.md); it is not implicitly created by normal/screen blending.
 
-## Phased implementation
+## Pass layout and resources
 
-Phases are ordered for usefulness; each validates before the next starts.
+Use full-screen triangles and two reusable `rgba16float` ping-pong targets. For each visible
+layer, read the previous scene and layer texture, then write the next scene. Never sample a
+texture while using the same subresource as a render attachment. A single pipeline can
+implement normal/add/screen and shifted alpha shadows with a blend-mode uniform; it still
+requires successive draws, not one magic draw for every layer. Bind groups target both
+ping-pong directions and are rebuilt only when resources change.
 
-### Phase 0 — WebGPU device and surface
+Transforms use CSS pixels with DPR-capped backing dimensions (cap 2). Tile sampling must
+match `SPAN * scale`, offset sign, Y direction and repeating seams in `renderer.js`.
+Recreate size-dependent targets only when backing size changes, destroy stale textures on
+layer removal/scene swap, release all resources on disposal. Budget all full-resolution
+float targets, mips and later emission buffers; do not allocate per layer per frame.
+Reuse uniform arrays, upload staging and bind groups. Command encoders, render-pass encoders,
+current canvas views and command buffers are necessarily created/acquired each GPU frame;
+"no per-frame allocation" means no avoidable application-side heap churn, not zero WebGPU objects.
 
-`createWgpuRenderer` boots the adapter/device, creates the canvas surface and an
-`RGBA16F` framebuffer sized to the canvas. Returns null on any WebGPU failure. Validation:
-L1 — a node/headless smoke that the function returns null without WebGPU and does not throw;
-manual pass: page boots and renders via CPU fallback when WebGPU is absent.
+## Presentation
 
-### Phase 1 — HDR playground compositing
+Apply exposure once: `C = max(sceneRGB * 2^EV, 0)`.
+Use a chromaticity-preserving shoulder, as in the reference:
 
-Upload layer textures (RGBA8U + mipmaps), decode sRGB to linear, composite layers with the
-three blend ops in the `RGBA16F` target, tone-map to sRGB on output. Match the CPU renderer's
-composition (offset, scale, opacity, depth fade, shadow, vignette). Validation: L1; manual
-parity pass: the same playground scene on CPU and WebGPU looks the same on ordinary layers,
-and the WebGPU glow layers roll off where CPU clips.
+`p = max(C.r, C.g, C.b)`
 
-### Phase 2 — match rendering and parity
+`mappedPeak = p / sqrt(1 + (p / H)^2)`
 
-Match tile textures, the two-tile 50%-alpha render, `refreshMatch` and `wordMask`. Validation:
-L1; manual pass: reach LOCKED in both hidden variants on WebGPU, the word appears at alignment
-and dissolves on desync exactly as on CPU.
+`out = C * mappedPeak / max(p, epsilon)` (black remains black).
 
-### Phase 3 — selection wiring
+H is requested HDR headroom on extended output and exactly 1 on SDR. The mapping is
+near-linear for small signals and asymptotically bounded by H, without independently
+whitening RGB channels. Exposure/headroom are presentation settings, not puzzle state.
 
-`main.js` `pickRenderer` tries WebGPU first with `?renderer=cpu|wgpu` override; `index.html`
-loads `renderer-wgpu.js`. Validation: L2 full suite + manual pass list.
+- Extended `rgba16float` output: write linear extended-sRGB RGB, alpha 1. Do not apply an
+  SDR OETF or clamp to 1 before the browser's extended presentation.
+- Preferred SDR unorm output: apply the exact piecewise sRGB OETF once after the H=1
+  shoulder; if an sRGB render-target view performs encoding, do not encode again in WGSL.
+- PNG screenshots remain explicitly SDR: render/read a separate SDR output when exporting
+  GPU scenes rather than assuming `canvas.toBlob()` preserves extended float highlights.
+  Reuse existing bounded PNG metadata and atomic restore. A browser export test must verify
+  the visible preview as well as metadata for both HDR and SDR GPU canvases.
 
-## Validation
+## Correlation match is a separate path
 
-- L0 `node --check` on every touched file, every edit batch.
-- L1 targeted smoke after behavior changes; the renderer is DOM/GPU-bound, so node tests cover
-  only the DOM-free core — the WebGPU renderer is validated by the headless browser smoke and
-  the manual parity pass.
-- L2 full suite (`node --test tests/*.test.js`) when `index.html` load order or `main.js`
-  (boot/wiring) is touched.
-- One file per commit; moves are pure moves.
+`upperFromLower` inverts encoded bytes. Decoding the tiles to linear before a 50% blend
+breaks cancellation: the mean of linear black/white is not encoded middle grey.
 
-## Manual pass list
+Upload match greyscale as `r8unorm` without sRGB conversion; sample with the same repeating
+interpolation/coordinates as CPU, then compute `m = 0.5 * lower + 0.5 * upper` in encoded
+space. Bypass playground exposure, shoulder, lighting, depth fade and vignette.
+Write m directly to non-sRGB SDR output, or decode m to linear exactly once for extended
+float output. The displayed result remains SDR/reference-white on an HDR canvas.
+Use the same rasterized mask and seam margins on both renderers. No word alpha, contrast
+or position may be driven by the drift/readout score.
 
-- WebGPU unavailable: page boots and renders via CPU fallback with no error.
-- `?renderer=cpu` forces CPU; `?renderer=wgpu` forces WebGPU (falls back to CPU if absent).
-- A playground scene renders on WebGPU with the same composition as CPU on ordinary layers.
-- Glow presets (Tide, Kiln, Iris, Lichen) on WebGPU: bright crests roll off in HDR instead of
-  clipping to white; the look is at least as good as CPU, not worse.
-- Match: reach LOCKED in both hidden variants on WebGPU; the word appears at alignment,
-  dissolves on desync, and holds when solved — identical behavior to CPU.
-- Resize and DPR changes recreate the surface cleanly (no dropped frames, no stale textures).
-- The frame loop stays smooth (no per-frame allocations); no WebGPU validation errors in the
-  console.
+## Implementation stages
 
-## Notes
+- **Stage 0 — device and presentation:** async setup, validation scopes, float intermediate,
+  extended/SDR outputs, resize/dispose and safe CPU fallback.
+- **Stage 1 — playground:** linear premultiplied uploads/mips, ping-pong composition,
+  screen/add policy, transforms, shadow, fade, vignette and presentation controls.
+- **Stage 2 — match and integration:** encoded-byte match, shared mask owner, async boot,
+  device-loss replacement, renderer overrides and SDR PNG export.
+- **Phase 3:** [light sources](lighting.3-plan.md).
+- **Phase 4:** [solid-layer text](text-layers.4-plan.md).
 
-- The WebGL renderer (`renderer-gl.js`) remains deferred. Its design in `arch.1-plan.md` is
-  the reference for what a GPU renderer over this world must do; the WebGPU renderer covers
-  the same responsibilities in HDR and supersedes it.
-- HDR is why WebGPU is chosen over WebGL here: `RGBA16F` framebuffers and linear-light
-  compositing are straightforward in WebGPU, and the additive glow look is the main visual
-  gain. If a future WebGL path is ever needed, it would be a non-HDR fallback.
-- The CPU renderer stays the reference and is not changed to HDR; parity is defined as
-  "matches within tolerance on ordinary layers, intentionally better on glow."
+## Validation and manual pass
+
+- Node tests: color-transfer endpoints/round trips, premultiplied alpha edges, blend
+  equations including D > 1, shoulder hue ratios and H bounds, encoded match cancellation.
+- Boot smoke: missing API, adapter/device/pipeline/configuration failure, SDR-only WebGPU,
+  forced CPU, and device loss after successful rendering. Assert one canvas/loop, preserved
+  scene/pause state and usable save/open after every fallback.
+- Browser GPU tests: validation errors fail the run; inspect float readback to prove values
+  above 1 survive before presentation. HDR screenshots alone cannot prove physical HDR.
+- Compare CPU/GPU geometry with fixed transforms, opacity and holes, not arbitrary tight
+  per-channel parity for linear vs encoded blending. Match screenshots do require close
+  SDR parity, flat outside-word grey at lock and identical alignment/desync behavior.
+- Manually compare extended output on a real HDR display with SDR H=1 output; saturated
+  additive highlights stay colored and brighter than reference white. On SDR displays,
+  explicitly label SDR presentation and retain smooth highlight rolloff.
+- Exercise DPR/resize/display changes, layer removal, transparent painted edges, repeat
+  seams, presets, both match variants, PNG save/open and runtime device loss.
+- Run `node --check` on touched JS, targeted smoke per stage, and the full existing suite
+  for shared mask moves or boot/load-order changes. Record actual GPU/browser/display
+  coverage; software/no-GPU tests do not count as HDR validation.
