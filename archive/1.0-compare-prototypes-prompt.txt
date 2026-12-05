@@ -1,0 +1,62 @@
+we have very good
+prototype/noise-layers/a1-claude-fable-5.2-xhigh
+
+i recommend to think is possible to combine it with current. 
+- port it to js
+- make GPU render optional with shared common js
+- or keep it separate and just deduplicate
+- or use it as main architecture
+
+thoughts: 
+- in sandbox it is better to test and develop js version because there is no good browser and swiftshader is slow, so good to implement new features in CPU code and port to GPU finally when all ok.
+- prototype/noise-layers/a1-claude-fable-5.2-xhigh probably has better architecture and gui. worth to use it as main, and fallback to CPU if webGL is not available
+- current gui worth to keep as separate html, and implement current generators to fable-version
+
+
+think is any good ideas from
+prototype/noise-layers/a1-ergo-1.0
+probably their generator (preset) is worth to implement in main
+
+because task is big, firstly make a plan that we will implement before proceed to other plans 2..
+
+
+# evaluate prototypes and produce a migration plan (PLANNING ONLY — no implementation)
+
+## Context
+- `main` = the project in the repository root — current implementation.
+- `fable` = `prototype/noise-layers/a1-claude-fable-5.2-xhigh` — a WebGL prototype with
+  what looks like a better architecture and GUI. Treat it as a strong candidate to become
+  the main implementation.
+- `ergo` = `prototype/noise-layers/a1-ergo-1.0` — a prototype written by a weaker model.
+  Its GUI is weak, but its generator/preset looks interesting worth to implement similar noise.
+
+The prototypes are read-only reference. Do not modify or delete them.
+
+1. This sandbox has no usable browser, and SwiftShader is too slow to be practical.
+   => CPU is the reference implementation. New features are developed and landed on the CPU
+      path first; GPU is a later port, never the primary target.
+
+## Step 1 — Analysis
+Read all three codebases. Compare `main` vs `fable` on: architecture, module structure,
+GUI, generator/preset API, and how cleanly rendering is split CPU/GPU. For `ergo`, judge
+independently what is worth keeping versus what is just low-quality simplification —
+don't take my characterization above on faith, verify it against the code.
+
+## Step 2 — Options
+Assess how `fable` can be combined with `main`. These are mutually exclusive candidates,
+not a to-do list:
+  A. Port `fable` into the main codebase, make it the main architecture, with GPU rendering
+     as an optional layer over a shared JS core.
+  B. Keep `fable` separate from `main` and only extract/deduplicate the shared code.
+  C. Promote `fable` to main, and keep `main`'s GUI as a separate standalone HTML page,
+     porting `main`'s current generators into it.
+  D. Something else, if justified.
+
+For each: pros / cons. Then give your recommendation and why.
+If the code doesn't make the choice clear, ask me rather than guessing.
+Also state what specifically should be ported from `ergo` and what should be skipped.
+
+## Step 3 — ask if need decisions or something not clear
+
+
+## Step 4 — plan

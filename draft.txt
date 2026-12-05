@@ -69,3 +69,8 @@ save load png a. with metadata to restore scene
 
 
 match controls: implement switchable variants (direction vs direction+speed; radar vs distance-only phase assist) — play and decide defaults.
+
+
+### prototypes generic source and typescript
+
+(typically we dont need it to continue development): c4f92e7006fc9db664ad4ea63eb016a7f2922d9c
