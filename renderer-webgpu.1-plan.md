@@ -2,7 +2,7 @@
 
 ## Goal and rendering contracts
 
-Add an optional WebGPU renderer over the [shared core](arch.1-core-plan.md), with automatic
+Add an optional WebGPU renderer over the [shared core](archive/arch.1-core-plan.md), with automatic
 CPU fallback. No WebGL renderer is required. Preserve scene geometry, alpha holes, layer
 order and controls, rather than promising identical colors from two different blend spaces.
 
@@ -16,7 +16,7 @@ There are three distinct outputs:
   lighting and tone mapping. Its exact cancellation is part of the puzzle mechanic.
 
 WebGPU image export is out of scope for these stages: see the
-[SDR PNG plan](png-export.1-plan.md) and
+[SDR PNG plan](archive/png-export.1-plan.md) and
 [deferred Ultra HDR JPEG plan](hdr-export.1-plan.md). HDR JPEG captures owned linear scene
 radiance before display mapping, not the SDR preview or a guessed gain from screenshots.
 
@@ -51,7 +51,7 @@ create energy above 1 from bounded inputs; additive emission is the explicit HDR
 - `main.js`: asynchronous selection/boot and wiring; no shader or simulation logic.
 - `app.js`: one active renderer, loop suspension during replacement, refresh after a swap.
 - `ui/scene-file.js`: imports scenes independently of the renderer; CPU/WebGPU PNG export follows
-  the separate [SDR snapshot contract](png-export.1-plan.md).
+  the separate [SDR snapshot contract](archive/png-export.1-plan.md).
 - `index.html`: local script order; mask helper before renderers, WebGPU after CPU.
 
 `async createWgpuRenderer(canvas, onLost)` returns a renderer or null.
@@ -148,7 +148,7 @@ whitening RGB channels. Exposure/headroom are presentation settings, not puzzle 
   select a linear transfer function. Never clamp to 1 before extended presentation.
 - Preferred SDR unorm output: apply the exact piecewise sRGB OETF once after the H=1
   shoulder; if an sRGB render-target view performs encoding, do not encode again in WGSL.
-- GPU PNG screenshots/readback have their own [independent export contract](png-export.1-plan.md).
+- GPU PNG screenshots/readback have their own [independent export contract](archive/png-export.1-plan.md).
   Ordinary rendering does not allocate snapshot-only targets or mapping buffers.
 - Actual HDR image saving uses [Ultra HDR JPEG plus gain map](hdr-export.1-plan.md),
   derived from renderer-owned linear scene data; no swapchain interception is required.
