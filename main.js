@@ -47,6 +47,31 @@ function wireAndStart(renderer, fallback) {
 		}
 	});
 
+	// Dynamic point-light interaction on the stage.
+	const canvas = $("canv");
+	const lightFromEvent = (e) => {
+		const r = canvas.getBoundingClientRect();
+		return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+	};
+	canvas.addEventListener("pointermove", (e) => {
+		const cur = app.world.cursorLight;
+		if (!cur || !cur.on) return;
+		const p = lightFromEvent(e);
+		cur.x = p[0]; cur.y = p[1];
+	});
+	canvas.addEventListener("click", (e) => {
+		if (app.mode !== "playground") return;
+		const p = lightFromEvent(e);
+		spawnLightAt(app.world, p[0], p[1], app.lightZ);
+	});
+	canvas.addEventListener("wheel", (e) => {
+		const cur = app.world.cursorLight;
+		if (!cur) return;
+		e.preventDefault();
+		if (e.shiftKey) cur.intensity = Math.min(4, Math.max(0.1, cur.intensity + (e.deltaY < 0 ? 0.15 : -0.15)));
+		else cur.z = Math.min(1, Math.max(0, cur.z + (e.deltaY < 0 ? -0.07 : 0.07)));
+	}, { passive: false });
+
 	initPanelHost($("panel-box"), {
 		select: (i) => app.selectLayer(i),
 		close: () => app.toggleEditor(false),

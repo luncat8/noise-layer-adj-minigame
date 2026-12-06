@@ -139,3 +139,88 @@ test('a normalized anchor is deterministic, solid and moves with the carrier', (
 	assert.equal(moved.cx, 49 + noise.SPAN * anchor[0]);
 	assert.equal(moved.radius, source.radius * 2);
 });
+
+test('newScene seeds an empty light list and a default cursor light', () => {
+	const w = world.newScene();
+	assert.deepEqual(w.lights, []);
+	assert.equal(w.cursorLight.on, false);
+	assert.ok(/^#[0-9a-f]{6}$/.test(w.cursorLight.color));
+});
+
+test('layerDepth brackets the viewer and the stack', () => {
+	assert.equal(lighting.layerDepth(0, 4), 0.2);
+	assert.equal(lighting.layerDepth(3, 4), 0.8);
+	assert.ok(lighting.layerDepth(0, 4) < lighting.layerDepth(1, 4));
+});
+
+test('addRandomLights respects the cap, depth band and stack bounds', () => {
+	const w = world.newScene();
+	lighting.addRandomLights(w, 'b3', 5);
+	assert.equal(w.lights.length, 5);
+	const front = lighting.layerDepth(2, 4), back = lighting.layerDepth(3, 4);
+	for (const l of w.lights) {
+		assert.ok(l.z > front && l.z < back, 'between layer 3 and 4');
+		assert.ok(l.radius >= 0.04 && l.radius <= 1);
+	}
+	lighting.addRandomLights(w, 'above', 100);
+	assert.equal(w.lights.length, lighting.MAX_DYNAMIC_LIGHTS);
+	const small = world.newScene();
+	small.layers.length = 3;
+	lighting.addRandomLights(small, 'b3', 4);
+	assert.equal(small.lights.length, 0, 'band past the stack adds nothing');
+});
+
+test('spawnLightAt honours the band and the cap', () => {
+	const w = world.newScene();
+	const lt = lighting.spawnLightAt(w, 0.3, 0.7, 'above');
+	assert.ok(lt && w.lights.length === 1);
+	assert.ok(lt.z >= 0 && lt.z < lighting.layerDepth(0, 4));
+	for (let i = 0; i < lighting.MAX_DYNAMIC_LIGHTS; i++) lighting.spawnLightAt(w, 0.5, 0.5, 'above');
+	assert.equal(lighting.spawnLightAt(w, 0, 0, 'above'), null, 'cap blocks further spawns');
+});
+
+test('toggleSceneLightOff clears ambient first, then spawned sources', () => {
+	const w = world.newScene();
+	w.lighting.dim = true;
+	assert.equal(lighting.toggleSceneLightOff(w), 'ambient');
+	assert.deepEqual(w.lighting, { dim: false, background: false, deep: false });
+	lighting.addRandomLights(w, 'above', 2);
+	assert.equal(lighting.toggleSceneLightOff(w), 'lights');
+	assert.deepEqual(w.lights, []);
+});
+
+test('collectLights merges spawned sources with the cursor light', () => {
+	const w = world.newScene();
+	lighting.addRandomLights(w, 'above', 2);
+	const out = [];
+	lighting.collectLights(w, out);
+	assert.equal(out.length, 2);
+	w.cursorLight.on = true;
+	lighting.collectLights(w, out);
+	assert.equal(out.length, 3);
+});
+
+test('prepareLights and prepareCursorLight validate and round-trip', () => {
+	const lights = [{ x: 0.1, y: 0.2, z: 0.3, color: '#ffd6a0', radius: 0.2, intensity: 1.4 }];
+	assert.deepEqual(lighting.prepareLights(lights), lights);
+	assert.deepEqual(lighting.prepareLights(undefined), []);
+	assert.throws(() => lighting.prepareLights('x'), /light sources/);
+	assert.throws(() => lighting.prepareLights([{ x: 0, y: 0, z: 0, color: 'red', radius: 0.2, intensity: 1 }]), /light colour/);
+	const cur = lighting.prepareCursorLight({ on: true, x: 0.4, z: 0.5, intensity: 2 });
+	assert.equal(cur.on, true);
+	assert.equal(cur.z, 0.5);
+	assert.deepEqual(lighting.prepareCursorLight(undefined), lighting.defaultCursorLight());
+});
+
+test('scene round-trips dynamic lights through capture and prepare', () => {
+	const w = world.newScene();
+	lighting.addRandomLights(w, 'above', 3);
+	w.cursorLight.on = true;
+	const captured = scene.captureWorldScene(w);
+	assert.equal(captured.lights.length, 3);
+	assert.equal(captured.cursorLight.on, true);
+	const prepared = scene.prepareWorldScene(captured);
+	assert.equal(prepared.lights.length, 3);
+	assert.equal(prepared.cursorLight.on, true);
+	assert.deepEqual(prepared.lights, w.lights);
+});

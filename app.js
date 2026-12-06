@@ -9,6 +9,7 @@ const app = {
 	sel: 0,
 	edit: false,
 	ui: true,
+	lightZ: "above",
 	anim: 0,
 	lastTime: 0,
 	compassClock: 0,

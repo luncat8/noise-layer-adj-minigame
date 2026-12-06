@@ -14,6 +14,9 @@ function createRenderer(canvas) {
 	let backgroundGradient = null, backgroundWidth = 0, backgroundHeight = 0;
 	const carrierScratch = {};
 	const noLighting = { dim: false, background: false, deep: false };
+	const lightScratch = [];
+	let emiDyn = null, emiDynCtx = null;
+	const glowCache = new Map();
 	const upload = (l, entry) => {
 		if (!entry) {
 			const tile = document.createElement('canvas');
@@ -88,7 +91,8 @@ function createRenderer(canvas) {
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
 		const L = world.lighting || noLighting;
-		const active = L.background || L.deep;
+		const lights = collectLights(world, lightScratch);
+		const active = L.background || L.deep || lights.length > 0;
 		ctx.globalAlpha = 1;
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
@@ -124,7 +128,7 @@ function createRenderer(canvas) {
 			ctx.fillRect(0, 0, w, h);
 			ctx.globalAlpha = 1;
 		}
-		if (active) compositeEmission(world, L, w, h);
+		if (active) compositeEmission(world, L, lights, w, h);
 	};
 
 	// Coverage mask whose alpha = tileAlpha * layer opacity, cached per entry/opacity.
@@ -215,8 +219,27 @@ function createRenderer(canvas) {
 		c.globalCompositeOperation = 'source-over';
 	};
 
+	// Warm radial sprite, tinted per light colour, brightness scaled at draw time.
+	const glowSpriteFor = (color) => {
+		let c = glowCache.get(color);
+		if (c) return c;
+		c = document.createElement('canvas');
+		c.width = c.height = 128;
+		const g = c.getContext('2d');
+		const [r, gr, b] = hexToRgb01(color);
+		const rr = r * 255 | 0, gg = gr * 255 | 0, bb = b * 255 | 0;
+		const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+		grad.addColorStop(0, `rgba(${rr},${gg},${bb},1)`);
+		grad.addColorStop(0.5, `rgba(${rr},${gg},${bb},0.45)`);
+		grad.addColorStop(1, `rgba(${rr},${gg},${bb},0)`);
+		g.fillStyle = grad;
+		g.fillRect(0, 0, 128, 128);
+		glowCache.set(color, c);
+		return c;
+	};
+
 	// Keep emission out of the surface fade, shadow, vignette and ambient paths.
-	const compositeEmission = (world, L, w, h) => {
+	const compositeEmission = (world, L, lights, w, h) => {
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
 		if (!emi) { emi = document.createElement('canvas'); emiCtx = emi.getContext('2d'); }
 		if (emi.width !== canvas.width || emi.height !== canvas.height) {
@@ -241,6 +264,58 @@ function createRenderer(canvas) {
 		ctx.globalCompositeOperation = 'lighter';
 		ctx.drawImage(emi, 0, 0, w, h);
 		ctx.globalCompositeOperation = 'source-over';
+		if (lights.length) compositeDynamic(world, lights, w, h);
+	};
+
+	// Each light is built into its own buffer so the ambient emission above is
+	// never carved by its shadows. Layers in front of a light (smaller depth) carve
+	// the glow with their coverage shifted away from the light; the glow is added at
+	// the deepest front layer so nearer layers cast the shadow, and lights with no
+	// front layer (above all) are added untouched at the end.
+	const compositeDynamic = (world, lights, w, h) => {
+		if (!emiDyn) { emiDyn = document.createElement('canvas'); emiDynCtx = emiDyn.getContext('2d'); }
+		if (emiDyn.width !== canvas.width || emiDyn.height !== canvas.height) {
+			emiDyn.width = canvas.width; emiDyn.height = canvas.height;
+		}
+		const dpr = Math.min(window.devicePixelRatio || 1, 2);
+		emiDynCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		emiDynCtx.clearRect(0, 0, w, h);
+		emiDynCtx.globalAlpha = 1;
+		const n = world.layers.length;
+		const cx = w / 2, cy = h / 2, minDim = Math.min(w, h);
+		const frontDepth = layerDepth(0, n);
+		for (let i = n - 1; i >= 0; i--) {
+			const l = world.layers[i];
+			if (!l.visible) continue;
+			const e = tiles.get(l);
+			if (!e) continue;
+			const d = layerDepth(i, n);
+			const nd = i < n - 1 ? layerDepth(i + 1, n) : 2;
+			const cov = coverageFor(e, l.opacity);
+			for (const lt of lights) {
+				if (d >= lt.z) continue;
+				const dirx = cx - lt.x * w, diry = cy - lt.y * h;
+				const dl = Math.hypot(dirx, diry) || 1;
+				const sh = (lt.z - d) * 0.5 * minDim;
+				emiDynCtx.globalCompositeOperation = 'destination-out';
+				drawTiled(cov, l, w, h, dirx / dl * sh, diry / dl * sh, emiDynCtx);
+				if (i === n - 1 || nd >= lt.z) stampGlow(lt, w, h, minDim);
+			}
+		}
+		for (const lt of lights) {
+			if (lt.z <= frontDepth) stampGlow(lt, w, h, minDim);
+		}
+		ctx.globalCompositeOperation = 'lighter';
+		ctx.drawImage(emiDyn, 0, 0, w, h);
+		ctx.globalCompositeOperation = 'source-over';
+		ctx.globalAlpha = 1;
+	};
+
+	const stampGlow = (lt, w, h, minDim) => {
+		const rp = lt.radius * minDim;
+		emiDynCtx.globalCompositeOperation = 'lighter';
+		emiDynCtx.globalAlpha = lt.intensity;
+		emiDynCtx.drawImage(glowSpriteFor(lt.color), lt.x * w - rp, lt.y * h - rp, rp * 2, rp * 2);
 	};
 
 	const greyCanvas = (bytes, size) => {

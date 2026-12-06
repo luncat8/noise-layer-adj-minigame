@@ -13,3 +13,13 @@
 - validation: offline CPU PNG save/open retains lighting, anchors and pixels; malformed lighting import stays atomic; custom image round-trip and 400px mobile smoke pass, zero page errors. Open-window CPU screenshot reviewed.
 - coverage: hardware HDR brightness/color, display changes and broad interactive motion/brush feel remain manual; software SDR evidence is not native HDR-display validation.
 - next: perform the plan's hardware HDR/manual pass, then `text-layers.4-plan.md` without implicitly applying playground lighting to its contrast palette.
+
+# dynamic point lights (2026-12-06)
+- changed: `lighting.js` (feature): `world.lights` + `world.cursorLight` model — `layerDepth`, `zBand`, `addRandomLights`, `spawnLightAt`, `toggleSceneLightOff` (ambient first, then sources), `setCursorLight`, `collectLights`, `prepareLights`/`prepareCursorLight` for v3 persistence.
+- changed: `world.js`, `scene.js` (feature): seed empty `lights` + default cursor light; capture/prepare both atomically so scenes round-trip.
+- changed: `renderer.js`, `renderer-wgpu.js` (feature): composite each light into emission with per-layer shadows — front layers carve the glow by a depth-scaled coverage offset, glow injected at the deepest front layer, above-all lights added untouched; WebGPU folds the loop into `emitStep` (uniform light array, no new passes).
+- changed: `ui/panel.js`, `app.js`, `main.js` (feature): Lighting group gains Scene-light-off, Add-lights (depth picker) and Cursor-light toggle; canvas pointer spawns a light, wheel moves cursor-light Z, Shift+wheel its intensity.
+- decisions: CPU shadow uses a constant coverage offset away from the light (per-pixel too slow in Canvas2D); GPU uses true per-pixel radial shadow in `emitStep`. 'off' band replaced by 'full random'; cursor checkbox owns off. Wheel = cursor-light Z, Shift+wheel = intensity.
+- validation: `node --test tests/*.test.js` 78/78; added dynamic-light unit tests; CPU render path smoke-tested with a stub canvas (lights + cursor + lights-only + clear).
+- pitfalls: WGSL dynamic path not pixel-verified offline (no shader compile here); cross-context CanvasPattern reuse from `emiCtx` onto `emiDynCtx` relies on spec.
+- next: hardware HDR brightness/color, real WebGPU shadow pixels and interactive feel remain manual.

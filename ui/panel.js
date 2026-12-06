@@ -400,6 +400,7 @@ function sceneGroup() {
 function lightingGroup() {
 	const grp = makeGroup("Lighting");
 	const w = () => panel.world;
+	const checks = {};
 	const add = (label, key, title) => {
 		const c = makeCheck({
 			label, title,
@@ -407,11 +408,46 @@ function lightingGroup() {
 			onChange: (v) => { w().lighting[key] = v; },
 		});
 		grp.body.append(c.el);
+		checks[key] = c;
 		return c;
 	};
 	add("Dim scene light", "dim", "Darken ambient and surface colour so the light reads against it.");
 	add("Background light", "background", "Warm emitter behind every layer, seen through the holes.");
 	add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes.");
+
+	const dyn = makeGroup("Dynamic point lights");
+	dyn.body.append(makeBtn({
+		text: "Scene light off",
+		title: "First click removes the ambient flags; a second click clears every spawned source.",
+		onClick: () => {
+			const done = toggleSceneLightOff(w());
+			for (const k of ["dim", "background", "deep"]) checks[k].input.checked = Boolean(w().lighting[k]);
+			app.setStatus(done === "ambient" ? "Ambient light removed" : "Spawned lights cleared", false);
+		},
+	}));
+
+	const zRow = elt("div", "tool-row");
+	zRow.append(makePick({
+		label: "Add depth",
+		options: [["full", "Full random"], ["under", "Under all"], ["b3", "Between 3–4"], ["b2", "Between 2–3"], ["b1", "Between 1–2"], ["above", "Above all"]],
+		value: app.lightZ,
+		onChange: (v) => { app.lightZ = v; },
+	}).el);
+	zRow.append(makeBtn({
+		text: "Add lights",
+		title: "Scatter a few point lights across the layers at the chosen depth.",
+		onClick: () => { addRandomLights(w(), app.lightZ, 3); app.setStatus("Added point lights", false); },
+	}));
+	dyn.body.append(zRow);
+
+	dyn.body.append(makeCheck({
+		label: "Cursor light",
+		title: "A point light that follows the pointer. Wheel moves its depth, Shift+wheel its intensity.",
+		checked: Boolean(w().cursorLight && w().cursorLight.on),
+		onChange: (v) => { setCursorLight(w(), v); },
+	}).el);
+
+	grp.body.append(dyn.el);
 	return grp.el;
 }
 

@@ -184,6 +184,8 @@ function newScene(prev) {
 		solve: null,
 		lock: 0,
 		lighting: defaultLighting(),
+		lights: [],
+		cursorLight: { on: false, x: 0.5, y: 0.5, z: 0, color: "#fff0c8", radius: 0.18, intensity: 1.4 },
 	};
 }
 

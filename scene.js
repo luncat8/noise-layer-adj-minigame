@@ -279,6 +279,8 @@ function captureWorldScene(w) {
 		pal: w.pal, name: w.name, bg: w.bg, ink: w.ink || '#ffffff',
 		fade: w.fade, shadow: w.shadow, tol: w.tol, rate: w.rate,
 		lighting: { ...w.lighting },
+		lights: (w.lights || []).map((l) => ({ ...l })),
+		cursorLight: { ...(w.cursorLight || defaultCursorLight()) },
 		layers: w.layers.map((layer, i) => captureSceneLayer(layer, indices[i])), textures
 	};
 }
@@ -302,6 +304,8 @@ function prepareWorldScene(data) {
 		tol: sceneNumber(data.tol, 2, 25),
 		rate: sceneNumber(data.rate, 0, 3),
 		lighting: prepareLighting(data.lighting),
+		lights: prepareLights(data.lights),
+		cursorLight: prepareCursorLight(data.cursorLight),
 		solve: null, lock: 0,
 		layers: data.layers.map(l => prepareSceneLayer(l, seenIds, data.textures))
 	};

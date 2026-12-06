@@ -13,6 +13,10 @@ fn encode(v: vec3f) -> vec3f {
 	return select(1.055 * pow(v, vec3f(1.0 / 2.4)) - vec3f(0.055), v * 12.92, v <= vec3f(0.0031308));
 }
 `;
+const MAX_LIGHTS = 16;
+const LIGHT_STRIDE = 16; // floats per light in the uniform array (padded to 64 bytes)
+const LIGHT_FLOATS = 4 + MAX_LIGHTS * LIGHT_STRIDE; // u32 count + padding + items
+
 const wgpuShaders = {
 	present: wgpuCommon + `
 struct Settings { exposure: f32, headroom: f32, matchMode: f32, extended: f32, vw: f32, vh: f32, dim: f32, pad1: f32 };
@@ -56,12 +60,18 @@ struct EmitU {
 	pad0: f32, opacity: f32, ox: f32, oy: f32, period: f32,
 	isCarrier: f32, emitCx: f32, emitCy: f32, emitRadius: f32,
 	emitR: f32, emitG: f32, emitB: f32, peak: f32,
-	lod: f32, pad1: f32, pad2: f32
+	lod: f32, layerDepth: f32, nextLayerDepth: f32, isFrontmost: f32
 };
+struct Light {
+	x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, radius: f32, intensity: f32,
+	shadow: f32, occludes: f32, p0: f32, p1: f32, p2: f32, p3: f32, p4: f32, p5: f32
+};
+struct Lights { count: u32, items: array<Light, ${MAX_LIGHTS}> };
 @group(0) @binding(0) var previous: texture_2d<f32>;
 @group(0) @binding(1) var layer: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var<uniform> u: EmitU;
+@group(0) @binding(4) var<uniform> lights: Lights;
 @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
 	let uv = (p.xy - vec2f(u.ox, u.oy)) / u.period;
 	let s = textureSampleLevel(layer, samp, uv, u.lod);
@@ -74,6 +84,25 @@ struct EmitU {
 		let t = clamp(1.0 - d / u.emitRadius, 0.0, 1.0);
 		let i = t * t * u.peak;
 		e += vec3f(u.emitR, u.emitG, u.emitB) * i * a * u.opacity;
+	}
+	let dLayer = u.layerDepth;
+	for (var k: u32 = 0u; k < lights.count; k = k + 1u) {
+		let lt = lights.items[k];
+		let front = dLayer < lt.z;
+		let prevBehind = u.nextLayerDepth >= lt.z;
+		if (front && lt.occludes > 0.5) {
+			let dir = p.xy - vec2f(lt.x, lt.y);
+			let len = max(length(dir), 1.0);
+			let off = (dir / len) * (lt.z - dLayer) * lt.shadow;
+			let suv = (p.xy + off - vec2f(u.ox, u.oy)) / u.period;
+			let sa = textureSampleLevel(layer, samp, suv, u.lod).a;
+			e = e * (1.0 - sa * u.opacity * 0.9);
+		}
+		if ((front && lt.occludes > 0.5 && prevBehind) || (lt.occludes < 0.5 && u.isFrontmost > 0.5)) {
+			let dd = distance(p.xy, vec2f(lt.x, lt.y));
+			let t = clamp(1.0 - dd / lt.radius, 0.0, 1.0);
+			e += vec3f(lt.r, lt.g, lt.b) * (t * t * lt.intensity);
+		}
 	}
 	return vec4f(e, 1.0);
 }
@@ -163,13 +192,17 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let layerStage, mipStage, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer;
+	let lightBuffer;
+	const lightData = new Float32Array(LIGHT_FLOATS);
+	const lightU32 = new Uint32Array(lightData.buffer);
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
 	const snapshots = new Set();
 	const settings = new Float32Array(8);
 	const matchU = new Float32Array(8);
 	const bg = new Float32Array(3);
-	const emitSourceData = new Float32Array(8);
+		const emitSourceData = new Float32Array(8);
+		const lightScratch = [];
 	const EMIT_SLOTS = 6;
 	const carrierScratch = {}, backgroundScratch = {};
 	const noLighting = { dim: false, background: false, deep: false };
@@ -245,6 +278,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
 			{ binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
 			{ binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 64 } },
+			{ binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
 		] });
 		const pipelines = await scoped(async () => {
 			const result = {};
@@ -271,6 +305,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			matchBuffer = makeBuffer(32);
 			emitSourceBuffer = makeBuffer(32);
 			emitBuffer = makeBuffer(emitData.byteLength);
+			lightBuffer = makeBuffer(lightData.byteLength);
 			layerStage = own(makeTexture(tileSize, tileSize, 'rgba8unorm-srgb', textureUsage));
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
@@ -309,6 +344,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			entry.emitGroups = emitViews.map((view) => makeGroup(pipelines.emitStep, [
 				{ binding: 0, resource: view }, { binding: 1, resource: entry.view },
 				{ binding: 2, resource: sampler }, { binding: 3, resource: { buffer: emitBuffer, size: 64 } },
+				{ binding: 4, resource: { buffer: lightBuffer } },
 			]));
 		};
 		const resize = () => {
@@ -432,7 +468,9 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			// Distinct aligned slots keep later queue writes from changing earlier draws.
 			if (slot) device.queue.writeBuffer(composeBuffer, 0, composeData, 0, slot * uniformStride / 4);
 			const L = world.lighting || noLighting;
-			const active = L.background || L.deep;
+			const lights = collectLights(world, lightScratch);
+			const active = L.background || L.deep || lights.length > 0;
+			const n = world.layers.length;
 			let readE = 0;
 			if (active) {
 				const carrier = pickCarrier(world, carrierScratch);
@@ -447,7 +485,25 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					readE = 0;
 				}
 				let eSlot = 0;
-				for (let i = world.layers.length - 1; i >= 0; i--) {
+				let lc = 0;
+				const frontDepth = layerDepth(0, n);
+				const minDim = Math.min(width, height);
+				for (const lt of lights) {
+					const base = 4 + lc * LIGHT_STRIDE;
+					lightData[base] = lt.x * width;
+					lightData[base + 1] = lt.y * height;
+					lightData[base + 2] = lt.z;
+					const rgb = hexToRgb01(lt.color);
+					lightData[base + 3] = rgb[0]; lightData[base + 4] = rgb[1]; lightData[base + 5] = rgb[2];
+					lightData[base + 6] = lt.radius * minDim;
+					lightData[base + 7] = lt.intensity;
+					lightData[base + 8] = 0.5 * minDim;
+					lightData[base + 9] = lt.z > frontDepth ? 1 : 0;
+					lc++;
+				}
+				lightU32[0] = lc;
+				device.queue.writeBuffer(lightBuffer, 0, lightData, 0, 4 + lc * LIGHT_STRIDE);
+				for (let i = n - 1; i >= 0; i--) {
 					const l = world.layers[i];
 					if (!l.visible) continue;
 					const entry = layers.get(l);
@@ -470,6 +526,9 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					emitData[o + 11] = CARRIER_RGB[2];
 					emitData[o + 12] = EMIT_PEAK;
 					emitData[o + 13] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
+					emitData[o + 14] = layerDepth(i, n);
+					emitData[o + 15] = i < n - 1 ? layerDepth(i + 1, n) : 2.0;
+					emitData[o + 16] = i === 0 ? 1 : 0;
 					draw(encoder, emitViews[1 - readE], pipelines.emitStep, entry.emitGroups[readE], eSlot * uniformStride);
 					readE = 1 - readE;
 					eSlot++;
