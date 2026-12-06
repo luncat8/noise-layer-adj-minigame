@@ -58,6 +58,7 @@ app.runBusy = function (label, work) {
 app.newScene = function () {
 	app.world = newScene(app.world);
 	app.sel = 0;
+	resetLightOff();
 	$("preset-select").value = "";
 	updateCompass(app.world, 0);
 	if (app.edit && app.ui && app.mode === "playground") openPanel(app.world, 0);
@@ -173,6 +174,7 @@ app.renderNow = function () {
 
 app.applyPreparedScene = function (prepared) {
 	app.world = prepared.world;
+	resetLightOff();
 	Object.assign(matchScene, prepared.match);
 	restoreMatchControls(prepared.controls);
 	app.paused = prepared.paused;
@@ -189,6 +191,16 @@ app.applyImageTextures = function (pixels) {
 	app.lastTime = 0;
 	updateCompass(app.world, selLayer());
 	app.setMode('playground');
+};
+
+// Wheel delta is in notches: down deepens the cursor light, shift-wheel brightens it.
+app.lightWheel = function (delta, shift) {
+	if (shift) adjustCursorLight(0, -delta * 0.1, app.world.layers.length);
+	else adjustCursorLight(delta * 0.25, 0, app.world.layers.length);
+};
+
+app.lightSpawnAt = function (nx, ny) {
+	spawnLight(app.world, nx, ny, cursorLight.z, cursorLight.i);
 };
 
 app.replaceRenderer = function (renderer) {
