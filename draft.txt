@@ -67,15 +67,16 @@ i expect light come through alpha holes . if this is difficult - then no need be
 
 ### improve dynamic light.
 
-- button to turn scene light off. first click remove ambient . if already removed - remove existing sources
+- button to turn scene light off. first click remove ambient . if already removed - remove existing sources. 1 off ambient. 2nd remove sources. for background glow - make another checkbox
 - btn to add few random light sources across layers. range: random z | under all | between 3-4 | 2-3| 1-2 | above all | 
 - checkbox toggle cursor-light
 - click spawn light at cursor pos
 - wheel or gesture to change Z or cursor-light. Wheel = Z, Shift+wheel = intensity
 
 implement shadows from light sources
+ Per-layer offset shadow (default) |  Projected cutouts | off - 3 options
 
-
+  spawned lights. - save / load to next plan stage
 
 rim light from sources behind layers
 
