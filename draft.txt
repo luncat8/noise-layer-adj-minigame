@@ -64,13 +64,15 @@ checkbox to enable light source attached to deepest layer and moving with it
 
 i expect light come through alpha holes . if this is difficult - then no need be very physical - just make light not dim as deep layers and visible will work.
 
-next:
-improve dynamic light.
+
+### improve dynamic light.
+
 - button to turn scene light off. first click remove ambient . if already removed - remove existing sources
-- btn to add few random light sources across layers. off | under all | between 3-4 | 2-3| 1-2 | above all
+- btn to add few random light sources across layers. range: random z | under all | between 3-4 | 2-3| 1-2 | above all | 
 - checkbox toggle cursor-light
 - click spawn light at cursor pos
-- wheel or gesture to change Z or cursor-light
+- wheel or gesture to change Z or cursor-light. Wheel = Z, Shift+wheel = intensity
+
 implement shadows from light sources
 
 
