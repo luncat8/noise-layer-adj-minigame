@@ -11,7 +11,7 @@ Canvas2D compositing of the world model:
 
 ## Contract
 
-`createRenderer(canvas)` returns `{ render, renderMatch, refreshMatch, wordMask }`. Playground composition is the geometry and alpha reference for [WebGPU](renderer-webgpu.1-plan.md); its encoded-sRGB blend results are not a linear-HDR color reference. Match retains its encoded-byte 50% average on every renderer.
+`createRenderer(canvas)` returns `{ render, renderMatch, refreshMatch, wordMask }`. Playground composition is the geometry and alpha reference for [WebGPU](../renderer-webgpu.1-plan.md); its encoded-sRGB blend results are not a linear-HDR color reference. Match retains its encoded-byte 50% average on every renderer.
 
 ## Validation
 
