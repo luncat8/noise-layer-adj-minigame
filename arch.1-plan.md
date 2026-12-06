@@ -65,9 +65,9 @@ core, renderers, UI, session, boot.
 - [Phase 4: text carried by solid layer fragments](text-layers.4-plan.md)
 - [Deferred editor ergonomics](arch.1-ergo-plan.md)
 - [Standalone classic page and snapshot](arch.1-classic-plan.md)
-- [Deferred WebGPU PNG export](png-export.1-plan.md)
+- [WebGPU SDR PNG export](png-export.1-plan.md)
 - [Deferred Ultra HDR JPEG gain-map export](hdr-export.1-plan.md)
-- [Other deferred candidates](arch.1-deferred-plan.md)
+- [Scene files and other deferred candidates](arch.1-deferred-plan.md)
 
 ## Architecture boundaries
 

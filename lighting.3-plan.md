@@ -88,7 +88,7 @@ not regenerated for every motion frame.
 - `ui/panel.js`: owns a Lighting group with independent checkboxes. Label the attached
   source as deepest **visible** layer. Changes apply while paused without rebuilding noise.
 - `renderer.js`, `renderer-wgpu.js`: own their drawing paths.
-- `scene.js`: captures/validates lighting; absent settings in existing v2 scenes default
+- `scene.js`: captures/validates lighting; absent settings in existing v3 scenes default
   to all off. Treat this as an additive optional field, not a new incompatible schema.
 - `presets.js`: provides an open-window lighting demonstration without changing the
   untouched mode or pause state. Presets state their lighting settings explicitly.
@@ -103,7 +103,7 @@ loads remain atomic; malformed light settings cannot partly replace a live world
 2. Implement CPU placement/occlusion, then GPU radiance and native HDR/SDR presentation.
 3. Add the demonstration preset and scene/CPU PNG round-trip coverage.
 
-GPU PNG export is [deferred separately](png-export.1-plan.md) and does not gate lighting.
+GPU PNG export follows the [separate SDR snapshot contract](png-export.1-plan.md).
 
 Tests: independent boolean combinations; missing/default and malformed scene fields;
 source reattachment; fixed-screen vs carrier transforms; alpha 0/0.5/1 transmission and

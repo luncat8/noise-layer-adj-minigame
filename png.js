@@ -82,8 +82,9 @@ function embedPNGScene(bytes, scene) {
 	return result;
 }
 
-function extractPNGScene(bytes) {
+function extractPNGScene(bytes, optional = false) {
 	const chunk = pngChunks(bytes).find(chunk => chunk.type === PNG_SCENE_CHUNK);
+	if (!chunk && optional) return undefined;
 	if (!chunk) throw Error('This PNG has no editable Noise Field scene.');
 	try {
 		return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(chunk.data));

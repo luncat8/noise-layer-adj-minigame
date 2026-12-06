@@ -2,6 +2,7 @@
 // edit for: GPU validation and numeric rendering regressions; optional Playwright/Chromium runner
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
+const { extractPNGScene } = require('../png.js');
 
 async function run() {
 	const bundled = process.env.CHROMIUM_PATH ? null : (await import('@sparticuz/chromium')).default;
@@ -88,6 +89,16 @@ async function run() {
 			renderer.render(world);
 			const hdr = await sample(device, targets[0].texture);
 			close(hdr[0], 2); close(hdr[1], 2); close(hdr[2], 2);
+			const snapshot = await renderer.snapshot();
+			const savedPixels = snapshot.getContext('2d').getImageData(0, 0, 64, 64).data;
+			const encodeByte = v => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+			for (const [x, y] of [[32, 32], [0, 0], [63, 63]]) {
+				const radius = Math.hypot(x + 0.5 - 32, y + 0.5 - 32) / Math.hypot(32, 32);
+				const radiance = 2 * (1 - Math.min(1, Math.max(0, (radius - 0.3) / 0.6)) * 0.3);
+				const expected = encodeByte(radiance / Math.sqrt(1 + radiance * radiance));
+				close(savedPixels[(y * 64 + x) * 4], expected, 1);
+			}
+
 
 			// A transparent blue texel contributes no blue to the premultiplied mip.
 			for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) front.pix.set(x % 2 ? [0, 0, 255, 0] : [255, 0, 0, 255], (y * TILE + x) * 4);
@@ -116,6 +127,8 @@ async function run() {
 				Object.assign(matchScene, s); cpu.refreshMatch(); cpu.renderMatch(s);
 				renderer.renderMatch(s);
 				const actual = pixels(canvas), expected = pixels(cpuCanvas);
+				const exported = pixels(await renderer.snapshot());
+				for (let i = 0; i < actual.length; i++) close(exported[i], actual[i], 1);
 				let sum = 0;
 				for (let i = 0; i < actual.length; i += 4) { const delta = Math.abs(actual[i] - expected[i]); maxDifference = Math.max(maxDifference, delta); sum += delta; }
 				if (sum / 4096 > 1.5) throw Error(`Match parity shift=${shift} mean=${sum / 4096}`);
@@ -133,6 +146,12 @@ async function run() {
 			sdr.renderMatch(s); renderer.renderMatch(s);
 			const sdrPixels = pixels(sdrCanvas), hdrPixels = pixels(canvas);
 			for (let i = 0; i < sdrPixels.length; i++) close(sdrPixels[i], hdrPixels[i], 1);
+			const exportedMatch = pixels(await sdr.snapshot());
+			for (let i = 0; i < sdrPixels.length; i++) close(exportedMatch[i], sdrPixels[i], 1);
+			sdr.render(world);
+			const sdrExport = pixels(await sdr.snapshot());
+			const atCenter = (32 * 64 + 32) * 4;
+			close(sdrExport[atCenter + 1], encodeByte(16 / Math.sqrt(1 + 24 * 24)), 1);
 			sdr.dispose(); sdrCanvas.remove();
 			renderer.dispose(); cpu.dispose(); canvas.remove(); cpuCanvas.remove();
 			return { blendRed: blended[0], hdrPeak: hdr[0], mipRed: mip[0], matchMaxDifference: maxDifference };
@@ -145,8 +164,30 @@ async function run() {
 			const file = new File([embedPNGScene(bytes, JSON.parse(expected))], 'scene.png', { type: 'image/png' });
 			await openScenePNG(file);
 			if (JSON.stringify(captureScene()) !== expected) throw Error('GPU import changed scene data');
-			if (!document.getElementById('btn-save').disabled) throw Error('Import enabled unsupported GPU export');
+			if (document.getElementById('btn-save').disabled) throw Error('GPU export should be enabled');
 		});
+		await page.evaluate(() => {
+			app.world.layers[0].painted = true;
+			app.world.layers[0].pix[0] = 77;
+			app.world.layers[0].pix[3] = 128;
+			app.world.layers[0].dirty = true;
+		});
+		const exportedScene = await page.evaluate(() => JSON.parse(JSON.stringify(captureScene())));
+		const downloadPromise = page.waitForEvent('download');
+		await page.locator('#btn-save').click();
+		const stream = await (await downloadPromise).createReadStream();
+		const parts = [];
+		for await (const part of stream) parts.push(part);
+		const saved = Buffer.concat(parts);
+		assert.deepEqual(extractPNGScene(saved), exportedScene);
+		const restored = await page.evaluate(async (base64) => {
+			app.newScene();
+			const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+			await openScenePNG(new File([bytes], 'gpu-scene.png', { type: 'image/png' }));
+			return JSON.parse(JSON.stringify(captureScene()));
+		}, saved.toString('base64'));
+		assert.deepEqual(restored, exportedScene);
+
 		assert.deepEqual(await page.evaluate(() => gpuTest.errors), []);
 		assert.deepEqual(errors, []);
 		const original = await page.evaluate(async () => {
@@ -159,7 +200,7 @@ async function run() {
 		await page.waitForFunction(() => app.renderer.presentation === 'cpu');
 		assert.equal(await page.evaluate(() => app.world === savedWorld && app.world.layers[0].ox === 73 && !document.getElementById('btn-save').disabled), true);
 		assert.equal(await page.evaluate(() => app.paused), original.paused);
-		console.log(JSON.stringify({ ...metrics, validationErrors: errors.length, fallback: 'cpu', browser: await browser.version() }));
+		console.log(JSON.stringify({ ...metrics, validationErrors: errors.length, fallback: 'cpu', gpuPngRoundtrip: 'pass', browser: await browser.version() }));
 	} finally {
 		await browser.close();
 	}

@@ -16,7 +16,7 @@ There are three distinct outputs:
   lighting and tone mapping. Its exact cancellation is part of the puzzle mechanic.
 
 WebGPU image export is out of scope for these stages: see the
-[deferred SDR PNG plan](png-export.1-plan.md) and
+[SDR PNG plan](png-export.1-plan.md) and
 [deferred Ultra HDR JPEG plan](hdr-export.1-plan.md). HDR JPEG captures owned linear scene
 radiance before display mapping, not the SDR preview or a guessed gain from screenshots.
 
@@ -50,14 +50,14 @@ create energy above 1 from bounded inputs; additive emission is the explicit HDR
 - `text-mask.js`: Canvas2D glyph rasterization, shared by both renderers and later layer text.
 - `main.js`: asynchronous selection/boot and wiring; no shader or simulation logic.
 - `app.js`: one active renderer, loop suspension during replacement, refresh after a swap.
-- `ui/scene-file.js`: imports scenes independently of the renderer; CPU PNG export remains
-  available. WebGPU export is [deferred separately](png-export.1-plan.md).
+- `ui/scene-file.js`: imports scenes independently of the renderer; CPU/WebGPU PNG export follows
+  the separate [SDR snapshot contract](png-export.1-plan.md).
 - `index.html`: local script order; mask helper before renderers, WebGPU after CPU.
 
 `async createWgpuRenderer(canvas, onLost)` returns a renderer or null.
 Keep `{ render, renderMatch, refreshMatch, wordMask }`; add `dispose()` and read-only
 presentation state (`hdr`, `sdr`, or CPU equivalent) for diagnostics. GPU exposes
-`canSnapshot: false` until the deferred exporter is implemented; import stays enabled. `refreshMatch` retains
+`canSnapshot: true` and an asynchronous `snapshot()` returning an SDR Canvas2D source. `refreshMatch` retains
 the existing call contract. Unavailable WebGPU is normal, not a fatal boot error.
 
 ## Device, surface and fallback lifecycle
@@ -148,8 +148,8 @@ whitening RGB channels. Exposure/headroom are presentation settings, not puzzle 
   select a linear transfer function. Never clamp to 1 before extended presentation.
 - Preferred SDR unorm output: apply the exact piecewise sRGB OETF once after the H=1
   shoulder; if an sRGB render-target view performs encoding, do not encode again in WGSL.
-- GPU PNG screenshots/readback have their own [deferred export contract](png-export.1-plan.md).
-  Rendering stages do not allocate snapshot-only targets or mapping buffers.
+- GPU PNG screenshots/readback have their own [independent export contract](png-export.1-plan.md).
+  Ordinary rendering does not allocate snapshot-only targets or mapping buffers.
 - Actual HDR image saving uses [Ultra HDR JPEG plus gain map](hdr-export.1-plan.md),
   derived from renderer-owned linear scene data; no swapchain interception is required.
 
@@ -174,7 +174,7 @@ or position may be driven by the drift/readout score.
 - **Stage 1 — playground:** linear premultiplied uploads/mips, ping-pong composition,
   screen/add policy, transforms, shadow, fade, vignette and presentation controls.
 - **Stage 2 — match and integration:** encoded-byte match, shared mask owner, async boot,
-  device-loss replacement and renderer overrides. GPU PNG export is deferred.
+  device-loss replacement and renderer overrides. GPU PNG export follows its separate contract.
 - **Phase 3:** [light sources](lighting.3-plan.md).
 - **Phase 4:** [solid-layer text](text-layers.4-plan.md).
 
@@ -195,7 +195,7 @@ or position may be driven by the drift/readout score.
   explicitly label SDR presentation and retain smooth highlight rolloff.
 - Exercise DPR/resize/display changes, layer removal, transparent painted edges, repeat
   seams, presets, both match variants, PNG import and runtime device loss; check CPU
-  save/open after fallback. GPU export acceptance belongs to its deferred plan.
+  save/open after fallback. GPU export acceptance belongs to its separate plan.
 - Run `node --check` on touched JS, targeted smoke per stage, and the full existing suite
   for shared mask moves or boot/load-order changes. Record actual GPU/browser/display
   coverage; software/no-GPU tests do not count as HDR validation.

@@ -8,7 +8,7 @@ main's static layout. Integrate main's capabilities into fable's UI: `ui/match-c
 built on `ui/ui.js` (bottom-left motion dial with follow/polar modes and Fine x0.1, right
 panel with log-scale drift/phase meters, adaptive time, and phase scope with radar/distance
 assist), HUD preset picker (`presets.js`), and editable PNG save/open (`ui/scene-file.js`
-over `scene.js` v2 + `png.js`). Validation: L2 full suite + the manual pass list below.
+over `scene.js` v3 + `png.js`). Validation: L2 full suite + the manual pass list below.
 
 ## Ownership
 
@@ -24,8 +24,8 @@ over `scene.js` v2 + `png.js`). Validation: L2 full suite + the manual pass list
   realign and nudge behave as specified.
 - Adaptive time keeps the radar mark at an even visual pace across the 16/4/1 px rings;
   unchecking restores full real-time motion.
-- All nine presets load and restore the full scene; CPU save PNG and reopen restores the scene.
-  GPU import remains available; [GPU PNG export is deferred](png-export.1-plan.md).
+- All nine presets load and restore the full scene; CPU/WebGPU save PNG and reopen restores the scene.
+  [Scene files](arch.1-deferred-plan.md) also import ordinary images as preset textures.
 - Editor: paint, erase and regenerate preserve the selected layer and seamless tiling.
 - Renderer selection/parity is validated by [WebGPU](renderer-webgpu.1-plan.md). Undo and
   crossfade have their own [ergonomics plan](arch.1-ergo-plan.md); standalone behavior has

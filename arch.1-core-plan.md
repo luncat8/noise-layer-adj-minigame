@@ -58,28 +58,27 @@ renderer-agnostic.
 
 ### scene.js — persistence
 
-The baseline DOM-free format is `noise-field/scene`, version 2.
-[Lighting](lighting.3-plan.md) adds optional v2 fields; [layer text](text-layers.4-plan.md)
-defines a version 3 extension with explicit v2 migration:
+The DOM-free format is `noise-field/scene`, version 3. The
+[scene-file contract](arch.1-deferred-plan.md) specifies shared lossless texture assets,
+procedural regeneration, image-import semantics and bounded atomic restoration.
+[Lighting](lighting.3-plan.md) adds optional v3 fields; [layer text](text-layers.4-plan.md)
+defines a future version 4 extension.
 
-- version 2 covers the fable layer model: `1..MAX_LAYERS` layers with `gen` parameters,
-  opacity, scale, angles, speeds, secrets, offsets, palette/world settings, plus match scene
-  and instrument control state.
-- Raw `1024x1024x4` base64 across 4–6 layers would exceed `png.js`'s 16 MiB container limit
-  (21–32 MiB). Because `generate(gen)` is deterministic pure math, unedited layers store
-  `paint: null` and regenerate on prepare; painted layers encode `pix` losslessly with a
-  compact run/index/diff RGBA stream (direct or delta against `generate(gen)`, whichever is
-  smaller). Incompressible paint can still exceed 16 MiB; validate size and reject
-  oversized exports explicitly rather than promising every scene fits.
-- version 1 (the classic four-layer schema) stays readable by the classic page only; the new
-  main page does not restore v1 scenes.
+- Version 3 covers `1..MAX_LAYERS` layers with generator parameters, opacity, scale,
+  angles, speeds, secrets, offsets, palette/world settings, match and instrument state.
+- Unedited layers store `paint: null`. Custom/edited layers reference `world.textures` by
+  integer index. Equal RGBA tiles share a direct asset; unique paint can use a smaller
+  generator-relative delta. Every restored layer owns an independent pixel buffer.
+- Incompressible independent paint can exceed the 16 MiB PNG cap. Reject oversized saves
+  explicitly, never drop pixels. Older/unknown scene versions report an error.
 - `captureScene` / `prepareScene` / `restoreScene` keep main's atomic-replacement pattern:
   preparation validates and allocates everything in pure JS without changing live state, then
   restore swaps it in and refreshes renderer/UI state.
 
 ### png.js and presets.js
 
-`png.js` moves unchanged (bounded chunk parsing, `nfSc` metadata chunk, CRCs, limits).
+`png.js` owns bounded chunk parsing, `nfSc` metadata, CRCs and limits; optional scene lookup
+distinguishes metadata-free images from malformed scene data.
 `presets.js` moves with the recipe set expressed on the fable generator API:
 
 - All nine main presets keep their ids, names and descriptions. Playground presets map

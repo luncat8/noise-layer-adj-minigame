@@ -184,6 +184,13 @@ app.applyPreparedScene = function (prepared) {
 	app.setMode(prepared.mode);
 };
 
+app.applyImageTextures = function (pixels) {
+	app.world = prepareImageTextures(app.world, pixels);
+	app.lastTime = 0;
+	updateCompass(app.world, selLayer());
+	app.setMode('playground');
+};
+
 app.replaceRenderer = function (renderer) {
 	app.renderer = renderer;
 	app.lastTime = 0;

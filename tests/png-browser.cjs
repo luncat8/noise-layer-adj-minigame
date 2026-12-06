@@ -81,13 +81,44 @@ async function run() {
 			assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(captureScene()))), expected);
 		}
 
+		const texturePNG = await page.evaluate(() => {
+			const canvas = document.createElement('canvas'); canvas.width = 16; canvas.height = 8;
+			const ctx = canvas.getContext('2d'); ctx.fillStyle = 'rgba(220, 40, 80, 0.5)'; ctx.fillRect(0, 0, 16, 8);
+			return canvas.toDataURL().split(',')[1];
+		});
+		await page.locator('#mode-match').click();
+		const prior = await page.evaluate(() => JSON.parse(JSON.stringify({ world: captureWorldScene(app.world), match: captureMatchScene(), controls: captureMatchControls() })));
+		await page.locator('#png-input').setInputFiles({ name: 'texture.png', mimeType: 'image/png', buffer: Buffer.from(texturePNG, 'base64') });
+		await page.locator('#hud-status').filter({ hasText: 'Image applied to all playground layers' }).waitFor();
+		const custom = await page.evaluate(() => JSON.parse(JSON.stringify({ mode: app.mode, scene: captureScene(), rgba: Array.from(app.world.layers[0].pix.subarray(0, 4)) })));
+		assert.equal(custom.mode, 'playground');
+		assert.equal(custom.scene.world.name, prior.world.name);
+		assert.equal(custom.scene.world.textures.length, 1);
+		assert.deepEqual(custom.scene.match, JSON.parse(JSON.stringify(prior.match)));
+		assert.deepEqual(custom.scene.controls, JSON.parse(JSON.stringify(prior.controls)));
+		assert.ok(custom.rgba[0] >= 218 && custom.rgba[0] <= 222 && custom.rgba[3] === 128);
+		for (let i = 0; i < prior.world.layers.length; i++) {
+			const { paint: oldPaint, ...before } = prior.world.layers[i];
+			const { paint: newPaint, ...after } = custom.scene.world.layers[i];
+			assert.deepEqual(after, before);
+			assert.equal(newPaint, 0);
+		}
+		const customDownloadPromise = page.waitForEvent('download');
+		await page.locator('#btn-save').click();
+		const customFile = path.join(temporary, 'custom.png');
+		await (await customDownloadPromise).saveAs(customFile);
+		await page.evaluate(() => app.newScene());
+		await page.locator('#png-input').setInputFiles(customFile);
+		await page.locator('#hud-status').filter({ hasText: 'Editable scene restored.' }).waitFor();
+		assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(captureScene()))), custom.scene);
+
 		await page.locator('#mode-match').click();
 		await page.setViewportSize({ width: 400, height: 800 });
 		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 		assert.equal(await page.locator('#canv').evaluate((el) => getComputedStyle(el).position), 'sticky');
 		assert.equal(await page.locator('#canv').evaluate((el) => el.getBoundingClientRect().height), 200);
 		assert.deepEqual(errors, []);
-		console.log('fable_png_roundtrip=pass presets_checked=4 invalid_atomic=pass mobile_width_px=400 page_errors=0');
+		console.log('fable_png_roundtrip=pass presets_checked=4 invalid_atomic=pass custom_image_roundtrip=pass mobile_width_px=400 page_errors=0');
 	} finally {
 		await browser.close();
 		await fs.rm(temporary, { recursive: true, force: true });

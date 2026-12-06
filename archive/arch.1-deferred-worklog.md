@@ -1,0 +1,15 @@
+# arch.1-deferred — Scene files (2026-12-06)
+- review: existing procedural/paint split and atomic scene preparation are sound; GPU export and ordinary image fallback were absent, and grouped base64 validation overflowed on large custom tiles.
+- changed: `arch.1-deferred-plan.md`, `png-export.1-plan.md` (active save/import design); subject/index plans and `AGENTS.md` (schema/ownership/link consistency; unrelated candidates stay deferred).
+- changed: `scene.js`, `presets.js` (feature: v3 shared texture table, pure image-to-world replacement, independent decoded buffers; fix: stack-safe base64 validation).
+- changed: `png.js` (feature: optional missing-metadata lookup, distinct from invalid/null metadata).
+- changed: `renderer-wgpu.js` (feature: lazy SDR export pipeline, per-save uniforms/target/readback, padded-row stripping, cleanup and frozen-pose submission).
+- changed: `ui/scene-file.js`, `app.js`, `main.js`, `index.html` (feature: CPU/GPU PNG save, brush flush, PNG/JPEG/WebP texture imports, renderer-aware file locks/status and atomic world swap).
+- changed: Node tests and CPU/GPU browser runners (feature: high-entropy six-layer dedup/RGBA independence, import routing/errors/cleanup, asynchronous save locking/pose/readback, actual downloads/restoration and SDR pixel references).
+- decisions: missing metadata imports into every existing playground layer; Match switches to that playground without changing its puzzle; malformed/unsupported metadata rejects atomically. Supported editable schema is v3; no old-version reinterpretation.
+- decisions: equal textures use direct pixels so differing generators cannot corrupt shared deltas; unique brush paint retains smaller direct/delta encoding. PNG stays SDR; HDR JPEG remains deferred.
+- validation: touched JS/CJS syntax and `git diff --check` pass; `node --test tests/*.test.js` 59/59 pass.
+- validation: Chromium 158.0.8127.0 offline CPU PNG/custom-image round trips, 4 presets, invalid atomic imports and 400px mobile pass; zero page errors.
+- validation: Chromium/SwiftShader extended + forced SDR exports, independent tone-map/vignette/exposure references, match parity ≤1 byte, actual GPU PNG painted-scene download/restore and CPU loss fallback pass; zero GPU errors.
+- pitfalls: extract bundled `al2023.tar.br` into a temporary directory and include its `lib` in LD_LIBRARY_PATH; physical GPU/HDR output and remaining interaction passes are not covered by software GPU tests.
+- next: run the plan's real-device/manual image import and export passes, then continue lighting; no HDR delivery claim from SDR PNG tests.

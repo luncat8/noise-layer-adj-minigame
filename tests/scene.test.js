@@ -1,4 +1,4 @@
-// owns: v2 scene schema, lossless painted tile persistence, PNG round-trip and preset regressions
+// owns: v3 scene schema, lossless painted tile persistence, PNG round-trip and preset regressions
 // edit for: schema rules, paint codec bounds, preset determinism and untouched-mode preservation
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -46,7 +46,7 @@ function makeMatchState(size = 256, hidden = 'speed') {
 	return s;
 }
 
-test('v2 scene round-trips unedited and painted 1024px layers losslessly inside a PNG under 16 MiB', () => {
+test('v3 scene round-trips unedited and painted 1024px layers losslessly inside a PNG under 16 MiB', () => {
 	const w = world.newScene();
 	world.addLayer(w);
 	w.layers[0].visible = false;
@@ -67,10 +67,10 @@ test('v2 scene round-trips unedited and painted 1024px layers losslessly inside 
 	const m = makeMatchState(256, 'speed');
 	const controls = { dial: 'polar', assist: 'distance', fine: true, autoPrecision: true, adaptiveTime: false };
 	const captured = scene.captureScene({ mode: 'playground', paused: true, world: w, match: m, controls });
-	assert.equal(captured.version, 2);
+	assert.equal(captured.version, 3);
 	assert.equal(captured.world.layers[0].paint, null);
-	assert.equal(typeof captured.world.layers[1].paint, 'string');
-	assert.equal(typeof captured.world.layers[2].paint, 'string');
+	assert.equal(typeof captured.world.layers[1].paint, 'number');
+	assert.equal(typeof captured.world.layers[2].paint, 'number');
 
 	const embedded = png.embedPNGScene(tinyPng(), captured);
 	assert.ok(embedded.length < png.PNG_LIMIT);
@@ -109,7 +109,7 @@ test('prepareScene rejects v1 scenes, bad bounds, duplicate ids, inconsistent ma
 	}), /Duplicate/);
 	assert.throws(() => scene.prepareScene({
 		...base,
-		world: { ...base.world, layers: [{ ...base.world.layers[0], paint: 'AAAA' }] },
+		world: { ...base.world, textures: ['AAAA'], layers: [{ ...base.world.layers[0], paint: 0 }] },
 	}), /pixel data/);
 	assert.throws(() => scene.prepareScene({
 		...base,
@@ -190,4 +190,37 @@ test('glow presets screen four tone-cut duo layers in a named palette and surviv
 	const bad = presets.buildPresetScene('classic', current);
 	bad.world.layers[0].blend = 'multiply';
 	assert.throws(() => scene.prepareScene(bad), /Unsupported|Invalid/);
+});
+
+test('custom image textures preserve preset settings, share storage and restore independently', () => {
+	const w = world.newScene();
+	world.addLayer(w); world.addLayer(w);
+	const pixels = new Uint8ClampedArray(require('node:crypto').randomBytes(noise.TILE * noise.TILE * 4));
+	const imported = scene.prepareImageTextures(w, pixels);
+	assert.equal(imported.name, w.name);
+	assert.equal(imported.bg, w.bg);
+	assert.equal(imported.layers.length, w.layers.length);
+	for (let i = 0; i < w.layers.length; i++) {
+		const layer = imported.layers[i];
+		assert.equal(layer.gen, w.layers[i].gen);
+		for (const key of ['angle', 'speed', 'scale', 'secret', 'opacity', 'blend', 'visible', 'ox', 'oy']) {
+			assert.equal(layer[key], w.layers[i][key], key);
+		}
+		assert.ok(layer.painted && layer.dirty);
+		assert.notEqual(layer.pix, pixels);
+		assert.notEqual(layer.pix, w.layers[i].pix);
+	}
+	const captured = scene.captureWorldScene(imported);
+	assert.equal(captured.textures.length, 1);
+	assert.ok(captured.layers.every(layer => layer.paint === 0));
+	const bytes = png.embedPNGScene(tinyPng(), captured);
+	assert.ok(bytes.length < png.PNG_LIMIT);
+	const prepared = scene.prepareWorldScene(png.extractPNGScene(bytes));
+	for (const layer of prepared.layers) assert.deepEqual(layer.pix, pixels);
+	prepared.layers[0].pix[0] ^= 255;
+	assert.equal(prepared.layers[1].pix[0], pixels[0]);
+	assert.equal(scene.captureWorldScene(prepared).textures.length, 2);
+	assert.throws(() => scene.prepareImageTextures(w, new Uint8ClampedArray(4)), /pixels/);
+	assert.throws(() => scene.prepareWorldScene({ ...captured, textures: [] }), /integer/);
+	assert.throws(() => scene.prepareWorldScene({ ...captured, textures: [null] }), /texture table/);
 });

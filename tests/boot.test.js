@@ -188,7 +188,17 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	g('restoreScene')(snap);
 	assert.equal(matchScene.word, 'WAVE');
 
-	app.setMode('playground');
+	app.togglePause(true);
+	const oldWorld = app.world;
+	const oldLower = matchScene.lower;
+	g('app.applyImageTextures(new Uint8ClampedArray(TILE * TILE * 4).fill(123))');
+	assert.equal(app.mode, 'playground');
+	assert.equal(app.paused, true);
+	assert.equal(matchScene.lower, oldLower);
+	assert.notEqual(app.world, oldWorld);
+	assert.equal(g('panel.world'), app.world);
+	assert.equal(app.world.layers[0].pix[0], 123);
+	assert.equal(app.world.layers[0].angle, oldWorld.layers[0].angle);
 	assert.equal(byId['match-dial'].hidden, true);
 	assert.equal(byId['compass-box'].hidden, false);
 	raf[4](80);

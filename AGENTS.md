@@ -127,10 +127,11 @@ The baseline snapshot, shared CPU core, CPU renderer and fable UI are implemente
 `renderer-webgpu.1-plan.md` stages 0–2 specify optional WebGPU with native extended-range
 HDR/SDR presentation, linear premultiplied playground composition and native encoded-byte
 match. Implementation evidence is in `archive/renderer-webgpu.1-worklog.md`; real HDR display
-checks remain manual. WebGPU SDR PNG export (`png-export.1-plan.md`) and Ultra HDR JPEG
-gain-map export (`hdr-export.1-plan.md`, HDR-gainmap-toys HDR→Save reference) remain deferred,
-independently of lighting and layer text. CPU PNG save/open and renderer-independent import
-remain active. HDR JPEG is an image export, not editable scene persistence.
+checks remain manual. WebGPU SDR PNG export (`png-export.1-plan.md`) and scene files (`arch.1-deferred-plan.md`)
+are active: version 3 metadata regenerates procedural tiles and embeds shared custom/painted
+textures. Metadata-free PNG/JPEG/WebP images replace current playground textures.
+Ultra HDR JPEG gain-map export (`hdr-export.1-plan.md`) remains deferred independently of
+lighting and layer text; HDR JPEG is an image export, not editable scene persistence.
 Next feature work is `lighting.3-plan.md` (phase 3 sources), followed by `text-layers.4-plan.md`
 (phase 4 complementary solid-layer text with Manual and Auto phase variants). WebGL,
 editor ergonomics and the standalone classic page remain deferred.
@@ -154,10 +155,10 @@ if something is not clear or you have better idea than draft - ask user with few
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
-- scene.js — owns v2 scene schema, lossless tile paint stream codec, validation and atomic preparation. edit for persistence schema.
+- scene.js — owns v3 scene schema, shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
 - presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
 - renderer.js — owns the CPU reference renderer: playground compositing, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
-- renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips, encoded-space match, HDR/SDR presentation and device resources. edit for GPU rendering and lifecycle.
+- renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips, encoded-space match, HDR/SDR presentation, SDR snapshots and device resources. edit for GPU rendering and lifecycle.
 - text-mask.js — owns shared Canvas2D glyph rasterization for both renderers. edit for word layout and seam margins.
 - hdr-export.js — planned DOM-free linear HDR→SDR base/gain-map math and metadata; see hdr-export.1-plan.md.
 - ui/hdr-export.js — planned Ultra HDR JPEG save controls/encoding/download; no global WebGPU capture hooks.
@@ -168,6 +169,6 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
 - ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator and scene controls. edit for editor UX.
 - ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
-- ui/scene-file.js — owns PNG snapshot export, file import and image decode checks. edit for file I/O UI.
+- ui/scene-file.js — owns CPU/GPU PNG scene export, raster texture import and image decode checks. edit for file I/O UI.
 - style.css — owns visual design and responsive layout. edit for styling.
 - prototype/ — read-only prototypes and the historical a1-main-247d194 snapshot.

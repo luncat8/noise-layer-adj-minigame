@@ -23,7 +23,19 @@ function gpuHarness(opts = {}) {
 		createBindGroupLayout: (d) => d,
 		createPipelineLayout: (d) => d,
 		createRenderPipelineAsync: async (d) => { if (opts.pipelineFail) throw Error('pipeline'); return { ...d, getBindGroupLayout: () => ({}) }; },
-		createBuffer: (d) => { const b = { ...d, destroy() { b.destroyed = true; } }; calls.buffers.push(b); return b; },
+		createRenderPipeline: (d) => ({ ...d, getBindGroupLayout: () => ({}) }),
+		createBuffer: (d) => {
+			const b = {
+				...d, destroy() { b.destroyed = true; }, unmap() { b.unmapped = true; },
+				async mapAsync() {
+					calls.maps = (calls.maps || 0) + 1;
+					if (opts.mapWait) await opts.mapWait;
+					if (opts.mapFail || b.destroyed) throw Error('map failed');
+				},
+				getMappedRange() { return Uint8Array.from({ length: d.size }, (_, i) => i % 251).buffer; },
+			};
+			calls.buffers.push(b); return b;
+		},
 		createTexture: (d) => {
 			const t = { ...d, destroy() { t.destroyed = true; }, createView: (view = {}) => ({ texture: t, ...view }) };
 			calls.textures.push(t); return t;
@@ -46,6 +58,11 @@ function gpuHarness(opts = {}) {
 				assert.equal(src.mipLevel, dst.mipLevel);
 				calls.copies.push({ src, dst, size });
 			},
+			copyTextureToBuffer(src, dst, size) {
+				assert.ok(src.texture.usage & GPUTextureUsage.COPY_SRC);
+				assert.equal(dst.bytesPerRow % 256, 0);
+				calls.readback = { src, dst, size };
+			},
 			finish: () => ({}),
 		}),
 		queue: {
@@ -57,7 +74,10 @@ function gpuHarness(opts = {}) {
 	const media = { matches: true, addEventListener(_name, fn) { this.listener = fn; }, removeEventListener() { this.removed = true; } };
 	Object.defineProperty(global, 'navigator', { configurable: true, value: { gpu: { requestAdapter: async () => opts.noAdapter ? null : { requestDevice: async () => device }, getPreferredCanvasFormat: () => 'bgra8unorm' } } });
 	global.window = { matchMedia: () => media, devicePixelRatio: 1 };
-	global.GPUBufferUsage = { UNIFORM: 1, COPY_DST: 2 };
+	global.GPUBufferUsage = { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4 };
+	global.GPUMapMode = { READ: 1 };
+	global.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
+	global.document = { createElement: () => ({ getContext: () => ({ putImageData(image) { calls.image = image; } }) }) };
 	global.GPUTextureUsage = { RENDER_ATTACHMENT: 1, TEXTURE_BINDING: 2, COPY_DST: 4, COPY_SRC: 8 };
 	global.GPUShaderStage = { FRAGMENT: 2 };
 	global.createRenderer = () => { throw Error('GPU must not construct a CPU bridge'); };
@@ -88,7 +108,7 @@ test('extended setup, resize, display hint and loss disposal without a CPU bridg
 	const r = await createWgpuRenderer(h.canvas, () => losses++);
 	assert.equal(r.presentation, 'hdr');
 	assert.equal(r.headroom, 4);
-	assert.equal(r.canSnapshot, false);
+	assert.equal(r.canSnapshot, true);
 	r.render(world());
 	assert.equal(h.calls.submitted.length, 1);
 	const targets = h.calls.textures.slice(-2);
@@ -203,4 +223,58 @@ test('partial setup failures clean up and return null', async () => {
 	const h = gpuHarness({ noAdapter: true });
 	assert.equal(await createWgpuRenderer(h.canvas), null);
 	assert.equal(h.calls.destroyed, 0);
+});
+
+
+test('SDR snapshots use a dedicated target, padded readback and frozen pose across resize', async () => {
+	let release;
+	const h = gpuHarness({ mapWait: new Promise(resolve => { release = resolve; }) });
+	const r = await createWgpuRenderer(h.canvas, null, { exposure: 2 });
+	await assert.rejects(r.snapshot(), /No frame/);
+	h.canvas.clientWidth = 8193;
+	r.render(world());
+	await assert.rejects(r.snapshot(), /megapixel limit/);
+	h.canvas.clientWidth = 10;
+	r.render(world([layer()]));
+	const pending = r.snapshot();
+	const capture = h.calls.readback;
+	assert.deepEqual(capture.size, [10, 20]);
+	assert.equal(capture.dst.bytesPerRow, 256);
+	assert.equal(capture.src.texture.format, 'rgba8unorm');
+	const exportDraw = h.calls.draws.at(-1);
+	assert.equal(exportDraw.pipeline.fragment.targets[0].format, 'rgba8unorm');
+	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 0, 0, 10, 20, 0, 0]);
+	await assert.rejects(r.snapshot(), /already running/);
+	h.canvas.clientWidth = 30;
+	r.renderMatch(match());
+	release();
+	const result = await pending;
+	assert.deepEqual([result.width, result.height], [10, 20]);
+	assert.equal(h.calls.image.data.length, 10 * 20 * 4);
+	assert.equal(h.calls.image.data[40], 256 % 251, 'row padding must be stripped');
+	assert.ok(capture.src.texture.destroyed && capture.dst.buffer.destroyed && capture.dst.buffer.unmapped);
+	await r.snapshot();
+	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 1, 0, 30, 20, 0, 0]);
+	r.dispose();
+});
+
+test('snapshot map failures and device loss release resources and allow retries', async () => {
+	const options = { mapFail: true };
+	const h = gpuHarness(options);
+	const r = await createWgpuRenderer(h.canvas);
+	r.render(world());
+	await assert.rejects(r.snapshot(), /map failed/);
+	assert.ok(h.calls.readback.dst.buffer.unmapped && h.calls.readback.src.texture.destroyed);
+	options.mapFail = false;
+	await r.snapshot();
+	r.dispose();
+	await assert.rejects(r.snapshot(), /device unavailable/);
+	let release;
+	const h2 = gpuHarness({ mapWait: new Promise(resolve => { release = resolve; }) });
+	const r2 = await createWgpuRenderer(h2.canvas);
+	r2.render(world());
+	const pending = r2.snapshot();
+	r2.dispose(); release();
+	await assert.rejects(pending, /map failed|device lost/);
+	assert.ok(h2.calls.buffers.every(b => b.destroyed));
 });

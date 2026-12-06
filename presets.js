@@ -1,4 +1,4 @@
-// owns: compact built-in scene recipes expressed on the fable generator and v2 scene API
+// owns: compact built-in scene recipes expressed on the fable generator and v3 scene API
 // edit for: preset names, seeded compositions, preset picker wiring
 const HOLE_SIZE_STEP = { 1: 0, 4: 1 / 6, 8: 2 / 6, 16: 3 / 6, 32: 4 / 6, 64: 5 / 6, 128: 1 };
 
@@ -143,7 +143,7 @@ function buildGlowWorld(recipe) {
 		const angle = (recipe.heading + role.turn + r() * 5) * Math.PI / 180;
 		return presetLayer(i, gen, angle, role.speed * (0.85 + r() * 0.3), role.scale, role.opacity, role.blend, r() * SPAN, r() * SPAN, angle + 0.9 + r() * 4.4);
 	});
-	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers };
+	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, textures: [] };
 }
 
 function buildPresetWorld(recipe) {
@@ -173,7 +173,7 @@ function buildPresetWorld(recipe) {
 	});
 	return {
 		pal: 7, name: recipe.name, bg: '#0b0b0d', ink: '#ff5a36',
-		fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers
+		fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, textures: []
 	};
 }
 

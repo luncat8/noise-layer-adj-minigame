@@ -65,3 +65,12 @@ test('PNG reader rejects duplicate scene chunks and invalid JSON', () => {
 	const invalid = Buffer.concat([source.subarray(0, -12), chunk('nfSc', Buffer.from('{broken')), source.subarray(-12)]);
 	assert.throws(() => extractPNGScene(invalid), /Invalid Noise Field/);
 });
+
+
+test('optional scene lookup distinguishes an ordinary PNG from damaged metadata', () => {
+	assert.equal(extractPNGScene(image(), true), undefined);
+	assert.deepEqual(extractPNGScene(embedPNGScene(image(), { version: 3 }), true), { version: 3 });
+	const source = image();
+	const invalid = Buffer.concat([source.subarray(0, -12), chunk('nfSc', Buffer.from('{broken')), source.subarray(-12)]);
+	assert.throws(() => extractPNGScene(invalid, true), /Invalid Noise Field/);
+});

@@ -1,7 +1,7 @@
-// owns: versioned v2 scene schema, lossless tile paint codec, validation and atomic preparation
+// owns: versioned v3 scene schema, lossless tile paint codec, validation and atomic preparation
 // edit for: serialized scene fields, bounds checks, tile encoding
 const SCENE_FORMAT = 'noise-field/scene';
-const SCENE_VERSION = 2;
+const SCENE_VERSION = 3;
 const GEN_MODES = ['grey', 'rgb', 'duo'];
 const GEN_DISTS = ['gauss', 'uniform', 'bimodal', 'ridged', 'terrace'];
 const GEN_HOLES = ['none', 'blobs', 'veins', 'bands', 'cells', 'dots', 'squares', 'tone'];
@@ -43,7 +43,7 @@ function decodeBase64(text, maxBytes) {
 	if (typeof text !== 'string' || !text.length || text.length % 4 !== 0 || text.length > 4 * Math.ceil(maxBytes / 3)) {
 		throw Error('Invalid scene pixel data.');
 	}
-	if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(text)) {
+	if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {
 		throw Error('Invalid scene pixel data.');
 	}
 	const binary = atob(text);
@@ -158,9 +158,10 @@ function qoiUnpack(bytes, pixelCount) {
 	return out;
 }
 
-function encodeLayerPaint(layer) {
+function encodeLayerPaint(layer, directOnly = false) {
 	if (!layer.painted) return null;
 	const direct = qoiPack(layer.pix, 0);
+	if (directOnly) return encodeSceneBytes(direct);
 	const base = generate(layer.gen);
 	const diff = new Uint8Array(layer.pix.length);
 	for (let i = 0; i < diff.length; i++) diff[i] = (layer.pix[i] - base[i]) & 255;
@@ -210,16 +211,16 @@ function prepareGen(data) {
 	};
 }
 
-function captureSceneLayer(l) {
+function captureSceneLayer(l, paint = encodeLayerPaint(l)) {
 	return {
 		id: l.id, gen: captureGen(l.gen),
 		angle: l.angle, speed: l.speed, scale: l.scale, secret: l.secret,
 		opacity: l.opacity, blend: l.blend, visible: l.visible, ox: l.ox, oy: l.oy,
-		paint: encodeLayerPaint(l)
+		paint
 	};
 }
 
-function prepareSceneLayer(data, seenIds) {
+function prepareSceneLayer(data, seenIds, textures) {
 	sceneObject(data);
 	const id = sceneInt(data.id, 0, MAX_LAYERS - 1);
 	if (seenIds.has(id)) throw Error('Duplicate layer id.');
@@ -227,7 +228,8 @@ function prepareSceneLayer(data, seenIds) {
 	const gen = prepareGen(data.gen);
 	const scale = sceneNumber(data.scale, 0.3, 3);
 	const period = SPAN * scale;
-	const decoded = decodeLayerPaint(data.paint === undefined ? null : data.paint, gen);
+	const paint = data.paint === null ? null : textures[sceneInt(data.paint, 0, textures.length - 1)];
+	const decoded = decodeLayerPaint(paint, gen);
 	return {
 		id, gen,
 		angle: sceneNumber(data.angle, -1e6, 1e6),
@@ -245,11 +247,31 @@ function prepareSceneLayer(data, seenIds) {
 	};
 }
 
+function scenePixelsEqual(a, b) {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
+
 function captureWorldScene(w) {
+	const groups = [];
+	const indices = w.layers.map(layer => {
+		if (!layer.painted) return null;
+		let index = groups.findIndex(group => scenePixelsEqual(group.layer.pix, layer.pix));
+		if (index < 0) {
+			index = groups.length;
+			groups.push({ layer, count: 0 });
+		}
+		groups[index].count++;
+		return index;
+	});
+	// Shared images use direct pixels: a delta against one layer's generator is not portable to another.
+	const textures = groups.map(group => encodeLayerPaint(group.layer, group.count > 1));
 	return {
 		pal: w.pal, name: w.name, bg: w.bg, ink: w.ink || '#ffffff',
 		fade: w.fade, shadow: w.shadow, tol: w.tol, rate: w.rate,
-		layers: w.layers.map(captureSceneLayer)
+		layers: w.layers.map((layer, i) => captureSceneLayer(layer, indices[i])), textures
 	};
 }
 
@@ -259,6 +281,8 @@ function prepareWorldScene(data) {
 		throw Error('Scene must contain 1 to ' + MAX_LAYERS + ' layers.');
 	}
 	if (typeof data.name !== 'string' || !data.name.length || data.name.length > 48) throw Error('Invalid scene name.');
+	if (!Array.isArray(data.textures) || data.textures.length > MAX_LAYERS ||
+		data.textures.some(texture => typeof texture !== 'string')) throw Error('Invalid scene texture table.');
 	const seenIds = new Set();
 	return {
 		pal: sceneInt(data.pal, 0, PALETTES.length - 1),
@@ -270,7 +294,7 @@ function prepareWorldScene(data) {
 		tol: sceneNumber(data.tol, 2, 25),
 		rate: sceneNumber(data.rate, 0, 3),
 		solve: null, lock: 0,
-		layers: data.layers.map(l => prepareSceneLayer(l, seenIds))
+		layers: data.layers.map(l => prepareSceneLayer(l, seenIds, data.textures))
 	};
 }
 
@@ -369,6 +393,18 @@ function prepareScene(data) {
 	return { mode, paused, world, match, controls };
 }
 
+function prepareImageTextures(world, pixels) {
+	if (!(pixels instanceof Uint8ClampedArray) || pixels.length !== TILE * TILE * 4) {
+		throw Error('Invalid image texture pixels.');
+	}
+	return {
+		...world, solve: null, lock: 0,
+		layers: world.layers.map(layer => ({
+			...layer, pix: new Uint8ClampedArray(pixels), painted: true, dirty: true
+		}))
+	};
+}
+
 function restoreScene(data) {
 	const prepared = prepareScene(data);
 	app.applyPreparedScene(prepared);
@@ -380,5 +416,5 @@ if (typeof module !== 'undefined') module.exports = {
 	qoiPack, qoiUnpack, encodeLayerPaint, decodeLayerPaint,
 	captureSceneLayer, captureWorldScene, prepareWorldScene,
 	captureMatchScene, prepareMatchScene, prepareControlData,
-	captureScene, prepareScene, restoreScene
+	captureScene, prepareScene, prepareImageTextures, restoreScene
 };

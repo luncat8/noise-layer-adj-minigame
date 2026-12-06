@@ -1,4 +1,4 @@
-// owns: WebGPU device, layer uploads, playground/match composition and HDR/SDR presentation
+// owns: WebGPU device, layer uploads, playground/match composition, HDR/SDR presentation and SDR snapshots
 // edit for: GPU pipelines, presentation, resize and resource lifecycle
 
 const wgpuCommon = `
@@ -113,6 +113,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let layerStage, mipStage, settingsBuffer, composeBuffer, matchBuffer;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
+	const snapshots = new Set();
 	const settings = new Float32Array(8);
 	const matchU = new Float32Array(8);
 	const bg = new Float32Array(3);
@@ -132,6 +133,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		layers.clear();
 		clearMatch();
 		targets.forEach((t) => t.destroy());
+		snapshots.forEach((r) => r.destroy());
 		resources.forEach((r) => r.destroy());
 		if (context) context.unconfigure();
 		if (device) device.destroy();
@@ -293,7 +295,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			composeData[i + 7] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / (span * l.scale * dpr))));
 			composeData[i + 8] = bg[0]; composeData[i + 9] = bg[1]; composeData[i + 10] = bg[2];
 		};
+		let lastIndex = 0, lastMatch = false, hasFrame = false, snapshotBusy = false;
+		let snapshotPipeline = null;
 		const present = (encoder, index, match) => {
+			lastIndex = index; lastMatch = match; hasFrame = true;
 			settings[1] = headroom;
 			settings[2] = match ? 1 : 0;
 			device.queue.writeBuffer(settingsBuffer, 0, settings);
@@ -369,14 +374,67 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			}
 			present(encoder, 0, true);
 		};
+		const snapshot = async () => {
+			if (disposed || lost) throw Error('WebGPU device unavailable; try again after CPU fallback.');
+			if (!hasFrame || snapshotBusy) throw Error('No frame available or a snapshot is already running.');
+			if (width > 8192 || height > 8192 || width * height > 8388608) throw Error('Snapshot exceeds the 8 megapixel limit; reduce the window size.');
+			snapshotBusy = true;
+			const w = width, h = height;
+			const row = Math.ceil(w * 4 / 256) * 256;
+			let texture, buffer, uniform;
+			try {
+				return await scoped(async () => {
+					if (!snapshotPipeline) {
+						const shader = device.createShaderModule({ code: wgpuShaders.present });
+						snapshotPipeline = device.createRenderPipeline({
+							layout: 'auto', vertex: { module: shader, entryPoint: 'vertex' },
+							fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: 'rgba8unorm' }] },
+							primitive: { topology: 'triangle-list' },
+						});
+					}
+					texture = makeTexture(w, h, 'rgba8unorm', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC);
+					buffer = device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+					uniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+					for (const resource of [texture, buffer, uniform]) snapshots.add(resource);
+					const values = new Float32Array([settings[0], 1, lastMatch ? 1 : 0, 0, w, h, 0, 0]);
+					device.queue.writeBuffer(uniform, 0, values);
+					const group = makeGroup(snapshotPipeline, [
+						{ binding: 0, resource: targetViews[lastIndex] }, { binding: 1, resource: { buffer: uniform } },
+					]);
+					const encoder = device.createCommandEncoder();
+					draw(encoder, texture.createView(), snapshotPipeline, group);
+					encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: row, rowsPerImage: h }, [w, h]);
+					// Submit before yielding: later animation, resize or scene swaps cannot change this pose.
+					device.queue.submit([encoder.finish()]);
+					await buffer.mapAsync(GPUMapMode.READ);
+					if (disposed || lost) throw Error('WebGPU device lost during snapshot; try again.');
+					const mapped = new Uint8Array(buffer.getMappedRange());
+					const pixels = new Uint8ClampedArray(w * h * 4);
+					for (let y = 0; y < h; y++) pixels.set(mapped.subarray(y * row, y * row + w * 4), y * w * 4);
+					const result = document.createElement('canvas');
+					result.width = w; result.height = h;
+					result.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
+					return result;
+				});
+			} finally {
+				if (buffer) buffer.unmap();
+				for (const resource of [texture, buffer, uniform]) {
+					if (!resource) continue;
+					resource.destroy();
+					snapshots.delete(resource);
+				}
+				snapshotBusy = false;
+			}
+		};
+
 		if (lost) throw Error('Device lost during setup');
 		return {
-			render, renderMatch, refreshMatch, dispose,
+			render, renderMatch, refreshMatch, dispose, snapshot,
 			wordMask: (size, word) => wordMask(size, word),
 			get presentation() { return extended ? 'hdr' : 'sdr'; },
 			get displayHint() { return Boolean(media?.matches); },
 			get headroom() { return headroom; },
-			get canSnapshot() { return false; },
+			get canSnapshot() { return true; },
 		};
 	} catch (_) {
 		dispose();

@@ -8,9 +8,7 @@ function rendererLabel(renderer) {
 	if (renderer.presentation === "cpu") el.textContent = "CPU · SDR";
 	else el.textContent = (renderer.presentation === "hdr" ? "WebGPU · extended" : "WebGPU · SDR") + (renderer.displayHint ? " · HDR display hint" : " · no HDR display hint");
 	el.title = "HDR display capability is only a hint. Use ?headroom=3&exposure=1 to set presentation.";
-	const save = $("btn-save");
-	save.disabled = renderer.canSnapshot === false;
-	save.title = save.disabled ? "PNG saving requires the CPU renderer (?renderer=cpu)" : "Save a still PNG containing the editable scene";
+	refreshSceneFiles();
 }
 
 function rendererFallback(renderer) {
@@ -67,6 +65,7 @@ function wireAndStart(renderer, fallback) {
 		openBtn: $("btn-open"),
 		fileInput: $("png-input"),
 		getCanvas: () => $("canv"),
+		beforeCapture: flushPendingSync,
 		onStatus: (msg, err) => app.setStatus(msg, err),
 	});
 	app.startLoop(renderer);

@@ -151,8 +151,8 @@ by itself reconstructs a globally recognizable word from every small image regio
   `ui/match-controls.js` internals or repurpose its global match scene.
 - `app.js`: third-mode actions, dispatch and loop scheduling; switching modes preserves
   the other two scenes. `main.js` / `index.html`: wire/load the new owners.
-- `scene.js`: a new explicit version 3 payload for the new mode/state, with a pure v2 -> v3
-  migration that supplies default absent settings. Accept v2 imports; reject malformed v3
+- `scene.js`: a new explicit version 4 payload for the new mode/state, with a pure v3 -> v4
+  migration that supplies default absent settings. Accept v3 imports; reject malformed v4
   atomically. Capture recipe seeds, word/mask-layout version, base material data as needed,
   target/player headings, q, C, phase variant and control settings. Preserve exact masks
   or fragment bytes when needed for cross-platform font reproducibility; do not regenerate
@@ -172,11 +172,11 @@ are acceptable here, unlike the encoded-byte cancellation requirement of correla
 2. **Mode and Manual:** independent state, baked materials on CPU/GPU, common carrier,
    direction/phase controls, pause/generate/realign/solve and honest separate readouts.
 3. **Auto:** selectable attraction rule, stable integration and no jumps on switching.
-4. **Persistence and polish:** v2 migration/v3 round trips, presets, fallback fixture,
+4. **Persistence and polish:** v3 migration/v4 round trips, presets, fallback fixture,
    accessibility/help and browser checks.
 
-GPU PNG export is [deferred separately](png-export.1-plan.md); PNG round trips below use
-the CPU exporter and import on either renderer. This does not defer scene persistence.
+GPU PNG export follows the [separate SDR snapshot contract](png-export.1-plan.md); PNG
+round trips below run on CPU and WebGPU independently of scene persistence.
 
 Automated tests:
 
@@ -189,7 +189,7 @@ Automated tests:
 - Solid upper pixels occlude deep fragments, holes expose them, and moving a layer moves
   every fragment/occlusion sample together. Render tests use synthetic textures.
 - All three modes survive switches and PNG round trips; oversized/malformed payloads leave
-  the live scene untouched; v2 fixtures import; CPU fallback can render saved text puzzles.
+  the live scene untouched; v3 fixtures import; CPU fallback can render saved text puzzles.
 
 Manual pass:
 
