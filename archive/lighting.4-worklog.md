@@ -1,0 +1,11 @@
+# lighting.4 — dynamic lights and light shadows (2026-12-06)
+- changed: `lighting.js` (feature): MAX_LIGHTS cap, cursor-light session state, spawn/z-stop/range math, deep-first gather into caller scratch, staged off cycle with snapshot, shared offset-shadow vector and punch factor.
+- changed: `ui/panel.js`, `ui/ui.js` (feature): Lighting group gains staged button, Light z pick + Add lights, cursor checkbox and offset/projected/off shadow seg with refresh helpers; `setPickOptions` extracted from `makePick`.
+- changed: `app.js`, `main.js` (feature): wheel/shift-wheel actions with clamps, canvas click spawn and pointer tracking (playground only), cycle reset on new/open scene.
+- changed: `renderer.js` (feature): shared warm sprite pool inserted at depth in the emission loop, projected punches, per-light offset shadow draws, `drawTiledAt` generalization.
+- changed: `renderer-wgpu.js` (feature): additive emitSource pipeline with dynamic-offset slots, loadOp split (`clearPass` vs load), projected emitStep punches, per-light compose shadow draws, grown compose/emit uniform slots.
+- changed: `tests/dynamic-lights.test.js`, `tests/webgpu.test.js`, `experiments/dynlights-smoke.cjs` (coverage): state/math units, buffer-size constants derived from exported slot counts, real-browser CPU+WebGPU interaction and pixel smoke.
+- decisions: lights enter E immediately before the first shallower layer, so phase-3 occlusion applies unchanged; shadows darken only the light/overlay (`final = B + E * S`), never surface colour; offset direction = `(f - 1) * (viewport centre - light)` so it is material-independent; persistence of `world.lights` deferred to the next stage per request.
+- validation: `node --check` on every touched file; full Node suite 77/77; Chromium smoke on CPU and WebGPU (HDR presentation): click spawn, wheel z / shift-wheel intensity clamps, range stops, staged cycle with checkbox refresh, pool centre 114 -> 705 via snapshot; pixel diff offset 218k/576k px and projected 111k/576k px changed vs off.
+- pitfalls: `createWgpuRenderer`'s outer catch hid a bind-group-vs-pipeline layout TypeError as a silent CPU fallback; renderer setup changes must be verified with `?renderer=wgpu` (note added to findings).
+- next: persist `world.lights` through scene capture/prepare as an additive v3 field, then the phase-3 hardware HDR manual pass.
