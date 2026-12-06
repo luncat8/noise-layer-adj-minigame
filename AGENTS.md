@@ -134,9 +134,11 @@ current playground textures; remaining rendering and puzzle candidates are in `a
 Ultra HDR JPEG gain-map export (`hdr-export.1-plan.md`) remains deferred independently of
 lighting and layer text; HDR JPEG is an image export, not editable scene persistence.
 Phase 3 sources (`lighting.3-plan.md`) are implemented; evidence and remaining hardware
-checks are in `archive/lighting.3-worklog.md`. Next is `text-layers.4-plan.md`
-(phase 4 complementary solid-layer text with Manual and Auto phase variants). WebGL,
-editor ergonomics and the standalone classic page remain deferred.
+checks are in `archive/lighting.3-worklog.md`. Dynamic lights and light shadows
+(`lighting.4-plan.md`) are implemented; evidence is in `archive/lighting.4-worklog.md`,
+and persisting spawned lights in scene files is its next stage. Next is
+`text-layers.4-plan.md` (phase 4 complementary solid-layer text with Manual and Auto phase
+variants). WebGL, editor ergonomics and the standalone classic page remain deferred.
 
 Validate runtime changes with `node --test tests/*.test.js`; subject plans own their manual passes. Documentation-only changes require link/consistency checks rather than runtime reruns.
 
@@ -155,7 +157,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - app.js — owns session state, mode/UI/pause toggles, busy actions, atomic scene swap and frame loop. edit for action flows and loop order.
 - noise.js — owns spectral tile synthesis (FFT noise, cellular + grid-window `squares` holes, shaping, raw pixel output). edit for texture algorithms.
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
-- lighting.js — owns light-source placement math, carrier selection and emission transmission; see lighting.3-plan.md. edit for source geometry and occlusion.
+- lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection and emission transmission; see lighting.3-plan.md, lighting.4-plan.md. edit for source geometry, occlusion, dynamic lights.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
 - scene.js — owns v3 scene schema, shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
