@@ -6,8 +6,8 @@ const $ = (id) => document.getElementById(id);
 function rendererLabel(renderer) {
 	const el = $("renderer-status");
 	if (renderer.presentation === "cpu") el.textContent = "CPU · SDR";
-	else el.textContent = (renderer.presentation === "hdr" ? "WebGPU · extended" : "WebGPU · SDR") + " · CPU scene" + (renderer.displayHint ? " · HDR display hint" : " · no HDR display hint");
-	el.title = "CPU-composited scene; HDR display capability is only a hint. Use ?headroom=3&exposure=1 to set presentation.";
+	else el.textContent = (renderer.presentation === "hdr" ? "WebGPU · extended" : "WebGPU · SDR") + (renderer.displayHint ? " · HDR display hint" : " · no HDR display hint");
+	el.title = "GPU-composited scene; HDR display capability is only a hint. Use ?headroom=3&exposure=1 to set presentation.";
 }
 
 function rendererFallback(renderer) {
