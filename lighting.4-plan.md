@@ -8,7 +8,7 @@ the match scene keeps bypassing lighting. This is still 2D emissive compositing:
 a screen-space radial emitter whose visibility through the stack follows the same alpha
 occlusion rules as the background and deepest-layer sources.
 
-Controls (all in the editor panel's Lighting group, applying while paused):
+Controls (in the standalone Light panel, applying while paused):
 
 - **Scene light off** — staged button. 1st click removes ambient (turns Dim on, sources keep
   shining). 2nd click removes every source: Background light off, Deepest-layer light off,
@@ -63,17 +63,19 @@ per-layer drop shadow (`world.shadow`) is independent and always on.
   `offset = (f - 1) * (viewportCentre - lightPos)` with
   `f = (zBackground - zL) / (zLayer - zL)`, clamped to 80px. Direction therefore swings with
   the light and grows with the depth gap; it does not depend on material motion.
-- **Projected** — the light's emission only is shaped: for every visible caster behind the
-  light (`zC > zL`), punch the caster's `alpha * opacity` silhouette out of E immediately
-  after the light is inserted, projected about the light with
+- **Projected** — the light's emission only is shaped: draw each radial into a cleared,
+  reusable source-local target. For every visible caster behind the light (`zC > zL`),
+  punch the caster's `alpha * opacity` silhouette out of that target, projected about the light with
   `f = min(6, (zBackground - zL) / (zC - zL))` (scale `period' = f * period`,
-  `origin' = f * origin + (1 - f) * lightPos`). The result is dark cutouts inside the
-  light's pool that grow with depth. Punches attenuate earlier (deeper) emissions too; that
-  coupling is accepted — the pool reads as one column of light.
+  `origin' = f * origin + (1 - f) * lightPos`). Add the masked source into E at its depth;
+  the result is dark cutouts inside only that light's pool. Background, carrier and other
+  point lights remain untouched. Equal-depth source order does not affect the result,
+  apart from SDR rounding/clipping. Foreground layers still attenuate the merged E.
 - **Off** — no light shadows.
 
 Shadows darken the light (or the drop-silhouette overlay), never the surface colours:
-final = `B + E * shadow`, so pools show the cutouts and unlit surfaces stay untouched.
+projected final = `B + sum(Ek * shadowK)` (with foreground transmission), so each pool
+shows only its own cutouts and unlit surfaces stay untouched.
 
 ## State, UI and persistence
 
@@ -82,7 +84,7 @@ final = `B + E * shadow`, so pools show the cutouts and unlit surfaces stay unto
   math, the staged-off snapshot cycle, the per-frame deep-first light gather (reused by
   both renderers, preallocated scratch, insertion-sorted) and the shared shadow
   offset/punch-factor math. DOM-free and node-testable.
-- `ui/panel.js`: Lighting group gains the staged button, z pick + Add lights row, cursor
+- `ui/scene-controls.js`: standalone Light panel owns the staged button, z pick + Add lights row, cursor
   checkbox and shadow seg; controls refresh after the staged button and the z-range labels
   rebuild when the layer count changes. `ui/ui.js` gains `setPickOptions` shared by
   `makePick`.
@@ -90,8 +92,11 @@ final = `B + E * shadow`, so pools show the cutouts and unlit surfaces stay unto
   move positions the cursor light, wheel (with shift) adjusts z/intensity, all guarded to
   playground mode.
 - `renderer.js`, `renderer-wgpu.js`: own their drawing. GPU emission sources draw
-  additively into the live emission target (loadOp load), punches reuse `emitStep` with the
-  projected transform, offset shadows reuse the compose shadow path with per-draw offsets;
+  additively into the live emission target (loadOp load), or into one source-local target
+  for projected shadows. GPU punches use destination attenuation blending with the shared
+  emit uniforms, then an additive texture pass merges the source into E. CPU uses one
+  reusable Canvas2D source target and destination-out masks. Offset shadows reuse the
+  compose shadow path with per-draw offsets;
   uniform buffers grow to the new worst-case draw counts.
 - Persistence of spawned lights (capture/prepare of `world.lights`, restoring them on
   open) is explicitly the next plan stage; opening a scene this stage simply starts with no

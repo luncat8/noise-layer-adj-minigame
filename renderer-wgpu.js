@@ -77,6 +77,17 @@ struct EmitU {
 	}
 	return vec4f(e, 1.0);
 }
+@fragment fn punch(@builtin(position) p: vec4f) -> @location(0) vec4f {
+	let uv = (p.xy - vec2f(u.ox, u.oy)) / u.period;
+	let a = textureSampleLevel(layer, samp, uv, u.lod).a * u.opacity;
+	return vec4f(0.0, 0.0, 0.0, a);
+}
+`,
+	emitAdd: wgpuCommon + `
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+	return vec4f(textureLoad(image, vec2i(p.xy), 0).rgb, 1.0);
+}
 `,
 	upload: wgpuCommon + `
 @group(0) @binding(0) var image: texture_2d<f32>;
@@ -168,6 +179,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let width = 0, height = 0, bgHex = null;
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
+	let pointTarget = null, pointView = null, pointGroup = null;
 	let layerStage, mipStage, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
@@ -198,6 +210,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		clearMatch();
 		targets.forEach((t) => t.destroy());
 		emitTargets.forEach((t) => t.destroy());
+		if (pointTarget) pointTarget.destroy();
 		snapshots.forEach((r) => r.destroy());
 		resources.forEach((r) => r.destroy());
 		if (context) context.unconfigure();
@@ -259,13 +272,15 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		] });
 		const pipelines = await scoped(async () => {
 			const result = {};
+			let emitShader;
 			for (const name of Object.keys(wgpuShaders)) {
 				const shader = device.createShaderModule({ code: wgpuShaders[name] });
+				if (name === 'emitStep') emitShader = shader;
 				const bindings = name === 'compose' ? composeLayout : name === 'emitStep' ? emitLayout : name === 'emitSource' ? emitSourceLayout : null;
 				const layout = bindings ? device.createPipelineLayout({ bindGroupLayouts: [bindings] }) : 'auto';
 				const target = { format: name === 'present' ? format : 'rgba16float' };
 				// Point/background radials accumulate additively into the live emission target.
-				if (name === 'emitSource') target.blend = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
+				if (name === 'emitSource' || name === 'emitAdd') target.blend = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
 				result[name] = await device.createRenderPipelineAsync({
 					layout,
 					vertex: { module: shader, entryPoint: 'vertex' },
@@ -273,6 +288,15 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					primitive: { topology: 'triangle-list' },
 				});
 			}
+			result.emitPunch = await device.createRenderPipelineAsync({
+				layout: device.createPipelineLayout({ bindGroupLayouts: [emitLayout] }),
+				vertex: { module: emitShader, entryPoint: 'vertex' },
+				fragment: { module: emitShader, entryPoint: 'punch', targets: [{
+					format: 'rgba16float',
+					blend: { color: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } },
+				}] },
+				primitive: { topology: 'triangle-list' },
+			});
 			return result;
 		});
 		const makeGroup = (pipeline, entries) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
@@ -344,6 +368,8 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			height = canvas.height = ph;
 			targets.forEach((t) => t.destroy());
 			emitTargets.forEach((t) => t.destroy());
+			if (pointTarget) pointTarget.destroy();
+			pointTarget = pointView = pointGroup = null;
 			targets = [makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING), makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)];
 			targetViews = targets.map((t) => t.createView());
 			emitTargets = [makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING), makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)];
@@ -417,8 +443,16 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const clearEmission = (encoder) => {
 			for (const v of emitViews) clearPass(encoder, v, 0, 0, 0);
 		};
-		// One radial into the live emission target, then optional projected punches.
+		// Project each source in isolation; additive merge preserves every other emitter.
 		const insertPointLight = (encoder, light, world, projected, dpr) => {
+			if (projected) {
+				if (!pointTarget) {
+					pointTarget = makeTexture(width, height, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
+					pointView = pointTarget.createView();
+					pointGroup = makeGroup(pipelines.emitAdd, [{ binding: 0, resource: pointView }]);
+				}
+				clearPass(encoder, pointView, 0, 0, 0);
+			}
 			emitSourceData[0] = light.x * width;
 			emitSourceData[1] = light.y * height;
 			emitSourceData[2] = 0.3 * Math.min(width, height);
@@ -428,7 +462,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			emitSourceData[6] = EMIT_PEAK * light.i;
 			emitSourceData[7] = 0;
 			device.queue.writeBuffer(emitSourceBuffer, emitSlot * uniformStride, emitSourceData);
-			draw(encoder, emitViews[readE], pipelines.emitSource, emitSourceGroup, emitSlot * uniformStride);
+			draw(encoder, projected ? pointView : emitViews[readE], pipelines.emitSource, emitSourceGroup, emitSlot * uniformStride);
 			emitSlot++;
 			if (!projected) return;
 			for (let i = world.layers.length - 1; i >= 0; i--) {
@@ -447,10 +481,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				emitData[o + 4] = period;
 				emitData[o + 5] = 0;
 				emitData[o + 13] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
-				draw(encoder, emitViews[1 - readE], pipelines.emitStep, entry.emitGroups[readE], eSlot * uniformStride);
-				readE = 1 - readE;
+				draw(encoder, pointView, pipelines.emitPunch, entry.emitGroups[readE], eSlot * uniformStride);
 				eSlot++;
 			}
+			draw(encoder, emitViews[readE], pipelines.emitAdd, pointGroup);
 		};
 		const render = (world) => {
 			if (disposed || lost) return;

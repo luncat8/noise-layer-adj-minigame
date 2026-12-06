@@ -286,6 +286,49 @@ test('lighting emits a background source and a clipped carrier emitter with an a
 	r.dispose();
 });
 
+test('projected masks stay source-local, reuse one target and fit worst-case uniform slots', async () => {
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas);
+	const scene = world(Array.from({ length: MAX_LAYERS }, (_, i) => layer(i * 7)));
+	scene.lightShadow = 'projected';
+	scene.lighting = { dim: false, background: true, deep: true };
+	scene.lights = Array.from({ length: MAX_LIGHTS }, (_, i) => ({ x: i / MAX_LIGHTS, y: 0.5, z: 0, i: 1 }));
+	cursorLight.on = true;
+	cursorLight.z = 0;
+	try {
+		r.render(scene);
+		const punches = h.calls.draws.filter(d => d.pipeline?.fragment.entryPoint === 'punch');
+		const adds = h.calls.draws.filter(d => d.pipeline?.fragment.module.code === wgpuShaders.emitAdd);
+		assert.equal(punches.length, MAX_LAYERS * (MAX_LIGHTS + 1));
+		assert.equal(adds.length, MAX_LIGHTS + 1);
+		const source = punches[0].view.texture;
+		for (const punch of punches) {
+			assert.equal(punch.view.texture, source, 'one scratch target serves every source');
+			assert.notEqual(punch.group.entries[0].resource.texture, source, 'no sampled/attachment feedback');
+			assert.equal(punch.pipeline.fragment.targets[0].blend.color.dstFactor, 'one-minus-src-alpha');
+			assert.ok(punch.offset < EMIT_SLOTS * 256);
+		}
+		for (const add of adds) {
+			assert.equal(add.group.entries[0].resource.texture, source);
+			assert.notEqual(add.view.texture, source);
+			assert.equal(add.pipeline.fragment.targets[0].blend.color.dstFactor, 'one');
+		}
+		const uniform = h.calls.writes.find(w => w.buffer.size === EMIT_SLOTS * 256);
+		assert.equal(uniform.data.length, (MAX_LAYERS + punches.length) * 64);
+		assert.ok(uniform.data.every(Number.isFinite));
+		const textures = h.calls.textures.length;
+		r.render(scene);
+		assert.equal(h.calls.textures.length, textures, 'no per-frame scratch allocations');
+		h.canvas.clientWidth++;
+		r.render(scene);
+		assert.equal(source.destroyed, true, 'resize releases the source target');
+	} finally {
+		cursorLight.on = false;
+		r.dispose();
+	}
+	assert.ok(h.calls.textures.every(t => t.destroyed));
+});
+
 test('snapshot map failures and device loss release resources and allow retries', async () => {
 	const options = { mapFail: true };
 	const h = gpuHarness(options);

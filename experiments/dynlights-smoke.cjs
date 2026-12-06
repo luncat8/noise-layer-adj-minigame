@@ -26,13 +26,13 @@ const assert = require('node:assert/strict');
 		const out = await page.evaluate(async () => {
 			app.togglePause(true);
 			cancelAnimationFrame(app.anim);
-			app.toggleEditor(true);
+			app.toggleControls("light");
 			const result = { presentation: app.renderer.presentation };
-			const buttons = () => [...document.querySelectorAll('#panel-box button')];
+			const buttons = () => [...document.querySelectorAll('#light-panel button')];
 			result.hasOffBtn = Boolean(buttons().find((b) => b.textContent === 'Scene light off'));
 			result.hasAddBtn = Boolean(buttons().find((b) => b.textContent === 'Add lights'));
-			result.hasCursor = [...document.querySelectorAll('#panel-box label.check-row')].some((l) => l.textContent.includes('Cursor light'));
-			result.shadowOptions = [...document.querySelectorAll('#panel-box .seg')]
+			result.hasCursor = [...document.querySelectorAll('#light-panel label.check-row')].some((l) => l.textContent.includes('Cursor light'));
+			result.shadowOptions = [...document.querySelectorAll('#light-panel .seg')]
 				.map((s) => [...s.querySelectorAll('button')].map((b) => b.textContent))
 				.find((t) => t.includes('offset')) || null;
 
@@ -49,7 +49,7 @@ const assert = require('node:assert/strict');
 			result.diShift = cursorLight.i - i0;
 			result.dzShift = cursorLight.z - z0;
 
-			const range = [...document.querySelectorAll('#panel-box select')].find((s) => [...s.options].some((o) => o.label === 'above all'));
+			const range = [...document.querySelectorAll('#light-panel select')].find((s) => [...s.options].some((o) => o.label === 'above all'));
 			range.value = [...range.options].find((o) => o.label === 'above all').value;
 			range.dispatchEvent(new Event('change', { bubbles: true }));
 			buttons().find((b) => b.textContent === 'Add lights').click();
@@ -58,7 +58,7 @@ const assert = require('node:assert/strict');
 
 			cursorLight.on = true;
 			const off = buttons().find((b) => b.textContent === 'Scene light off');
-			const dimCheck = [...document.querySelectorAll('#panel-box label.check-row')].find((l) => l.textContent.includes('Dim scene')).querySelector('input');
+			const dimCheck = [...document.querySelectorAll('#light-panel label.check-row')].find((l) => l.textContent.includes('Dim scene')).querySelector('input');
 			result.stages = [];
 			for (let i = 0; i < 3; i++) {
 				off.click();

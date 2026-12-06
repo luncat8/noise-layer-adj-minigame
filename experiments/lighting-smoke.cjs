@@ -26,7 +26,7 @@ const assert = require('node:assert/strict');
 		const result = await page.evaluate(async () => {
 			app.togglePause(true);
 			cancelAnimationFrame(app.anim);
-			app.toggleEditor(true);
+			app.toggleControls("light");
 			const boxes = [...document.querySelectorAll('label')];
 			for (const label of ['Dim scene light', 'Background light', 'Deepest visible layer light']) {
 				const el = boxes.find(e => e.textContent.includes(label));

@@ -11,6 +11,7 @@ function createRenderer(canvas) {
 	let curLayers = null;
 	let emi = null;
 	let emiCtx = null;
+	let pointEmission = null, pointCtx = null;
 	let backgroundGradient = null, backgroundWidth = 0, backgroundHeight = 0;
 	const carrierScratch = {};
 	const noLighting = { dim: false, background: false, deep: false };
@@ -167,19 +168,31 @@ function createRenderer(canvas) {
 		return lightSprite;
 	};
 
-	// Add one light into E, then optionally punch the silhouettes standing behind it.
+	// Mask a single source before adding it, so its shadows cannot erase other lights.
 	const insertLightEmission = (light, world, w, h, projected) => {
 		const r = Math.min(w, h) * 0.3;
 		const px = light.x * w;
 		const py = light.y * h;
 		const spr = lightPatch(w, h);
-		emiCtx.globalCompositeOperation = 'lighter';
-		for (let rem = light.i; rem > 0.001; rem -= 1) {
-			emiCtx.globalAlpha = Math.min(1, rem);
-			emiCtx.drawImage(spr, px - r, py - r, r * 2, r * 2);
+		let target = emiCtx;
+		if (projected) {
+			if (!pointEmission) { pointEmission = document.createElement('canvas'); pointCtx = pointEmission.getContext('2d'); }
+			if (pointEmission.width !== canvas.width || pointEmission.height !== canvas.height) {
+				pointEmission.width = canvas.width;
+				pointEmission.height = canvas.height;
+			}
+			const dpr = Math.min(window.devicePixelRatio || 1, 2);
+			pointCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			pointCtx.clearRect(0, 0, w, h);
+			target = pointCtx;
 		}
-		emiCtx.globalAlpha = 1;
-		emiCtx.globalCompositeOperation = 'source-over';
+		target.globalCompositeOperation = 'lighter';
+		for (let rem = light.i; rem > 0.001; rem -= 1) {
+			target.globalAlpha = Math.min(1, rem);
+			target.drawImage(spr, px - r, py - r, r * 2, r * 2);
+		}
+		target.globalAlpha = 1;
+		target.globalCompositeOperation = 'source-over';
 		if (!projected) return;
 		for (let i = world.layers.length - 1; i >= 0; i--) {
 			const caster = world.layers[i];
@@ -188,16 +201,19 @@ function createRenderer(canvas) {
 			if (!f) continue;
 			const entry = tiles.get(caster);
 			if (!entry) continue;
-			emiCtx.globalCompositeOperation = 'destination-out';
+			target.globalCompositeOperation = 'destination-out';
 			drawTiledAt(
 				coverageFor(entry, caster.opacity),
 				f * caster.ox + (1 - f) * px,
 				f * caster.oy + (1 - f) * py,
 				f * SPAN * caster.scale,
-				w, h, emiCtx,
+				w, h, target,
 			);
-			emiCtx.globalCompositeOperation = 'source-over';
 		}
+		target.globalCompositeOperation = 'source-over';
+		emiCtx.globalCompositeOperation = 'lighter';
+		emiCtx.drawImage(pointEmission, 0, 0, w, h);
+		emiCtx.globalCompositeOperation = 'source-over';
 	};
 
 	// Coverage mask whose alpha = tileAlpha * layer opacity, cached per entry/opacity.
