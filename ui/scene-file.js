@@ -91,7 +91,10 @@ async function decodeSceneFileImage(bytes, type) {
 }
 
 async function openScenePNG(file) {
-	if (!file || sceneFile.busy) return;
+	if (!file || sceneFile.busy) {
+		if (sceneFile.fileInput) sceneFile.fileInput.value = "";
+		return;
+	}
 	sceneFileLock(true);
 	sceneFileStatus("Opening image…", false);
 	let image;
