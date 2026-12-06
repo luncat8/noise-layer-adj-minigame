@@ -175,7 +175,7 @@ are acceptable here, unlike the encoded-byte cancellation requirement of correla
 4. **Persistence and polish:** v3 migration/v4 round trips, presets, fallback fixture,
    accessibility/help and browser checks.
 
-GPU PNG export follows the [separate SDR snapshot contract](png-export.1-plan.md); PNG
+GPU PNG export follows the [separate SDR snapshot contract](archive/png-export.1-plan.md); PNG
 round trips below run on CPU and WebGPU independently of scene persistence.
 
 Automated tests:
