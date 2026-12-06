@@ -37,6 +37,26 @@ function wireAndStart(renderer, fallback) {
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));
 	$("hud-show").addEventListener("click", () => app.toggleUi(true));
 
+	const canv = $("canv");
+	canv.addEventListener("click", (e) => {
+		if (app.mode !== "playground") return;
+		const r = canv.getBoundingClientRect();
+		if (!r.width || !r.height) return;
+		app.lightSpawnAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+	});
+	canv.addEventListener("pointermove", (e) => {
+		const r = canv.getBoundingClientRect();
+		if (!r.width || !r.height) return;
+		cursorLight.x = (e.clientX - r.left) / r.width;
+		cursorLight.y = (e.clientY - r.top) / r.height;
+	});
+	canv.addEventListener("wheel", (e) => {
+		e.preventDefault();
+		if (app.mode !== "playground") return;
+		const unit = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 16 : 100;
+		app.lightWheel(e.deltaY / unit, e.shiftKey);
+	}, { passive: false });
+
 	window.addEventListener("keydown", (e) => {
 		const t = e.target;
 		if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
