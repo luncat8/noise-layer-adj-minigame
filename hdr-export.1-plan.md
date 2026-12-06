@@ -2,7 +2,7 @@
 
 **Status: deferred; selected HDR save design.** Independent of rendering, lighting and
 layer-text delivery. No exporter or vendored dependency is implied by this plan.
-[Editable SDR PNG export](png-export.1-plan.md) is a separate active contract;
+[Editable SDR PNG export](archive/png-export.1-plan.md) is a separate implemented contract;
 existing CPU PNG save/open and renderer-independent scene import remain supported.
 
 ## Selected reference
