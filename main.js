@@ -32,6 +32,8 @@ function wireAndStart(renderer, fallback) {
 	$("btn-realign").addEventListener("click", () => app.matchRealign());
 	$("btn-pause").addEventListener("click", () => app.togglePause());
 	$("btn-editor").addEventListener("click", () => app.toggleEditor());
+	$("btn-scene").addEventListener("click", () => app.toggleControls("scene"));
+	$("btn-light").addEventListener("click", () => app.toggleControls("light"));
 	$("mode-play").addEventListener("click", () => app.setMode("playground"));
 	$("mode-match").addEventListener("click", () => app.setMode("match"));
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));
@@ -71,6 +73,7 @@ function wireAndStart(renderer, fallback) {
 		select: (i) => app.selectLayer(i),
 		close: () => app.toggleEditor(false),
 	});
+	initSceneControls({ scene: $("scene-panel"), light: $("light-panel") }, () => app.toggleControls(app.controls));
 	initCompass($("compass-box"), {
 		select: (i) => app.selectLayer(i),
 	});

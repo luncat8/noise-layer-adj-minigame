@@ -5,7 +5,7 @@
 file map:
 core: noise · world · match · png · scene · presets.
 renderers: text-mask (shared glyph rasterization) · renderer (CPU reference; WebGPU presentation is optional).
-ui/: ui · compass · panel · match-controls · scene-file.
+ui/: ui · compass · panel · scene-controls · match-controls · scene-file.
 session/boot: app · main.
 -->
 	<meta charset="utf-8">
@@ -30,7 +30,9 @@ session/boot: app · main.
 		<button id="btn-solve" class="btn" type="button" title="Solve toward the hidden heading">Solve</button>
 		<button id="btn-realign" class="btn" type="button" hidden title="Drop displacement, keep velocity">Re-align</button>
 		<button id="btn-pause" class="btn" type="button" title="Pause or resume animation (Space)" aria-label="Pause animation">Ⅱ</button>
-		<button id="btn-editor" class="btn" type="button" title="Layers, brush, noise generator, scene settings">Editor</button>
+		<button id="btn-editor" class="btn" type="button" title="Layers, brush and noise generator" aria-expanded="false">Editor</button>
+		<button id="btn-scene" class="btn" type="button" title="Scene appearance and motion" aria-expanded="false">Scene</button>
+		<button id="btn-light" class="btn" type="button" title="Light sources and shadows" aria-expanded="false">Light</button>
 		<button id="btn-save" class="btn" type="button" title="Save a still PNG containing the editable scene">Save PNG</button>
 		<button id="btn-open" class="btn" type="button" title="Restore a scene PNG, or apply an image to all current playground layers">Open image</button>
 		<input id="png-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
@@ -42,6 +44,8 @@ session/boot: app · main.
 
 	<div id="compass-box" class="compass" hidden></div>
 	<aside id="panel-box" class="panel thin" hidden></aside>
+	<aside id="scene-panel" class="panel thin" hidden></aside>
+	<aside id="light-panel" class="panel thin" hidden></aside>
 	<div id="match-dial" class="compass match-dial" hidden></div>
 	<aside id="match-panel" class="panel thin" hidden></aside>
 
@@ -58,6 +62,7 @@ session/boot: app · main.
 	<script src="ui/ui.js"></script>
 	<script src="ui/compass.js"></script>
 	<script src="ui/panel.js"></script>
+	<script src="ui/scene-controls.js"></script>
 	<script src="ui/match-controls.js"></script>
 	<script src="ui/scene-file.js"></script>
 	<script src="app.js"></script>

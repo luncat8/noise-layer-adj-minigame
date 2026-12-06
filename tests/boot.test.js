@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
-	'text-mask.js', 'renderer.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js',
+	'text-mask.js', 'renderer.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
 
@@ -162,6 +162,26 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	app.selectLayer(2);
 	assert.equal(app.sel, 2);
 
+	const editorText = JSON.stringify(byId['panel-box'].children, (key, value) => key === 'parentNode' ? undefined : value);
+	assert.doesNotMatch(editorText, /Depth fade|Dim scene light/);
+	app.toggleControls('scene');
+	assert.equal(byId['panel-box'].hidden, true);
+	assert.equal(byId['scene-panel'].hidden, false);
+	assert.equal(byId['light-panel'].hidden, true);
+	assert.equal(app.edit, false);
+	app.toggleControls('light');
+	assert.equal(byId['scene-panel'].hidden, true);
+	assert.equal(byId['light-panel'].hidden, false);
+	assert.equal(g('sceneControls.world'), app.world);
+	app.toggleUi(false);
+	assert.equal(byId['light-panel'].hidden, true);
+	app.toggleUi(true);
+	assert.equal(byId['light-panel'].hidden, false);
+	app.toggleControls('light');
+	assert.equal(byId['light-panel'].hidden, true);
+	app.toggleEditor(true);
+	assert.equal(byId['panel-box'].hidden, false);
+
 	app.setMode('match');
 	assert.equal(matchScene.generated, true);
 	assert.equal(matchScene.lower.length, 256 * 256);
@@ -169,6 +189,10 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	assert.equal(byId['match-panel'].hidden, false);
 	assert.equal(byId['compass-box'].hidden, true);
 	assert.equal(byId['panel-box'].hidden, true);
+	assert.equal(byId['scene-panel'].hidden, true);
+	assert.equal(byId['light-panel'].hidden, true);
+	assert.equal(byId['btn-scene'].hidden, true);
+	assert.equal(byId['btn-light'].hidden, true);
 
 	const lx = matchScene.lx;
 	raf[2](48);

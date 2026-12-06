@@ -172,7 +172,8 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui/text-layer-controls.js — planned layer-text direction/phase controls and Manual/Auto variant settings.
 - ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.
 - ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
-- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator and scene controls. edit for editor UX.
+- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator controls. edit for editor UX.
+- ui/scene-controls.js — owns standalone Scene and Light panels, scene settings and light tools. edit for scene/light controls and panel lifecycle.
 - ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
 - ui/scene-file.js — owns CPU/GPU PNG scene export, raster texture import and image decode checks. edit for file I/O UI.
 - style.css — owns visual design and responsive layout. edit for styling.

@@ -8,6 +8,7 @@ const app = {
 	paused: false,
 	sel: 0,
 	edit: false,
+	controls: null,
 	ui: true,
 	anim: 0,
 	lastTime: 0,
@@ -78,9 +79,18 @@ app.selectLayer = function (i) {
 
 app.toggleEditor = function (force) {
 	app.edit = force === undefined ? !app.edit : Boolean(force);
-	$("btn-editor").classList.toggle("on", app.edit);
+	if (app.edit) app.controls = null;
 	app.syncUi();
 	if (app.edit && app.mode === "playground") openPanel(app.world, selLayer());
+};
+
+app.toggleControls = function (key) {
+	app.controls = app.controls === key ? null : key;
+	if (app.controls) {
+		app.edit = false;
+		closePanel();
+	}
+	app.syncUi();
 };
 
 app.togglePause = function (force) {
@@ -118,7 +128,14 @@ app.syncUi = function () {
 	$("panel-box").hidden = !(app.ui && !match && app.edit);
 	$("match-dial").hidden = !(app.ui && match);
 	$("match-panel").hidden = !(app.ui && match);
-	$("btn-editor").hidden = match;
+	for (const key of ["editor", "scene", "light"]) {
+		const button = $("btn-" + key);
+		const active = key === "editor" ? app.edit : app.controls === key;
+		button.hidden = match;
+		button.classList.toggle("on", active);
+		button.setAttribute("aria-expanded", String(app.ui && !match && active));
+	}
+	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
 	$("btn-realign").hidden = !match;
 	$("btn-new").textContent = match ? "Generate" : "New scene";
 	$("btn-new").title = match ? "New word, seed and hidden target" : "Generate a new scene";
