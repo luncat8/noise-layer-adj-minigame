@@ -1,11 +1,12 @@
 // owns: standalone Scene and Light control panels
 // edit for: scene settings, light tools and their panel lifecycle
 
-const sceneControls = { world: null, hosts: null, close: null, lightRefs: null };
+const sceneControls = { world: null, hosts: null, close: null, surfaceStatus: null, lightRefs: null };
 
-function initSceneControls(hosts, close) {
+function initSceneControls(hosts, close, surfaceStatus) {
 	sceneControls.hosts = hosts;
 	sceneControls.close = close;
+	sceneControls.surfaceStatus = surfaceStatus;
 }
 
 function syncSceneControls(world, active) {
@@ -46,7 +47,7 @@ function lightingGroup() {
 	const grp = makeGroup("Lighting");
 	const w = () => sceneControls.world;
 	const modeRow = elt("label", "row");
-	modeRow.title = "Emission: stylized glow through holes. Surface: layers shade from source position, distance and occlusion.";
+	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion; blend modes, depth fade, drop shadows, dim and the Shadows setting apply to Emission only.";
 	modeRow.append(elt("span", "row-label", "Mode"));
 	const mode = makeSeg({
 		options: [
@@ -54,10 +55,13 @@ function lightingGroup() {
 			{ value: "surface", label: "surface" },
 		],
 		get: () => w().lighting.mode ?? "emission",
-		onChange: (v) => { w().lighting.mode = v; mode.refresh(); },
+		onChange: (v) => { w().lighting.mode = v; mode.refresh(); syncSurfaceStatus(); },
 	});
 	modeRow.append(mode.el);
 	grp.body.append(modeRow);
+	const status = elt("p", "compass-note");
+	status.title = "Active Surface renderer, its lighting resolution and shadow sampling.";
+	grp.body.append(status);
 	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => (w().lighting.ambient = v) });
 	ambient.el.title = "Low uniform light in Surface mode; covered surfaces stay black when it and all sources are off.";
 	grp.body.append(ambient.el);
@@ -77,7 +81,7 @@ function lightingGroup() {
 			{ value: "high", label: "high" },
 		],
 		get: () => w().lighting.quality ?? "medium",
-		onChange: (v) => { w().lighting.quality = v; quality.refresh(); },
+		onChange: (v) => { w().lighting.quality = v; quality.refresh(); syncSurfaceStatus(); },
 	});
 	qualityRow.append(quality.el);
 	grp.body.append(qualityRow);
@@ -149,8 +153,16 @@ function lightingGroup() {
 		},
 	}));
 
-	sceneControls.lightRefs = { mode, ambient, depthScale, softness, quality, indirect, dim, background, deep, shadow, cursor, range };
+	sceneControls.lightRefs = { mode, status, ambient, depthScale, softness, quality, indirect, dim, background, deep, shadow, cursor, range };
+	syncSurfaceStatus();
 	return grp.el;
+}
+
+function syncSurfaceStatus() {
+	const r = sceneControls.lightRefs;
+	const L = sceneControls.world.lighting;
+	r.status.hidden = L.mode !== "surface";
+	r.status.textContent = r.status.hidden ? "" : "Surface: " + sceneControls.surfaceStatus(L.quality);
 }
 
 function refreshLighting() {
@@ -164,6 +176,7 @@ function refreshLighting() {
 	r.shadow.refresh();
 	r.mode.refresh();
 	r.quality.refresh();
+	syncSurfaceStatus();
 	for (const [s, v] of [[r.ambient, L.ambient ?? 0], [r.depthScale, L.depthScale ?? 1], [r.softness, L.softness ?? 0], [r.indirect, L.indirect ?? 0]]) {
 		s.input.value = v;
 		s.fmt();
