@@ -4,7 +4,7 @@
 <!-- owns: page shell, mount containers and script load order. edit for: load order, static markup.
 file map:
 core: noise · world · match · png · scene · presets.
-renderers: renderer (CPU reference; WebGPU presentation is optional).
+renderers: text-mask (shared glyph rasterization) · renderer (CPU reference; WebGPU presentation is optional).
 ui/: ui · compass · panel · match-controls · scene-file.
 session/boot: app · main.
 -->
@@ -51,6 +51,7 @@ session/boot: app · main.
 	<script src="png.js"></script>
 	<script src="scene.js"></script>
 	<script src="presets.js"></script>
+	<script src="text-mask.js"></script>
 	<script src="renderer.js"></script>
 	<script src="renderer-wgpu.js"></script>
 	<script src="ui/ui.js"></script>
