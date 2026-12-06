@@ -175,6 +175,9 @@ are acceptable here, unlike the encoded-byte cancellation requirement of correla
 4. **Persistence and polish:** v2 migration/v3 round trips, presets, fallback fixture,
    accessibility/help and browser checks.
 
+GPU PNG export is [deferred separately](png-export.1-plan.md); PNG round trips below use
+the CPU exporter and import on either renderer. This does not defer scene persistence.
+
 Automated tests:
 
 - No fragment outside its owner's solid alpha; no ownership duplication; solved coverage

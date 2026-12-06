@@ -2,6 +2,13 @@
 
 These are candidates, not implementation requirements. [Layer text](text-layers.4-plan.md) specifies a separate geometric mode; the existing correlation match remains unchanged.
 
+## Image export
+
+[SDR PNG export](png-export.1-plan.md) and [Ultra HDR JPEG gain-map export](hdr-export.1-plan.md)
+are deferred independently of rendering stages 0–2, lighting and layer text. HDR JPEG uses
+actual linear radiance and the HDR-gainmap-toys HDR→Save/container design; it is an image,
+not an editable scene. CPU PNG save/open remains supported; GPU import remains available.
+
 ### Decorative radial ground glow
 
 A radial ground gradient under glow presets, from the palette's deep bg shade to its bright

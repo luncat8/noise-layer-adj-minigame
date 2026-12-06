@@ -197,13 +197,15 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 
 test('GPU loss replaces canvas and renderer without restarting session or loop', async () => {
 	let notify, disposed = 0, rendered = 0;
-	const fake = { presentation: 'hdr', displayHint: true, render() { rendered++; }, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() { disposed++; }, snapshot() { return {}; } };
+	const fake = { presentation: 'hdr', displayHint: true, render() { rendered++; }, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() { disposed++; }, canSnapshot: false };
 	const { sandbox, byId, raf } = boot({ navigator: { gpu: {} }, setup: (s) => {
 		s.createWgpuRenderer = async (_canvas, onLost) => { notify = onLost; return fake; };
 	} });
 	await new Promise(setImmediate);
 	const app = vm.runInContext('app', sandbox);
 	assert.equal(app.renderer, fake);
+	assert.equal(byId['btn-save'].disabled, true);
+	assert.doesNotMatch(byId['renderer-status'].textContent, /CPU scene/);
 	const gpuCanvas = byId.canv;
 	const world = app.world;
 	app.paused = true;
@@ -215,6 +217,7 @@ test('GPU loss replaces canvas and renderer without restarting session or loop',
 	assert.notEqual(byId.canv, gpuCanvas);
 	assert.equal(disposed, 1);
 	assert.equal(app.renderer.presentation, 'cpu');
+	assert.equal(byId['btn-save'].disabled, false);
 	assert.equal(app.world, world);
 	assert.equal(app.paused, true);
 	assert.equal(world.layers[0].ox, 73);

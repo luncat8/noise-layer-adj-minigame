@@ -24,7 +24,8 @@ over `scene.js` v2 + `png.js`). Validation: L2 full suite + the manual pass list
   realign and nudge behave as specified.
 - Adaptive time keeps the radar mark at an even visual pace across the 16/4/1 px rings;
   unchecking restores full real-time motion.
-- All nine presets load and restore the full scene; save PNG and reopen restores the scene.
+- All nine presets load and restore the full scene; CPU save PNG and reopen restores the scene.
+  GPU import remains available; [GPU PNG export is deferred](png-export.1-plan.md).
 - Editor: paint, erase and regenerate preserve the selected layer and seamless tiling.
 - Renderer selection/parity is validated by [WebGPU](renderer-webgpu.1-plan.md). Undo and
   crossfade have their own [ergonomics plan](arch.1-ergo-plan.md); standalone behavior has

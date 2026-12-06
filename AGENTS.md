@@ -124,7 +124,16 @@ getObj().data().action()
 
 The baseline snapshot, shared CPU core, CPU renderer and fable UI are implemented (historical arch.1 phases 0–3). `arch.1-plan.md` is the subject index; core, CPU rendering, UI, ergonomics, classic and deferred ideas have separate plans. Implementation evidence remains in `archive/arch.1-worklog.md`.
 
-Next rendering work is `renderer-webgpu.1-plan.md` stages 0–2: optional WebGPU with native extended-range HDR and SDR fallback, plus an encoded-byte correlation path. Then `lighting.3-plan.md` specifies phase 3 sources and `text-layers.4-plan.md` specifies phase 4 complementary solid-layer text with Manual and Auto phase variants. These new phase numbers are distinct from historical arch.1 phases. No GPU, lighting or new text-mode implementation is implied by the plans. WebGL, editor ergonomics and the standalone classic page remain deferred.
+`renderer-webgpu.1-plan.md` stages 0–2 specify optional WebGPU with native extended-range
+HDR/SDR presentation, linear premultiplied playground composition and native encoded-byte
+match. Implementation evidence is in `archive/renderer-webgpu.1-worklog.md`; real HDR display
+checks remain manual. WebGPU SDR PNG export (`png-export.1-plan.md`) and Ultra HDR JPEG
+gain-map export (`hdr-export.1-plan.md`, HDR-gainmap-toys HDR→Save reference) remain deferred,
+independently of lighting and layer text. CPU PNG save/open and renderer-independent import
+remain active. HDR JPEG is an image export, not editable scene persistence.
+Next feature work is `lighting.3-plan.md` (phase 3 sources), followed by `text-layers.4-plan.md`
+(phase 4 complementary solid-layer text with Manual and Auto phase variants). WebGL,
+editor ergonomics and the standalone classic page remain deferred.
 
 Validate runtime changes with `node --test tests/*.test.js`; subject plans own their manual passes. Documentation-only changes require link/consistency checks rather than runtime reruns.
 
@@ -147,9 +156,12 @@ if something is not clear or you have better idea than draft - ask user with few
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
 - scene.js — owns v2 scene schema, lossless tile paint stream codec, validation and atomic preparation. edit for persistence schema.
 - presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
-- renderer.js — owns the CPU reference renderer: playground compositing, tile upload, word mask, match drawing. edit for drawing.
-- renderer-wgpu.js — owns WebGPU setup, HDR/SDR presentation and temporary CPU scene bridge; future linear composition and encoded-space match are in renderer-webgpu.1-plan.md.
-- text-mask.js — planned shared glyph rasterization owner, extracted from renderer.js before GPU integration.
+- renderer.js — owns the CPU reference renderer: playground compositing, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
+- renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips, encoded-space match, HDR/SDR presentation and device resources. edit for GPU rendering and lifecycle.
+- text-mask.js — owns shared Canvas2D glyph rasterization for both renderers. edit for word layout and seam margins.
+- hdr-export.js — planned DOM-free linear HDR→SDR base/gain-map math and metadata; see hdr-export.1-plan.md.
+- ui/hdr-export.js — planned Ultra HDR JPEG save controls/encoding/download; no global WebGPU capture hooks.
+- vendor/ultrahdr.js — planned locally vendored pinned UHDR JPEG builder/parser plus MIT provenance; see hdr-export.1-plan.md.
 - text-layers.js — planned DOM-free complementary-fragment puzzle construction and phase simulation; see text-layers.4-plan.md.
 - ui/text-layer-controls.js — planned layer-text direction/phase controls and Manual/Auto variant settings.
 - ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.

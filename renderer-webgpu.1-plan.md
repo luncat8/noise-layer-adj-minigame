@@ -15,6 +15,11 @@ There are three distinct outputs:
 - **Correlation match:** encoded-sRGB byte arithmetic, independent of playground exposure,
   lighting and tone mapping. Its exact cancellation is part of the puzzle mechanic.
 
+WebGPU image export is out of scope for these stages: see the
+[deferred SDR PNG plan](png-export.1-plan.md) and
+[deferred Ultra HDR JPEG plan](hdr-export.1-plan.md). HDR JPEG captures owned linear scene
+radiance before display mapping, not the SDR preview or a guessed gain from screenshots.
+
 CPU remains the geometry/coverage reference and a usable SDR fallback. It does not define
 linear-HDR playground colors. WebGPU is not uniquely capable of float rendering; native
 extended-range canvas presentation is the relevant benefit here.
@@ -28,6 +33,8 @@ Useful reference decisions: separate float scene and presentation passes; canvas
 `rgba16float`, `colorSpace: 'srgb'`, `toneMapping: { mode: 'extended' }`, opaque output;
 exposure before presentation; peak-based RGB scaling to preserve highlight chromaticity.
 Its high-dynamic-range media query chooses a default, not a measured display headroom.
+The reference's direct linear output is not the canvas transfer contract: an `srgb` canvas
+expects encoded sRGB values even with `rgba16float` storage. Apply the output transfer once.
 
 The design must not confuse a float intermediate with HDR output, encode gamma twice,
 apply per-channel ACES clipping to colored emitters, or treat successful `configure()` as
@@ -43,12 +50,14 @@ create energy above 1 from bounded inputs; additive emission is the explicit HDR
 - `text-mask.js`: Canvas2D glyph rasterization, shared by both renderers and later layer text.
 - `main.js`: asynchronous selection/boot and wiring; no shader or simulation logic.
 - `app.js`: one active renderer, loop suspension during replacement, refresh after a swap.
-- `ui/scene-file.js`: resolves the current canvas at save time, not a stale captured canvas.
+- `ui/scene-file.js`: imports scenes independently of the renderer; CPU PNG export remains
+  available. WebGPU export is [deferred separately](png-export.1-plan.md).
 - `index.html`: local script order; mask helper before renderers, WebGPU after CPU.
 
 `async createWgpuRenderer(canvas, onLost)` returns a renderer or null.
 Keep `{ render, renderMatch, refreshMatch, wordMask }`; add `dispose()` and read-only
-presentation state (`hdr`, `sdr`, or CPU equivalent) for diagnostics. `refreshMatch` retains
+presentation state (`hdr`, `sdr`, or CPU equivalent) for diagnostics. GPU exposes
+`canSnapshot: false` until the deferred exporter is implemented; import stays enabled. `refreshMatch` retains
 the existing call contract. Unavailable WebGPU is normal, not a fatal boot error.
 
 ## Device, surface and fallback lifecycle
@@ -134,14 +143,15 @@ H is requested HDR headroom on extended output and exactly 1 on SDR. The mapping
 near-linear for small signals and asymptotically bounded by H, without independently
 whitening RGB channels. Exposure/headroom are presentation settings, not puzzle state.
 
-- Extended `rgba16float` output: write linear extended-sRGB RGB, alpha 1. Do not apply an
-  SDR OETF or clamp to 1 before the browser's extended presentation.
+- Extended `rgba16float` output with canvas `colorSpace: 'srgb'`: encode linear RGB with
+  the sRGB OETF exactly once, including values above 1, alpha 1. Float storage does not
+  select a linear transfer function. Never clamp to 1 before extended presentation.
 - Preferred SDR unorm output: apply the exact piecewise sRGB OETF once after the H=1
   shoulder; if an sRGB render-target view performs encoding, do not encode again in WGSL.
-- PNG screenshots remain explicitly SDR: render/read a separate SDR output when exporting
-  GPU scenes rather than assuming `canvas.toBlob()` preserves extended float highlights.
-  Reuse existing bounded PNG metadata and atomic restore. A browser export test must verify
-  the visible preview as well as metadata for both HDR and SDR GPU canvases.
+- GPU PNG screenshots/readback have their own [deferred export contract](png-export.1-plan.md).
+  Rendering stages do not allocate snapshot-only targets or mapping buffers.
+- Actual HDR image saving uses [Ultra HDR JPEG plus gain map](hdr-export.1-plan.md),
+  derived from renderer-owned linear scene data; no swapchain interception is required.
 
 ## Correlation match is a separate path
 
@@ -151,8 +161,9 @@ breaks cancellation: the mean of linear black/white is not encoded middle grey.
 Upload match greyscale as `r8unorm` without sRGB conversion; sample with the same repeating
 interpolation/coordinates as CPU, then compute `m = 0.5 * lower + 0.5 * upper` in encoded
 space. Bypass playground exposure, shoulder, lighting, depth fade and vignette.
-Write m directly to non-sRGB SDR output, or decode m to linear exactly once for extended
-float output. The displayed result remains SDR/reference-white on an HDR canvas.
+Decode m once into the linear intermediate, then encode once at presentation for either
+non-sRGB SDR or extended float canvas output. The displayed result remains SDR/reference-white
+on an HDR canvas. An sRGB target view performs its encoding automatically.
 Use the same rasterized mask and seam margins on both renderers. No word alpha, contrast
 or position may be driven by the drift/readout score.
 
@@ -163,7 +174,7 @@ or position may be driven by the drift/readout score.
 - **Stage 1 — playground:** linear premultiplied uploads/mips, ping-pong composition,
   screen/add policy, transforms, shadow, fade, vignette and presentation controls.
 - **Stage 2 — match and integration:** encoded-byte match, shared mask owner, async boot,
-  device-loss replacement, renderer overrides and SDR PNG export.
+  device-loss replacement and renderer overrides. GPU PNG export is deferred.
 - **Phase 3:** [light sources](lighting.3-plan.md).
 - **Phase 4:** [solid-layer text](text-layers.4-plan.md).
 
@@ -173,7 +184,7 @@ or position may be driven by the drift/readout score.
   equations including D > 1, shoulder hue ratios and H bounds, encoded match cancellation.
 - Boot smoke: missing API, adapter/device/pipeline/configuration failure, SDR-only WebGPU,
   forced CPU, and device loss after successful rendering. Assert one canvas/loop, preserved
-  scene/pause state and usable save/open after every fallback.
+  scene/pause state, usable import on GPU, and CPU save/open after every fallback.
 - Browser GPU tests: validation errors fail the run; inspect float readback to prove values
   above 1 survive before presentation. HDR screenshots alone cannot prove physical HDR.
 - Compare CPU/GPU geometry with fixed transforms, opacity and holes, not arbitrary tight
@@ -183,7 +194,8 @@ or position may be driven by the drift/readout score.
   additive highlights stay colored and brighter than reference white. On SDR displays,
   explicitly label SDR presentation and retain smooth highlight rolloff.
 - Exercise DPR/resize/display changes, layer removal, transparent painted edges, repeat
-  seams, presets, both match variants, PNG save/open and runtime device loss.
+  seams, presets, both match variants, PNG import and runtime device loss; check CPU
+  save/open after fallback. GPU export acceptance belongs to its deferred plan.
 - Run `node --check` on touched JS, targeted smoke per stage, and the full existing suite
   for shared mask moves or boot/load-order changes. Record actual GPU/browser/display
   coverage; software/no-GPU tests do not count as HDR validation.

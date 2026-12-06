@@ -101,7 +101,9 @@ loads remain atomic; malformed light settings cannot partly replace a live world
 
 1. Land lighting state, defaults, validation and controls without visual changes when off.
 2. Implement CPU placement/occlusion, then GPU radiance and native HDR/SDR presentation.
-3. Add the demonstration preset and PNG round-trip coverage.
+3. Add the demonstration preset and scene/CPU PNG round-trip coverage.
+
+GPU PNG export is [deferred separately](png-export.1-plan.md) and does not gate lighting.
 
 Tests: independent boolean combinations; missing/default and malformed scene fields;
 source reattachment; fixed-screen vs carrier transforms; alpha 0/0.5/1 transmission and

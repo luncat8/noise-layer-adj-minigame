@@ -21,7 +21,7 @@ async function run() {
 		const errors = [];
 		page.on('pageerror', (error) => errors.push(error.message));
 		await page.context().setOffline(true);
-		await page.goto(pathToFileURL(path.resolve('index.html')).href);
+		await page.goto(pathToFileURL(path.resolve('index.html')).href + '?renderer=cpu');
 
 		assert.equal(await page.evaluate(() => controlState.autoPrecision), false);
 		assert.equal(await page.evaluate(() => controlState.adaptiveTime), true);
@@ -32,7 +32,7 @@ async function run() {
 		assert.equal(await page.locator('#preset-select option').count(), BUILTIN_PRESETS.length + 1);
 		for (const recipe of ['classic', 'direction', 'velocity', 'crosswind']) {
 			await page.evaluate((id) => loadBuiltinPreset(id), recipe);
-			const snap = await page.evaluate(() => captureScene());
+			const snap = await page.evaluate(() => JSON.parse(JSON.stringify(captureScene())));
 			assert.equal(snap.paused, true);
 		}
 
@@ -51,7 +51,7 @@ async function run() {
 			app.renderNow();
 		});
 
-		const expected = await page.evaluate(() => captureScene());
+		const expected = await page.evaluate(() => JSON.parse(JSON.stringify(captureScene())));
 		const expectedImage = await page.evaluate(() => document.getElementById('canv').toDataURL());
 		const downloadPromise = page.waitForEvent('download');
 		await page.locator('#btn-save').click();
@@ -64,7 +64,7 @@ async function run() {
 		await page.evaluate(() => { app.newScene(); setFine(false); });
 		await page.locator('#png-input').setInputFiles(saved);
 		await page.locator('#hud-status').filter({ hasText: 'Editable scene restored.' }).waitFor();
-		assert.deepEqual(await page.evaluate(() => captureScene()), expected);
+		assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(captureScene()))), expected);
 		assert.equal(await page.evaluate(() => document.getElementById('canv').toDataURL()), expectedImage);
 
 		const badImage = Buffer.from(bytes);
@@ -78,7 +78,7 @@ async function run() {
 		]) {
 			await page.locator('#png-input').setInputFiles({ name, mimeType: 'image/png', buffer: Buffer.from(buf) });
 			await page.locator('#hud-status[data-error="true"]').waitFor();
-			assert.deepEqual(await page.evaluate(() => captureScene()), expected);
+			assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(captureScene()))), expected);
 		}
 
 		await page.locator('#mode-match').click();

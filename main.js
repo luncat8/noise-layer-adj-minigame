@@ -6,8 +6,11 @@ const $ = (id) => document.getElementById(id);
 function rendererLabel(renderer) {
 	const el = $("renderer-status");
 	if (renderer.presentation === "cpu") el.textContent = "CPU · SDR";
-	else el.textContent = (renderer.presentation === "hdr" ? "WebGPU · extended" : "WebGPU · SDR") + " · CPU scene" + (renderer.displayHint ? " · HDR display hint" : " · no HDR display hint");
-	el.title = "CPU-composited scene; HDR display capability is only a hint. Use ?headroom=3&exposure=1 to set presentation.";
+	else el.textContent = (renderer.presentation === "hdr" ? "WebGPU · extended" : "WebGPU · SDR") + (renderer.displayHint ? " · HDR display hint" : " · no HDR display hint");
+	el.title = "HDR display capability is only a hint. Use ?headroom=3&exposure=1 to set presentation.";
+	const save = $("btn-save");
+	save.disabled = renderer.canSnapshot === false;
+	save.title = save.disabled ? "PNG saving requires the CPU renderer (?renderer=cpu)" : "Save a still PNG containing the editable scene";
 }
 
 function rendererFallback(renderer) {
@@ -63,7 +66,7 @@ function wireAndStart(renderer, fallback) {
 		saveBtn: $("btn-save"),
 		openBtn: $("btn-open"),
 		fileInput: $("png-input"),
-		getCanvas: () => app.renderer.snapshot ? app.renderer.snapshot() : $("canv"),
+		getCanvas: () => $("canv"),
 		onStatus: (msg, err) => app.setStatus(msg, err),
 	});
 	app.startLoop(renderer);

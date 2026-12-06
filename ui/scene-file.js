@@ -16,12 +16,16 @@ function sceneFileStatus(msg, err) {
 
 function sceneFileLock(busy) {
 	sceneFile.busy = busy;
-	if (sceneFile.saveBtn) sceneFile.saveBtn.disabled = busy;
+	if (sceneFile.saveBtn) sceneFile.saveBtn.disabled = busy || app.renderer.canSnapshot === false;
 	if (sceneFile.openBtn) sceneFile.openBtn.disabled = busy;
 }
 
 async function saveScenePNG() {
 	if (sceneFile.busy) return;
+	if (app.renderer.canSnapshot === false) {
+		sceneFileStatus("PNG saving requires the CPU renderer (?renderer=cpu).", true);
+		return;
+	}
 	sceneFileLock(true);
 	sceneFileStatus("Saving PNG…", false);
 	try {
