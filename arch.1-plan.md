@@ -57,17 +57,18 @@ core, renderers, UI, session, boot.
 
 ## Subject plans
 
-- [Shared CPU core and generation performance](arch.1-core-plan.md)
-- [CPU reference renderer](arch.1-cpu-plan.md)
-- [Fable UI, match instruments and PNG controls](arch.1-ui-plan.md)
+- [Shared CPU core and generation performance](archive/arch.1-core-plan.md)
+- [CPU reference renderer](archive/arch.1-cpu-plan.md)
+- [Fable UI, match instruments and PNG controls](archive/arch.1-ui-plan.md)
 - [WebGPU rendering, native HDR and SDR presentation](renderer-webgpu.1-plan.md)
 - [Phase 3: light sources](lighting.3-plan.md)
 - [Phase 4: text carried by solid layer fragments](text-layers.4-plan.md)
 - [Deferred editor ergonomics](arch.1-ergo-plan.md)
 - [Standalone classic page and snapshot](arch.1-classic-plan.md)
-- [WebGPU SDR PNG export](png-export.1-plan.md)
+- [WebGPU SDR PNG export](archive/png-export.1-plan.md)
 - [Deferred Ultra HDR JPEG gain-map export](hdr-export.1-plan.md)
-- [Scene files and other deferred candidates](arch.1-deferred-plan.md)
+- [Scene files and ordinary image import](archive/scene-file.1-plan.md)
+- [Other deferred candidates](arch.1-deferred-plan.md)
 
 ## Architecture boundaries
 
