@@ -1,5 +1,5 @@
 // owns: CPU reference renderer — playground compositing, tile upload, match drawing
-// edit for: drawing, depth fade, shadows, light pools, match rendering
+// edit for: drawing, depth fade, shadows, light pools, CPU Surface reference image, match rendering
 function createRenderer(canvas) {
 	const ctx = canvas.getContext('2d');
 	const tiles = new Map();
@@ -19,6 +19,8 @@ function createRenderer(canvas) {
 	const shadowScratch = { dx: 0, dy: 0 };
 	let lightCount = 0;
 	let lightSprite = null, lightSpriteCss = 0, lightSpriteDpr = 0;
+	const surfaceFrame = createSurfaceFrame();
+	let surfaceCanvas = null, surfaceCtx = null, surfaceImage = null;
 	const upload = (l, entry) => {
 		if (!entry) {
 			const tile = document.createElement('canvas');
@@ -100,6 +102,7 @@ function createRenderer(canvas) {
 		const shadowMode = world.lightShadow ?? 'offset';
 		const active = L.background || L.deep || lightCount > 0;
 		ctx.globalAlpha = 1;
+		if (L.mode === 'surface') { renderSurface(world, w, h); return; }
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
 		let drawn = 0;
@@ -136,6 +139,29 @@ function createRenderer(canvas) {
 			ctx.globalAlpha = 1;
 		}
 		if (active) compositeEmission(world, L, w, h, shadowMode === 'projected');
+	};
+
+	// Reduced-resolution linear reference, encoded once and scaled up; never touches the emission canvas.
+	const renderSurface = (world, w, h) => {
+		for (let i = 0; i < world.layers.length; i++) {
+			const l = world.layers[i];
+			if (l.visible && (l.dirty || !tiles.has(l))) upload(l, tiles.get(l));
+		}
+		const step = SURFACE_CPU_STEP[world.lighting.quality] ?? SURFACE_CPU_STEP.medium;
+		const sw = Math.max(1, Math.ceil(w / step)), sh = Math.max(1, Math.ceil(h / step));
+		if (!surfaceCanvas) { surfaceCanvas = document.createElement('canvas'); surfaceCtx = surfaceCanvas.getContext('2d'); }
+		if (!surfaceImage || surfaceImage.width !== sw || surfaceImage.height !== sh) {
+			surfaceCanvas.width = sw;
+			surfaceCanvas.height = sh;
+			surfaceImage = new ImageData(sw, sh);
+		}
+		buildSurfaceFrame(world, w, h, scratchLights, lightCount, surfaceFrame);
+		shadeSurfaceImage(surfaceFrame, sw, sh, step, surfaceImage.data);
+		surfaceCtx.putImageData(surfaceImage, 0, 0);
+		ctx.globalCompositeOperation = 'source-over';
+		ctx.imageSmoothingEnabled = true;
+		ctx.drawImage(surfaceCanvas, 0, 0, sw * step, sh * step);
+		drawVignette(w, h);
 	};
 
 	// One drop shadow per dynamic light: the layer's silhouette swung away from the light.
@@ -381,7 +407,8 @@ function createRenderer(canvas) {
 		ctx.globalAlpha = 1;
 	};
 
-	return { render, renderMatch, refreshMatch, wordMask, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
+	const surfaceStatus = (quality) => 'CPU reference · 1/' + (SURFACE_CPU_STEP[quality] ?? SURFACE_CPU_STEP.medium) + ' resolution · hard shadows';
+	return { render, renderMatch, refreshMatch, wordMask, surfaceStatus, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
 }
 
 if (typeof module !== 'undefined') module.exports = { createRenderer };
