@@ -1,0 +1,9 @@
+{
+	"name": "noise-layer-adj-minigame",
+	"private": true,
+	"description": "Dev-only dependencies for the browser smoke experiments (AGENTS.md); the game itself has no runtime dependencies and runs from file://.",
+	"devDependencies": {
+		"@sparticuz/chromium": "^133.0.0",
+		"playwright-core": "^1.49.1"
+	}
+}
