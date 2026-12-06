@@ -73,8 +73,16 @@ const BUILTIN_PRESETS = [
 	},
 	{
 		id: 'openwindow', name: 'Open window', mode: 'playground', seed: 73219,
-		description: 'Wide windows in layered fields reveal a warm light and a glow on the deepest layer.',
-		distribution: 'white', color: 'gray', holeSize: 8, depth: 0.15, lighting: { dim: true, background: true, deep: true },
+		description: 'Wide windows in layered fields reveal three drifting lamps and their cast shadows.',
+		distribution: 'white', color: 'gray', holeSize: 8, depth: 0.15,
+		lighting: {
+			on: true, cursor: true,
+			points: [
+				{ id: 3, x: 0.5, y: 0.5, r: 0.16, color: '#ffd9a6' },
+				{ id: 2, x: 0.24, y: 0.3, r: 0.12, color: '#a8e4ff' },
+				{ id: 1, x: 0.76, y: 0.68, r: 0.1, color: '#ffc2b0' },
+			],
+		},
 		vectors: [[12, 5], [-8, 13], [10, -10], [-12, -6]],
 		overrides: {
 			0: { holes: 'squares', amount: 0.75, hsize: 1 },
