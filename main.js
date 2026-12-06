@@ -36,6 +36,15 @@ function wireAndStart(renderer, fallback) {
 	$("mode-match").addEventListener("click", () => app.setMode("match"));
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));
 	$("hud-show").addEventListener("click", () => app.toggleUi(true));
+	$("btn-lights").addEventListener("click", () => app.toggleSceneLight());
+	$("btn-addlights").addEventListener("click", () => app.addLights());
+	$("btn-cursor").addEventListener("click", () => app.toggleCursorLight());
+	window.addEventListener("pointermove", (e) => {
+		if (!app.world) return;
+		const r = $("canv").getBoundingClientRect();
+		app.world.lighting.cx = e.clientX - r.left;
+		app.world.lighting.cy = e.clientY - r.top;
+	});
 
 	window.addEventListener("keydown", (e) => {
 		const t = e.target;
