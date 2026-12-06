@@ -1,0 +1,135 @@
+# lighting.5 — Receiver-based surface lighting
+
+## Goal and boundary
+
+Provide two explicit playground lighting modes in the standalone Light panel:
+**Emission** (the existing stylized composition) and **Surface** (receiver-based lighting).
+Surface mode makes actual layer material respond to source position, distance, occlusion,
+diffuse scattering and specular reflection. Match rendering remains unchanged. This is a
+2.5D parallel-plane model, not a path tracer or a promise of mirror-image reflections.
+Existing scenes default to Emission; selecting Surface must not rewrite their materials.
+The current projected-emission shadow correction is independent of this design.
+
+## Geometry and units
+
+- Reuse stack depth: layer index i has z = i + 0.5, background z = n + 0.5,
+  positive z away from the camera, camera-facing normal N = (0, 0, -1).
+- Convert normalized source x/y into CSS-pixel positions, then divide both screen axes
+  by min(viewportWidth, viewportHeight). Convert stack depth using an explicit positive
+  `depthScale` in those same world units. DPR changes sampling only, never geometry.
+- Each repeated tile is a flat receiver, with the existing origin, scale and wrapping.
+  Alpha times layer opacity is geometric coverage, independent of normal/screen/add blend.
+  A texture update, motion, hide, reorder or opacity edit affects all light and shadow passes.
+- Dynamic lights have position, linear RGB radiance, intensity and finite source radius.
+  Clamp their effective z to [0, n] at use without rewriting saved source coordinates.
+- Background light is a source behind the stack, not an ambient term. The deepest-layer
+  emitter is a coverage-masked area source and excludes its own receiver from shadow tests.
+  It uses a bounded, fixed sample pattern in the first implementation.
+
+## Direct surface response
+
+At each covered receiver sample P, evaluate each source independently:
+
+1. L = normalize(source - P); distance falloff = 1 / (distance² + sourceRadius²).
+   Normalize intensity to a documented reference distance, avoiding a singularity.
+2. Trace visibility only through planes strictly between P and the source. For caster c,
+   t = (zC - zReceiver) / (zSource - zReceiver), Q = P + t * (source - P).
+   Sample the caster's wrapped alpha at Q using its own origin and period;
+   T *= 1 - alpha(Q) * opacity. Skip hidden/zero-opacity casters and both endpoints.
+   Coplanar lights have no intervening planes; finite radius keeps evaluation bounded.
+3. Diffuse term is albedo / pi * max(dot(N, L), 0) * incidentRadiance * T.
+   Describe this as diffuse scattering in the UI, not a post-composite glow or blur.
+4. Specular reflection uses a bounded GGX microfacet BRDF with Schlick Fresnel,
+   Smith masking and roughness >= 0.08. V is camera-facing for the orthographic view.
+   Default dielectric F0 = 0.04; metallic defaults to zero. Reduce diffuse by Fresnel
+   and metallic weight so the same incident energy is not counted twice.
+5. A light behind a one-sided sheet does not illuminate its front. An optional two-sided
+   thin-sheet material exposes a separate bounded transmission/backlight coefficient;
+   never flip normals silently or treat every back source as front-side diffuse.
+
+Keep ambient as a separately controlled, low-intensity linear term. With ambient and all
+sources off, covered non-emissive receivers are black. Texture colors are decoded to
+linear albedo; coverage is not gamma-decoded. Compute straight surface radiance first,
+then premultiply by coverage once for front-to-back/deep-to-front visibility composition.
+Tone mapping/SDR encoding happens only at final presentation/export.
+
+## Diffusion and reflected light
+
+- **Soft shadows:** approximate finite source area with 1/4/8 deterministic disk samples.
+  Average source visibility before shading; no temporal random flicker while paused.
+  Penumbra grows with source radius and receiver/caster separation. This models spatial
+  diffusion of a source, rather than blurring layer albedo or darkening unrelated sources.
+- **Reflected highlight:** ship direct specular reflection with diffuse shading first;
+  roughness broadens highlights and lowers their peak without adding energy.
+- **One-bounce diffuse reflection:** a later quality tier stores direct-only outgoing
+  diffuse radiance per visible receiver in reduced-resolution buffers. Gather a bounded
+  set of points on other planes with distance, cosine and segment-visibility weights.
+  Use direct-only buffers (never the previous frame's bounce); cap the indirect energy
+  budget to the incident diffuse energy. Exclude the same plane and empty texels.
+  Upsample using coverage/plane-aware filtering to avoid bright leaks through silhouettes.
+  Disable this tier on unsupported or budget-limited devices, with an explicit UI label.
+- Mirror reflections, inter-layer refraction, volumetric scattering, normal maps and
+  recursive bounces are outside the first implementation.
+
+## Rendering architecture and performance
+
+- `lighting.js`: retain emission geometry helpers; share DOM-free receiver/segment math
+  and strict settings validation. Put BRDF reference calculations in a dedicated
+  `surface-lighting.js` owner if their size would crowd dynamic-light state.
+- `renderer-wgpu.js`: a separate Surface pipeline shades receiver coverage/albedo, traces
+  source segments against a bounded layer texture array, and composes lit receivers.
+  Never punch the shared emission accumulator to implement receiver shadows. Keep source
+  sprites as a separate visibility-occluded emissive effect, not a substitute for shading.
+- `renderer.js`: CPU correctness reference with the same geometry and linear lighting at
+  reduced resolution; explicit quality status, no silent switch back to Emission.
+- Allocate per-plane targets, light buffers and sample patterns at setup/resize/config
+  change, not each frame. Reuse upload caches; bound work by MAX_LAYERS, MAX_LIGHTS and
+  the selected source samples. Optional indirect buffers exist only while enabled.
+- Benchmark 800×600 and 1920×1080, 4/8 layers, 1/8 lights, stationary and moving tiles.
+  Initial target: direct Surface <= 16.7 ms/frame at 800×600 on the measured reference
+  adapter; report adapter, DPR, CPU/GPU times and quality. Reduce lighting resolution or
+  source samples explicitly when over budget, not physical distance or coverage rules.
+
+## Controls and persistence
+
+The Light panel owns mode, ambient, depth scale, source softness, quality and indirect
+strength. The Editor owns per-layer roughness, metallic, emissive color/strength and
+optional thin-sheet transmission. Tooltips distinguish diffusion, highlights and bounce.
+Keep existing staged source-off behavior; its snapshot includes any new ambient state.
+
+Extend the scene schema with a new version that accepts the existing v3 format and uses
+Emission plus default dielectric materials when those fields are absent. Persist world
+lights (bounded count, finite normalized positions/depth/intensity/color/radius), lighting
+mode/settings and material fields. The cursor light remains a session tool. Reject invalid
+settings before atomic scene replacement; image import preserves material settings.
+Save PNG pixels use the active renderer mode and metadata restores the same appearance;
+HDR export remains independent. Add explicit bounds and round-trip tests before release.
+
+## Delivery gates
+
+1. **Reference and schema:** analytical diffuse/specular/segment functions, bounded settings,
+   material defaults, versioned save/load, mode control; no existing emission output changes.
+2. **Direct Surface:** CPU reference plus WebGPU direct diffuse/specular and per-source
+   hard visibility, including background/carrier source semantics. Keep mode opt-in.
+3. **Diffusion:** finite-source sampling, quality controls, performance evidence and
+   CPU/GPU comparison fixtures. No indirect illumination required to ship this gate.
+4. **Reflected bounce:** reduced-resolution one-bounce pass, leak/energy tests and explicit
+   unavailable state on the CPU reference until a bounded equivalent is implemented.
+
+## Validation and manual pass
+
+- Unit: inverse-square reference distance, zero/coplanar distance, Lambert angle response,
+  roughness/Fresnel bounds, no energy gain, source/receiver endpoint exclusion, segment
+  intersections in both depth directions, fractional alpha transmission and tile wrapping.
+- Rendering: colored opaque plane becomes visibly brighter only where illuminated;
+  switching albedo changes reflected color; specular responds to source motion/roughness;
+  a caster blocks only its own source, not a second light or the receiver's emissive term.
+- Numeric fixtures: two separated receivers, off-center source, opaque and half-alpha
+  caster, behind-source caster, hidden plane, transparent receiver, two lights, all lights
+  off and depth approaching a plane. Read back linear GPU targets against CPU references
+  before tone mapping; document tolerances separately for sampling and SDR quantization.
+- Lifecycle: scene/image/preset replacement, source-off restore, layer reorder/delete,
+  resize/DPR, paused edits, device loss, emission-to-surface switch and Match bypass.
+- Manual: compare both modes on the same saved scene; sweep a source above/between/below
+  layers, inspect moving projected shadows and soft edges, vary roughness, compare indirect
+  on/off in a cavity, save/reopen, inspect SDR and actual HDR hardware independently.
