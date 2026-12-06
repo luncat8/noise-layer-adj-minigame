@@ -1,0 +1,16 @@
+w=800 h=600 layers=4 lights=1 moving=0 dpr=1 gpu_ms=1263.7 cpu_low_ms=9.0 cpu_medium_ms=18.3 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=4 lights=1 moving=1 dpr=1 gpu_ms=1291.3 cpu_low_ms=7.8 cpu_medium_ms=20.2 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=4 lights=8 moving=0 dpr=1 gpu_ms=2862.7 cpu_low_ms=23.0 cpu_medium_ms=87.7 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=4 lights=8 moving=1 dpr=1 gpu_ms=2818.6 cpu_low_ms=35.6 cpu_medium_ms=101.7 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=6 lights=1 moving=0 dpr=1 gpu_ms=1917.6 cpu_low_ms=7.8 cpu_medium_ms=28.6 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=6 lights=1 moving=1 dpr=1 gpu_ms=1926.0 cpu_low_ms=7.6 cpu_medium_ms=30.0 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=6 lights=8 moving=0 dpr=1 gpu_ms=4880.6 cpu_low_ms=32.0 cpu_medium_ms=120.7 adapter=google/swiftshader plan=lighting.5-gate2
+w=800 h=600 layers=6 lights=8 moving=1 dpr=1 gpu_ms=4687.2 cpu_low_ms=33.0 cpu_medium_ms=119.0 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=4 lights=1 moving=0 dpr=1 gpu_ms=5535.1 cpu_low_ms=24.3 cpu_medium_ms=95.4 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=4 lights=1 moving=1 dpr=1 gpu_ms=5322.3 cpu_low_ms=21.8 cpu_medium_ms=83.9 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=4 lights=8 moving=0 dpr=1 gpu_ms=12077.5 cpu_low_ms=96.6 cpu_medium_ms=368.3 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=4 lights=8 moving=1 dpr=1 gpu_ms=11602.6 cpu_low_ms=95.2 cpu_medium_ms=380.7 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=6 lights=1 moving=0 dpr=1 gpu_ms=8210.8 cpu_low_ms=35.2 cpu_medium_ms=130.0 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=6 lights=1 moving=1 dpr=1 gpu_ms=8160.6 cpu_low_ms=34.8 cpu_medium_ms=136.0 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=6 lights=8 moving=0 dpr=1 gpu_ms=20322.6 cpu_low_ms=130.7 cpu_medium_ms=502.0 adapter=google/swiftshader plan=lighting.5-gate2
+w=1920 h=1080 layers=6 lights=8 moving=1 dpr=1 gpu_ms=19940.1 cpu_low_ms=138.0 cpu_medium_ms=575.1 adapter=google/swiftshader plan=lighting.5-gate2
