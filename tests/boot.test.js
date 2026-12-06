@@ -153,9 +153,10 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	assert.equal(byId['panel-box'].hidden, true);
 	raf[0](16);
 	assert.notEqual(app.world.layers[0].ox, 0);
-	assert.equal(patterns.count, 8);
+	// 4 layers x (tile + shade) plus one cursor-lamp coverage mask per layer.
+	assert.equal(patterns.count, 12);
 	raf[1](32);
-	assert.equal(patterns.count, 8);
+	assert.equal(patterns.count, 12);
 
 	app.toggleEditor(true);
 	assert.equal(byId['panel-box'].hidden, false);
