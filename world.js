@@ -3,9 +3,9 @@
 
 const MAX_LAYERS = 6;
 
-// Existing scenes keep their appearance until a light is explicitly enabled.
+// Fresh scenes ship with the cursor lamp lit; saved scenes bring their own switches.
 function defaultLighting() {
-	return { dim: false, background: false, deep: false };
+	return { on: true, cursor: true, points: [], cx: -1, cy: -1 };
 }
 const MAX_SPEED = 64;
 // Arrow colour per layer id.
@@ -102,7 +102,6 @@ const PALETTES = [
 // touches canvases: the renderer uploads pix when it sees dirty.
 function regen(l) {
 	l.pix = generate(l.gen);
-	l.lightAnchor = null;
 	l.painted = false;
 	l.dirty = true;
 }
