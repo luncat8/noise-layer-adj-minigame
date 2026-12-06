@@ -1,0 +1,183 @@
+// owns: Surface frame build and CPU per-sample reference fixtures, CPU renderer Surface path isolation
+// edit for: lighting.5 gate 2 direct Surface numeric fixtures
+const test = require('node:test');
+const assert = require('node:assert/strict');
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../text-mask.js'));
+const { createRenderer } = require('../renderer.js');
+
+const SIZE = 128;
+const tile = (fill) => {
+	const pix = new Uint8ClampedArray(TILE * TILE * 4);
+	for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) fill(x / TILE, (y * TILE + x) * 4, pix);
+	return pix;
+};
+const solid = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = a; });
+// Vertical stripe u in [0.375, 0.625): 32 CSS px wide at a 128 px period.
+const stripe = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = u >= 0.375 && u < 0.625 ? a : 0; });
+const plane = (pix, material) => ({ pix, visible: true, opacity: 1, scale: SIZE / SPAN, ox: 0, oy: 0, lightAnchor: [0.5, 0.5], material: { ...defaultMaterial(), ...material } });
+const scene = (layers, lighting, lights = []) => ({ layers, bg: '#000000', lights, lighting: { ...defaultLighting(), mode: 'surface', ...lighting } });
+const light = (o) => ({ x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 1, 1], radius: 0.02, ...o });
+const frame = createSurfaceFrame();
+const scratch = new Array(MAX_LIGHTS + 1);
+const sample = (s, x, y) => {
+	buildSurfaceFrame(s, SIZE, SIZE, scratch, gatherLights(s, scratch), frame);
+	return shadeSurfaceSample(frame, x, y, [0, 0, 0]).slice();
+};
+const close = (a, b, eps, label) => {
+	for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[c] - b[c]) <= eps * Math.max(1, Math.abs(b[c])), `${label}: ch${c} ${a[c]} != ${b[c]}`);
+};
+const linear = (v) => srgbToLinear(v / 255);
+
+test('an opaque receiver reflects albedo with Lambert angle and inverse-square distance; off is black', () => {
+	const albedo = [linear(200), linear(120), linear(60)];
+	const back = plane(solid(200, 120, 60));
+	const s = scene([back], {}, [light()]);
+	const x = 100.5, y = 64.5;
+	const P = { x: x / SIZE, y: y / SIZE, z: 0.5 };
+	const dx = 0.5 - P.x, dy = 0.5 - P.y, dz = -0.5;
+	const d = Math.hypot(dx, dy, dz);
+	const incident = Math.PI * distanceFalloff(d, 0.02);
+	const expected = surfaceRadiance(albedo, 0.5, 0, [0, 0, 0], 0, dx / d, dy / d, dz / d, [incident, incident, incident], [0, 0, 0]);
+	close(sample(s, x, y), expected, 1e-6, 'analytic off-axis response (float32 albedo table)');
+	const onAxis = sample(s, 64.5 + 2, 64.5);
+	assert.ok(onAxis[0] > expected[0], 'brighter under the source');
+	s.lighting.depthScale = 2;
+	assert.ok(sample(s, x, y)[0] < expected[0] / 2, 'farther planes receive less');
+	s.lighting.depthScale = 1;
+	back.pix = solid(60, 120, 200);
+	const swapped = sample(s, x, y);
+	assert.ok(swapped[2] > swapped[0], 'reflected colour follows albedo');
+	s.lights = [];
+	assert.deepEqual(sample(s, x, y), [0, 0, 0], 'ambient and sources off leave covered non-emissive receivers black');
+	s.lighting.ambient = 0.25;
+	close(sample(s, x, y), [linear(60) * 0.25, linear(120) * 0.25, linear(200) * 0.25], 1e-6, 'ambient');
+});
+
+test('a caster blocks only its own source; fractional, hidden, wrapped and moving casters', () => {
+	const front = plane(stripe(230, 230, 230));
+	const back = plane(solid(200, 120, 60));
+	const a = light(), b = light({ x: 0.05, i: 0.5 });
+	const s = scene([front, back], {}, [a]);
+	// The back point at x = 30 sees the source through the stripe (segment crosses z = 0.5 at x = 30/3 + 128/3).
+	assert.deepEqual(sample(s, 30.5, 64.5), [0, 0, 0]);
+	front.visible = false;
+	const open = sample(s, 30.5, 64.5);
+	front.visible = true;
+	assert.ok(open[0] > 0.05, 'hidden casters never occlude');
+	front.opacity = 0.5;
+	close(sample(s, 30.5, 64.5), open.map((v) => v * 0.5), 1e-9, 'half opacity transmits half');
+	front.opacity = 1;
+	front.pix = stripe(230, 230, 230, 128);
+	close(sample(s, 30.5, 64.5), open.map((v) => v * (1 - 128 / 255)), 1e-9, 'fractional alpha transmission');
+	front.pix = stripe(230, 230, 230);
+	s.lights = [b];
+	const onlyB = sample(s, 30.5, 64.5);
+	s.lights = [a, b];
+	close(sample(s, 30.5, 64.5), onlyB, 1e-12, 'a blocked light never darkens a second source');
+	s.lights = [a];
+	front.ox = SIZE;
+	assert.deepEqual(sample(s, 30.5, 64.5), [0, 0, 0], 'one full period wraps to the same shadow');
+	front.ox = 40;
+	close(sample(s, 30.5, 64.5), open, 1e-9, 'moving the caster moves its shadow');
+	front.ox = 0;
+	front.scale = 2 * SIZE / SPAN;
+	assert.ok(sample(s, 30.5, 64.5)[0] > 0, 'each caster samples its own period');
+});
+
+test('segments respect depth direction and exclude both endpoints', () => {
+	const front = plane(stripe(230, 230, 230));
+	const back = plane(solid(200, 120, 60));
+	const s = scene([front, back], {}, [light({ z: 1 })]);
+	assert.ok(sample(s, 30.5, 64.5)[0] > 0, 'a caster behind the source never shadows');
+	assert.deepEqual(sample(s, 64.5, 64.5), [0, 0, 0], 'a source behind a one-sided sheet does not light its front');
+	front.material.transmission = 0.6;
+	assert.ok(sample(s, 64.5, 64.5)[0] > 0, 'thin-sheet transmission lets backlight through');
+	front.material.transmission = 0;
+	back.pix = stripe(200, 120, 60);
+	s.bg = '#ffffff';
+	s.lights = [light({ z: 2 })];
+	const bgOnly = sample(s, 8.5, 64.5);
+	assert.ok(bgOnly[0] > 0, 'the background receives a source under every layer');
+	s.lights = [light({ z: 1.5 })];
+	assert.ok(Number.isFinite(sample(s, 64.5, 64.5)[0]), 'a source on a plane stays bounded');
+	s.lighting.depthScale = 0.05;
+	s.lights = [light({ radius: 0 })];
+	const shallow = sample(s, 64.5 + 3, 64.5);
+	assert.ok(Number.isFinite(shallow[0]) && shallow[0] > 0, 'depth approaching a plane stays finite');
+});
+
+test('emission is never shadowed and sprites are covered by planes in front', () => {
+	const front = plane(stripe(230, 230, 230));
+	const back = plane(solid(200, 120, 60), { emissive: '#406080', emissiveStrength: 0.5 });
+	const s = scene([front, back], {}, [light()]);
+	close(sample(s, 30.5, 64.5), [linear(0x40) * 0.5, linear(0x60) * 0.5, linear(0x80) * 0.5], 1e-9, 'shadowed receiver keeps its emissive term');
+	back.material.emissiveStrength = 0;
+	s.lights = [light({ y: 0.2, z: 1, radius: 0.6 })];
+	assert.deepEqual(sample(s, 64.5, 26.5), [0, 0, 0], 'opaque front stripe hides the bulb behind it');
+	s.lights[0].x = 0.25;
+	assert.ok(sample(s, 32.5, 26.5)[0] > 1, 'bulb shows through the hole');
+	front.visible = false;
+	const total = sample(s, 32.5, 26.5);
+	front.visible = true;
+	front.pix = stripe(230, 230, 230, 0);
+	close(sample(s, 32.5, 26.5), total, 1e-12, 'transparent receivers reveal the deeper result unchanged');
+});
+
+test('background and deep carrier act as sources with coverage-masked emission', () => {
+	const back = plane(stripe(200, 120, 60));
+	const s = scene([back], { background: true });
+	close(sample(s, 24, 64), SURFACE_BACKGROUND_RGB.map((v) => v * SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(40, 0) / SIZE / SURFACE_BACKGROUND_RADIUS)), 1e-6, 'background glow through holes');
+	assert.deepEqual(sample(s, 64.5, 64.5), [0, 0, 0], 'a one-sided sheet in front of the background source stays dark');
+	back.material.transmission = 0.5;
+	assert.ok(sample(s, 64.5, 64.5)[0] > 0, 'background backlights a thin sheet');
+	back.material.transmission = 0;
+	s.lighting.background = false;
+	s.lighting.deep = true;
+	close(sample(s, 64.5, 64.5), SURFACE_CARRIER_RGB.map((v) => v * SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(0.5, 0.5) / SIZE / SURFACE_CARRIER_RADIUS)), 1e-6, 'carrier emission at its anchor');
+	s.bg = '#ffffff';
+	assert.ok(sample(s, 8.5, 64.5)[0] > 0, 'the carrier lights the background through its holes');
+	back.opacity = 0.5;
+	buildSurfaceFrame(s, SIZE, SIZE, scratch, 0, frame);
+	assert.equal(frame.carrierCov, 0.5, 'carrier strength follows anchor coverage');
+});
+
+test('two lights add linearly and the image encoder applies the SDR shoulder once', () => {
+	const back = plane(solid(200, 120, 60), { roughness: 0.3 });
+	const a = light({ x: 0.2 }), b = light({ x: 0.8, color: [0.2, 0.4, 1], i: 2 });
+	const s = scene([back], {}, [a]);
+	const ra = sample(s, 70.5, 40.5);
+	s.lights = [b];
+	const rb = sample(s, 70.5, 40.5);
+	s.lights = [a, b];
+	close(sample(s, 70.5, 40.5), [ra[0] + rb[0], ra[1] + rb[1], ra[2] + rb[2]], 1e-12, 'superposition');
+	buildSurfaceFrame(s, SIZE, SIZE, scratch, gatherLights(s, scratch), frame);
+	const bytes = new Uint8ClampedArray(4 * 4);
+	shadeSurfaceImage(frame, 2, 2, 64, bytes);
+	const px = shadeSurfaceSample(frame, 96, 32, [0, 0, 0]);
+	const k = 1 / Math.sqrt(1 + Math.max(...px) ** 2);
+	assert.deepEqual(Array.from(bytes.slice(4, 8)), [...px.map((v) => Math.round(linearToSrgb(v * k) * 255)), 255]);
+});
+
+test('CPU renderer Surface path draws a reduced-resolution image and never builds emission', () => {
+	const ops = [], created = [];
+	const ctx2d = () => new Proxy({ ops }, {
+		get: (t, k) => k in t ? t[k] : k === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : () => ({ addColorStop() {} }),
+		set: (t, k, v) => { if (k === 'globalCompositeOperation') ops.push(v); t[k] = v; return true; },
+	});
+	global.window = { devicePixelRatio: 1 };
+	global.ImageData = class { constructor(a, b, c) { if (typeof a === 'number') { this.width = a; this.height = b; this.data = new Uint8ClampedArray(a * b * 4); } else Object.assign(this, { data: a, width: b, height: c }); } };
+	global.document = { createElement: () => { const c = { width: 0, height: 0, getContext: () => ctx2d() }; created.push(c); return c; } };
+	const canvas = { width: 0, height: 0, clientWidth: 40, clientHeight: 24, getContext: () => ctx2d() };
+	const r = createRenderer(canvas);
+	const s = scene([plane(stripe(230, 230, 230)), plane(solid(200, 120, 60))], { background: true, deep: true, quality: 'low' }, [light({ z: 1 })]);
+	s.fade = 0.3; s.shadow = 0.4; s.lightShadow = 'projected';
+	r.render(s);
+	const image = created.at(-1);
+	assert.deepEqual([image.width, image.height], [Math.ceil(40 / SURFACE_CPU_STEP.low), Math.ceil(24 / SURFACE_CPU_STEP.low)]);
+	assert.ok(!ops.includes('destination-out') && !ops.includes('lighter'), 'no emission punch or additive accumulation');
+	assert.equal(created.length, 2 * 2 + 1, 'two tile canvases per layer plus the Surface image');
+	assert.equal(r.surfaceStatus('low'), 'CPU reference · 1/8 resolution · hard shadows');
+	s.lighting.mode = 'emission';
+	r.render(s);
+	assert.ok(ops.includes('destination-out'), 'Emission keeps its own accumulator');
+});
