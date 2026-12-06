@@ -162,6 +162,22 @@ test('surfaceRadiance returns diffuse plus specular plus emissive, zero behind t
 	assert.ok(out[0] >= 0);
 });
 
+test('specular carries the rendering-equation cosine: hemisphere response never gains energy', () => {
+	const out = [0, 0, 0];
+	for (const metallic of [0, 1]) for (const roughness of [0.08, 0.2, 0.5, 1]) {
+		let energy = 0;
+		const n = 20000;
+		for (let i = 0; i < n; i++) {
+			const th = (i + 0.5) / n * Math.PI / 2;
+			surface.surfaceRadiance([1, 1, 1], roughness, metallic, [0, 0, 0], 0, Math.sin(th), 0, -Math.cos(th), [1, 1, 1], out);
+			energy += out[0] * Math.sin(th) * (Math.PI / 2 / n) * 2 * Math.PI;
+		}
+		assert.ok(energy <= 1.001, `metallic ${metallic} roughness ${roughness}: ${energy}`);
+	}
+	surface.surfaceRadiance([1, 1, 1], 0.08, 1, [0, 0, 0], 0, Math.sin(1.565), 0, -Math.cos(1.565), [1, 1, 1], out);
+	assert.ok(out[0] < 0.01, 'grazing light fades instead of spiking');
+});
+
 test('ambient, coverage and premultiply helpers stay bounded', () => {
 	const out = [0, 0, 0];
 	const amb = surface.ambientTerm([0.5, 0.25, 0.75], 0.2, out);
