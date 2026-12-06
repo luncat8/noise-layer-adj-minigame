@@ -132,7 +132,13 @@ struct MatchU { lx: f32, ly: f32, ux: f32, uy: f32, period: f32, pad0: f32, pad1
 const EMIT_PEAK = 4.0;
 const BG_RGB = [1.0, 0.72, 0.42];
 const CARRIER_RGB = [1.0, 0.8, 0.5];
+const POINT_RGB = [1.0, 0.9, 0.7];
 const DIM_FACTOR = 0.2;
+// Worst-case draws per frame: layers x (drop shadow + light shadows + layer), layer steps
+// plus one projected punch per light-caster pair, and background + every light source.
+const COMPOSE_SLOTS = 80;
+const EMIT_SLOTS = 64;
+const EMIT_SOURCE_SLOTS = 12;
 
 function wgpuMapColor(rgb, exposure, headroom, extended) {
 	const c = rgb.map((v) => Math.max(v * Math.pow(2, exposure), 0));
@@ -170,7 +176,9 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	const matchU = new Float32Array(8);
 	const bg = new Float32Array(3);
 	const emitSourceData = new Float32Array(8);
-	const EMIT_SLOTS = 6;
+	const scratchLights = new Array(MAX_LIGHTS + 1).fill(null);
+	const shadowScratch = { dx: 0, dy: 0 };
+	let lightCount = 0, readE = 0, eSlot = 0, emitSlot = 0;
 	const carrierScratch = {}, backgroundScratch = {};
 	const noLighting = { dim: false, background: false, deep: false };
 	const resources = [];
@@ -231,7 +239,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			await configure(format, false);
 		}
 		const uniformStride = Math.max(256, device.limits.minUniformBufferOffsetAlignment);
-		const composeData = new Float32Array(uniformStride / 4 * 12);
+		const composeData = new Float32Array(uniformStride / 4 * COMPOSE_SLOTS);
 		const emitData = new Float32Array(uniformStride / 4 * EMIT_SLOTS);
 		const dynamicOffset = [0];
 		const composeLayout = device.createBindGroupLayout({ entries: [
@@ -246,16 +254,22 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			{ binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
 			{ binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 64 } },
 		] });
+		const emitSourceLayout = device.createBindGroupLayout({ entries: [
+			{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 32 } },
+		] });
 		const pipelines = await scoped(async () => {
 			const result = {};
 			for (const name of Object.keys(wgpuShaders)) {
 				const shader = device.createShaderModule({ code: wgpuShaders[name] });
-				const bindings = name === 'compose' ? composeLayout : name === 'emitStep' ? emitLayout : null;
+				const bindings = name === 'compose' ? composeLayout : name === 'emitStep' ? emitLayout : name === 'emitSource' ? emitSourceLayout : null;
 				const layout = bindings ? device.createPipelineLayout({ bindGroupLayouts: [bindings] }) : 'auto';
+				const target = { format: name === 'present' ? format : 'rgba16float' };
+				// Point/background radials accumulate additively into the live emission target.
+				if (name === 'emitSource') target.blend = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
 				result[name] = await device.createRenderPipelineAsync({
 					layout,
 					vertex: { module: shader, entryPoint: 'vertex' },
-					fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: name === 'present' ? format : 'rgba16float' }] },
+					fragment: { module: shader, entryPoint: 'fragment', targets: [target] },
 					primitive: { topology: 'triangle-list' },
 				});
 			}
@@ -269,14 +283,14 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			settingsBuffer = makeBuffer(32);
 			composeBuffer = makeBuffer(composeData.byteLength);
 			matchBuffer = makeBuffer(32);
-			emitSourceBuffer = makeBuffer(32);
+			emitSourceBuffer = makeBuffer(EMIT_SOURCE_SLOTS * uniformStride);
 			emitBuffer = makeBuffer(emitData.byteLength);
 			layerStage = own(makeTexture(tileSize, tileSize, 'rgba8unorm-srgb', textureUsage));
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
-		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer } }]);
+		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer, size: 32 } }]);
 		const mipViews = [];
 		for (let level = 0; level < mipLevels; level++) mipViews.push(mipStage.createView({ baseMipLevel: level, mipLevelCount: 1 }));
 		media = typeof window.matchMedia === 'function' ? window.matchMedia('(dynamic-range: high)') : null;
@@ -290,16 +304,26 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		if (media) media.addEventListener('change', mediaChange);
 		settings[0] = Number.isFinite(options.exposure) ? Math.max(-16, Math.min(16, options.exposure)) : 0;
 		settings[3] = extended ? 1 : format.endsWith('-srgb') ? 2 : 0;
-		const attachment = { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] };
+		const attachment = { view: null, loadOp: 'load', storeOp: 'store', clearValue: [0, 0, 0, 1] };
 		const passDescriptor = { colorAttachments: [attachment] };
 		const draw = (encoder, view, pipeline, group, offset) => {
 			attachment.view = view;
+			attachment.loadOp = 'load';
 			const pass = encoder.beginRenderPass(passDescriptor);
 			pass.setPipeline(pipeline);
 			if (offset === undefined) pass.setBindGroup(0, group);
 			else { dynamicOffset[0] = offset; pass.setBindGroup(0, group, dynamicOffset); }
 			pass.draw(3);
 			pass.end();
+		};
+		// Explicit clears own the loadOp; every other pass loads so additive draws accumulate.
+		const clearPass = (encoder, view, r, g, b) => {
+			attachment.view = view;
+			attachment.loadOp = 'clear';
+			attachment.clearValue[0] = r;
+			attachment.clearValue[1] = g;
+			attachment.clearValue[2] = b;
+			encoder.beginRenderPass(passDescriptor).end();
 		};
 		const rebuildLayerGroups = (entry) => {
 			entry.groups = targetViews.map((view) => makeGroup(pipelines.compose, [
@@ -366,12 +390,12 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				bg[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 			}
 		};
-		const setCompose = (slot, l, blend, fade, shadow, dpr) => {
+		const setCompose = (slot, l, blend, fade, shadow, dpr, dx, dy) => {
 			const i = slot * uniformStride / 4;
 			composeData[i] = blend;
 			composeData[i + 1] = l.opacity;
-			composeData[i + 2] = (l.ox + (shadow ? 7 : 0)) * dpr;
-			composeData[i + 3] = (l.oy + (shadow ? 11 : 0)) * dpr;
+			composeData[i + 2] = (l.ox + dx) * dpr;
+			composeData[i + 3] = (l.oy + dy) * dpr;
 			composeData[i + 4] = span * l.scale * dpr;
 			composeData[i + 5] = shadow;
 			composeData[i + 6] = fade;
@@ -391,11 +415,41 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		// Emission accumulators start black every frame so a lights-off scene (and the
 		// match view) never shows stale light left over from a previous playground frame.
 		const clearEmission = (encoder) => {
-			attachment.loadOp = 'clear';
-			attachment.clearValue[0] = attachment.clearValue[1] = attachment.clearValue[2] = 0;
-			for (const v of emitViews) {
-				attachment.view = v;
-				encoder.beginRenderPass(passDescriptor).end();
+			for (const v of emitViews) clearPass(encoder, v, 0, 0, 0);
+		};
+		// One radial into the live emission target, then optional projected punches.
+		const insertPointLight = (encoder, light, world, projected, dpr) => {
+			emitSourceData[0] = light.x * width;
+			emitSourceData[1] = light.y * height;
+			emitSourceData[2] = 0.3 * Math.min(width, height);
+			emitSourceData[3] = POINT_RGB[0];
+			emitSourceData[4] = POINT_RGB[1];
+			emitSourceData[5] = POINT_RGB[2];
+			emitSourceData[6] = EMIT_PEAK * light.i;
+			emitSourceData[7] = 0;
+			device.queue.writeBuffer(emitSourceBuffer, emitSlot * uniformStride, emitSourceData);
+			draw(encoder, emitViews[readE], pipelines.emitSource, emitSourceGroup, emitSlot * uniformStride);
+			emitSlot++;
+			if (!projected) return;
+			for (let i = world.layers.length - 1; i >= 0; i--) {
+				const caster = world.layers[i];
+				if (!caster.visible) continue;
+				const f = lightPunchFactor(world, light, i);
+				if (!f) continue;
+				const entry = layers.get(caster);
+				if (!entry) continue;
+				const period = span * caster.scale * dpr * f;
+				const o = eSlot * uniformStride / 4;
+				emitData[o] = 0;
+				emitData[o + 1] = caster.opacity;
+				emitData[o + 2] = f * caster.ox * dpr + (1 - f) * light.x * width;
+				emitData[o + 3] = f * caster.oy * dpr + (1 - f) * light.y * height;
+				emitData[o + 4] = period;
+				emitData[o + 5] = 0;
+				emitData[o + 13] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
+				draw(encoder, emitViews[1 - readE], pipelines.emitStep, entry.emitGroups[readE], eSlot * uniformStride);
+				readE = 1 - readE;
+				eSlot++;
 			}
 		};
 		const render = (world) => {
@@ -410,30 +464,43 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			updateBackground(world.bg);
 			const encoder = device.createCommandEncoder();
 			clearEmission(encoder);
-			attachment.view = targetViews[0];
-			attachment.clearValue[0] = bg[0]; attachment.clearValue[1] = bg[1]; attachment.clearValue[2] = bg[2];
-			encoder.beginRenderPass(passDescriptor).end();
+			clearPass(encoder, targetViews[0], bg[0], bg[1], bg[2]);
 			let read = 0, slot = 0, drawn = 0;
+			const cw = width / dpr, ch = height / dpr;
+			lightCount = gatherLights(world, scratchLights);
+			const shadowMode = world.lightShadow ?? 'offset';
 			for (let i = world.layers.length - 1; i >= 0; i--) {
 				const l = world.layers[i];
 				if (!l.visible) continue;
 				const entry = layers.get(l);
 				let fade = drawn++ ? world.fade : 0;
 				if (l.blend === 'normal' && world.shadow > 0) {
-					setCompose(slot, l, 3, fade, world.shadow, dpr);
+					setCompose(slot, l, 3, fade, world.shadow, dpr, 7, 11);
 					draw(encoder, targetViews[1 - read], pipelines.compose, entry.groups[read], slot++ * uniformStride);
 					read = 1 - read;
 					fade = 0;
 				}
-				setCompose(slot, l, l.blend === 'add' ? 1 : l.blend === 'screen' ? 2 : 0, fade, 0, dpr);
+				if (shadowMode === 'offset' && l.blend === 'normal') {
+					for (let k = 0; k < lightCount; k++) {
+						const strength = lightShadowVec(world, scratchLights[k], i, cw, ch, shadowScratch);
+						if (!strength) continue;
+						setCompose(slot, l, 3, fade, strength, dpr, shadowScratch.dx, shadowScratch.dy);
+						draw(encoder, targetViews[1 - read], pipelines.compose, entry.groups[read], slot++ * uniformStride);
+						read = 1 - read;
+						fade = 0;
+					}
+				}
+				setCompose(slot, l, l.blend === 'add' ? 1 : l.blend === 'screen' ? 2 : 0, fade, 0, dpr, 0, 0);
 				draw(encoder, targetViews[1 - read], pipelines.compose, entry.groups[read], slot++ * uniformStride);
 				read = 1 - read;
 			}
 			// Distinct aligned slots keep later queue writes from changing earlier draws.
 			if (slot) device.queue.writeBuffer(composeBuffer, 0, composeData, 0, slot * uniformStride / 4);
 			const L = world.lighting || noLighting;
-			const active = L.background || L.deep;
-			let readE = 0;
+			const active = L.background || L.deep || lightCount > 0;
+			readE = 0;
+			eSlot = 0;
+			emitSlot = 0;
 			if (active) {
 				const carrier = pickCarrier(world, carrierScratch);
 				const carrierIndex = carrier ? carrier.index : -1;
@@ -442,16 +509,23 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					emitSourceData[0] = s.cx; emitSourceData[1] = s.cy; emitSourceData[2] = s.radius;
 					emitSourceData[3] = BG_RGB[0]; emitSourceData[4] = BG_RGB[1]; emitSourceData[5] = BG_RGB[2];
 					emitSourceData[6] = EMIT_PEAK;
+					emitSourceData[7] = 0;
 					device.queue.writeBuffer(emitSourceBuffer, 0, emitSourceData);
-					draw(encoder, emitViews[0], pipelines.emitSource, emitSourceGroup);
-					readE = 0;
+					draw(encoder, emitViews[0], pipelines.emitSource, emitSourceGroup, 0);
+					emitSlot = 1;
 				}
-				let eSlot = 0;
+				const projected = shadowMode === 'projected';
+				let ptr = 0;
 				for (let i = world.layers.length - 1; i >= 0; i--) {
 					const l = world.layers[i];
 					if (!l.visible) continue;
 					const entry = layers.get(l);
 					if (!entry) continue;
+					// Lights enter just before the first layer standing in front of them.
+					while (ptr < lightCount && scratchLights[ptr].z > i + 0.5) {
+						insertPointLight(encoder, scratchLights[ptr], world, projected, dpr);
+						ptr++;
+					}
 					const isCarrier = (i === carrierIndex && L.deep) ? 1 : 0;
 					const period = span * l.scale * dpr;
 					const anchor = l.lightAnchor;
@@ -473,6 +547,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					draw(encoder, emitViews[1 - readE], pipelines.emitStep, entry.emitGroups[readE], eSlot * uniformStride);
 					readE = 1 - readE;
 					eSlot++;
+				}
+				while (ptr < lightCount) {
+					insertPointLight(encoder, scratchLights[ptr], world, projected, dpr);
+					ptr++;
 				}
 				if (eSlot) device.queue.writeBuffer(emitBuffer, 0, emitData, 0, eSlot * uniformStride / 4);
 			}
@@ -509,9 +587,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				device.queue.writeBuffer(matchBuffer, 0, matchU);
 				draw(encoder, targetViews[0], pipelines.match, matchGroup);
 			} else {
-				attachment.view = targetViews[0];
-				attachment.clearValue[0] = attachment.clearValue[1] = attachment.clearValue[2] = 0;
-				encoder.beginRenderPass(passDescriptor).end();
+				clearPass(encoder, targetViews[0], 0, 0, 0);
 			}
 			settings[6] = 1.0;
 			present(encoder, 0, true);
@@ -585,4 +661,4 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	}
 }
 
-if (typeof module !== 'undefined') module.exports = { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders };
+if (typeof module !== 'undefined') module.exports = { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, COMPOSE_SLOTS, EMIT_SLOTS };
