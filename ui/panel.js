@@ -24,6 +24,7 @@ const panel = {
 	slopeRow: null,
 	genJob: 0,
 	syncJob: 0,
+	lightRefs: null,
 	syncTarget: null,
 	down: false,
 	lx: 0,
@@ -202,6 +203,7 @@ function buildRows() {
 		panel.rowsBox.append(row);
 		panel.rowRefs.push({ el: row });
 	}
+	refreshLightRange();
 }
 
 function brushGroup() {
@@ -409,10 +411,82 @@ function lightingGroup() {
 		grp.body.append(c.el);
 		return c;
 	};
-	add("Dim scene light", "dim", "Darken ambient and surface colour so the light reads against it.");
-	add("Background light", "background", "Warm emitter behind every layer, seen through the holes.");
-	add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes.");
+	const dim = add("Dim scene light", "dim", "Darken ambient and surface colour so the light reads against it.");
+	const background = add("Background light", "background", "Warm emitter behind every layer, seen through the holes.");
+	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes.");
+
+	const shadowRow = elt("label", "row");
+	shadowRow.title = "Shadows from dynamic lights: layer silhouettes offset away from the light, projected cutouts inside the pool, or none.";
+	shadowRow.append(elt("span", "row-label", "Shadows"));
+	const shadow = makeSeg({
+		options: [
+			{ value: "offset", label: "offset" },
+			{ value: "projected", label: "projected" },
+			{ value: "off", label: "off" },
+		],
+		get: () => w().lightShadow ?? "offset",
+		onChange: (v) => { w().lightShadow = v; },
+	});
+	shadowRow.append(shadow.el);
+	grp.body.append(shadowRow);
+
+	const cursor = makeCheck({
+		label: "Cursor light",
+		title: "Light following the pointer. Wheel changes its depth, Shift+wheel its intensity; clicks spawn lights with the current values.",
+		checked: cursorLight.on,
+		onChange: (v) => { cursorLight.on = v; },
+	});
+	grp.body.append(cursor.el);
+
+	const range = makePick({
+		label: "Light z",
+		options: lightRangeOptions(w().layers.length),
+		value: "random",
+		onChange: () => {},
+	});
+	const addBtn = makeBtn({
+		text: "Add lights",
+		title: "Spawn a few lights at random positions in the chosen depth range",
+		onClick: () => {
+			const n = w().layers.length;
+			for (let k = 0; k < 3; k++) {
+				spawnLight(w(), 0.08 + Math.random() * 0.84, 0.08 + Math.random() * 0.84, lightStopZ(range.select.value, n), cursorLight.i);
+			}
+		},
+	});
+	const rangeRow = elt("div", "tool-row");
+	rangeRow.append(range.el, addBtn);
+	grp.body.append(rangeRow);
+
+	grp.body.append(makeBtn({
+		text: "Scene light off",
+		title: "1st click: ambient off · 2nd: remove every source · 3rd: restore",
+		onClick: () => {
+			cycleSceneLight(w());
+			refreshLighting();
+		},
+	}));
+
+	panel.lightRefs = { dim, background, deep, shadow, cursor, range };
 	return grp.el;
+}
+
+function refreshLighting() {
+	const r = panel.lightRefs;
+	if (!r) return;
+	r.dim.input.checked = panel.world.lighting.dim;
+	r.background.input.checked = panel.world.lighting.background;
+	r.deep.input.checked = panel.world.lighting.deep;
+	r.cursor.input.checked = cursorLight.on;
+	r.shadow.refresh();
+}
+
+function refreshLightRange() {
+	const r = panel.lightRefs;
+	if (!r) return;
+	const options = lightRangeOptions(panel.world.layers.length);
+	setPickOptions(r.range, options);
+	if (!options.some((o) => o.value === r.range.select.value)) r.range.select.value = "random";
 }
 
 // Coalesce tile regeneration to one per frame while a slider is being dragged.
