@@ -137,8 +137,10 @@ Phase 3 sources (`lighting.3-plan.md`) are implemented; evidence and remaining h
 checks are in `archive/lighting.3-worklog.md`. Dynamic lights and light shadows
 (`lighting.4-plan.md`) are implemented; evidence is in `archive/lighting.4-worklog.md`.
 Lighting.5 Surface mode (`lighting.5-plan.md`) is in progress: Gate 1 (reference math,
-bounded material/settings schema, mode control) is implemented; Gates 2-4 (direct Surface
-rendering, diffusion, one-bounce reflection) remain. Next after lighting.5 is
+bounded material/settings schema, mode control) and Gate 2 (direct hard-shadow Surface on
+the CPU reference and WebGPU) are implemented; Gates 3-4 (diffusion, one-bounce reflection)
+remain. Browser checks: `tests/surface-browser.cjs` (CPU/GPU parity) via
+`tests/chromium-launch.cjs`; timings via `experiments/surface-bench.cjs`. Next after lighting.5 is
 `text-layers.4-plan.md` (phase 4 complementary solid-layer text with Manual and Auto phase
 variants). WebGL, editor ergonomics and the standalone classic page remain deferred.
 
@@ -160,13 +162,14 @@ if something is not clear or you have better idea than draft - ask user with few
 - noise.js — owns spectral tile synthesis (FFT noise, cellular + grid-window `squares` holes, shaping, raw pixel output). edit for texture algorithms.
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
 - lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection, emission transmission and bounded lighting settings; see lighting.3-plan.md, lighting.4-plan.md, lighting.5-plan.md. edit for source geometry, occlusion, dynamic lights, lighting settings.
-- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, segment visibility, diffuse/specular BRDF, radiance and coverage helpers. edit for Surface light model.
+- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
 - scene.js — owns v4 scene schema (accepts v3), shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
 - presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
-- renderer.js — owns the CPU reference renderer: playground compositing, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
-- renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips, encoded-space match, HDR/SDR presentation, SDR snapshots and device resources. edit for GPU rendering and lifecycle.
+- renderer.js — owns the CPU reference renderer: playground compositing, reduced-resolution Surface reference, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
+- renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips in a bounded layer texture array, encoded-space match, HDR/SDR presentation, SDR snapshots and device resources. edit for GPU rendering and lifecycle.
+- renderer-wgpu-surface.js — owns the WGSL direct Surface shader and its uniform packing; mirrors surface-lighting.js. edit for GPU Surface shading.
 - text-mask.js — owns shared Canvas2D glyph rasterization for both renderers. edit for word layout and seam margins.
 - hdr-export.js — planned DOM-free linear HDR→SDR base/gain-map math and metadata; see hdr-export.1-plan.md.
 - ui/hdr-export.js — planned Ultra HDR JPEG save controls/encoding/download; no global WebGPU capture hooks.
