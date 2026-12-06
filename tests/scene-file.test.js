@@ -139,6 +139,20 @@ test('GPU save flushes paint and freezes metadata before awaiting pixels; save/o
 	assert.equal(h.state.openBtn.disabled, false);
 });
 
+test('a file picked during a save can be selected again afterwards', async () => {
+	const h = harness();
+	let release;
+	h.app.renderer = { snapshot: () => new Promise(resolve => { release = resolve; }) };
+	const pending = h.context.saveScenePNG();
+	await h.context.openScenePNG(file(image()));
+	assert.equal(h.state.fileInput.value, '');
+	assert.equal(h.calls.images.length, 0);
+	release(h.canvas);
+	await pending;
+	await h.context.openScenePNG(file(image()));
+	assert.equal(h.calls.images.length, 1);
+});
+
 test('CPU saves keep working and snapshot errors unlock controls without a download', async () => {
 	const h = harness();
 	await h.context.saveScenePNG();
