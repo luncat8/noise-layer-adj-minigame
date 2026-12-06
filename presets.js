@@ -72,6 +72,18 @@ const BUILTIN_PRESETS = [
 		depth: 0, stack: 'glow', overrides: { 0: { amount: 0.62 }, 3: { smooth: 0.5, edge: 16 } }
 	},
 	{
+		id: 'openwindow', name: 'Open window', mode: 'playground', seed: 73219,
+		description: 'Wide windows in layered fields reveal a warm light and a glow on the deepest layer.',
+		distribution: 'white', color: 'gray', holeSize: 8, depth: 0.15, lighting: { dim: true, background: true, deep: true },
+		vectors: [[12, 5], [-8, 13], [10, -10], [-12, -6]],
+		overrides: {
+			0: { holes: 'squares', amount: 0.75, hsize: 1 },
+			1: { holes: 'squares', amount: 0.72, hsize: 5 / 6 },
+			2: { holes: 'squares', amount: 0.68, hsize: 4 / 6 },
+			3: { holes: 'squares', amount: 0.6, hsize: 3 / 6 }
+		}
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -143,7 +155,7 @@ function buildGlowWorld(recipe) {
 		const angle = (recipe.heading + role.turn + r() * 5) * Math.PI / 180;
 		return presetLayer(i, gen, angle, role.speed * (0.85 + r() * 0.3), role.scale, role.opacity, role.blend, r() * SPAN, r() * SPAN, angle + 0.9 + r() * 4.4);
 	});
-	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, textures: [] };
+	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), textures: [] };
 }
 
 function buildPresetWorld(recipe) {
@@ -167,13 +179,14 @@ function buildPresetWorld(recipe) {
 			hslope: 1,
 			hsize: HOLE_SIZE_STEP[recipe.holeSize] ?? 4 / 6,
 			edge: 0,
-			rim: recipe.holeSize === 1 ? 0 : 0.25
+			rim: recipe.holeSize === 1 ? 0 : 0.25,
+			...(recipe.overrides && recipe.overrides[i])
 		};
 		return presetLayer(i, gen, angle, Math.hypot(vec[0], vec[1]), 1, 1, 'normal', off[0], off[1], angle + 0.9 + r() * 4.4);
 	});
 	return {
 		pal: 7, name: recipe.name, bg: '#0b0b0d', ink: '#ff5a36',
-		fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, textures: []
+		fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), textures: []
 	};
 }
 

@@ -37,6 +37,7 @@ async function run() {
 		}
 
 		await page.evaluate(() => {
+			loadBuiltinPreset('openwindow');
 			app.setMode('playground');
 			app.world.layers[0].visible = false;
 			app.world.layers[1].painted = true;
@@ -75,6 +76,7 @@ async function run() {
 			['bad-image.png', badImage],
 			['corrupt.png', Buffer.from(bytes.map((v, i) => (i === 40 ? v ^ 1 : v)))],
 			['version.png', embedPNGScene(bytes, { ...expected, version: 1 })],
+			['lighting.png', embedPNGScene(bytes, { ...expected, world: { ...expected.world, lighting: { dim: 'invalid' } } })],
 		]) {
 			await page.locator('#png-input').setInputFiles({ name, mimeType: 'image/png', buffer: Buffer.from(buf) });
 			await page.locator('#hud-status[data-error="true"]').waitFor();

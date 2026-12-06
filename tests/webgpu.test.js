@@ -2,6 +2,7 @@
 // edit for: GPU uploads, uniform isolation, resize, fallback and disposal checks
 const test = require('node:test');
 const assert = require('node:assert/strict');
+Object.assign(globalThis, require('../world.js'), require('../lighting.js'));
 const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders } = require('../renderer-wgpu.js');
 
 function gpuHarness(opts = {}) {
@@ -243,7 +244,7 @@ test('SDR snapshots use a dedicated target, padded readback and frozen pose acro
 	assert.equal(capture.src.texture.format, 'rgba8unorm');
 	const exportDraw = h.calls.draws.at(-1);
 	assert.equal(exportDraw.pipeline.fragment.targets[0].format, 'rgba8unorm');
-	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 0, 0, 10, 20, 0, 0]);
+	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 0, 0, 10, 20, 1, 0]);
 	await assert.rejects(r.snapshot(), /already running/);
 	h.canvas.clientWidth = 30;
 	r.renderMatch(match());
@@ -254,7 +255,34 @@ test('SDR snapshots use a dedicated target, padded readback and frozen pose acro
 	assert.equal(h.calls.image.data[40], 256 % 251, 'row padding must be stripped');
 	assert.ok(capture.src.texture.destroyed && capture.dst.buffer.destroyed && capture.dst.buffer.unmapped);
 	await r.snapshot();
-	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 1, 0, 30, 20, 0, 0]);
+	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 1, 0, 30, 20, 1, 0]);
+	r.dispose();
+});
+
+test('lighting emits a background source and a clipped carrier emitter with an additive present', async () => {
+	globalThis.pickCarrier = require('../lighting.js').pickCarrier;
+	globalThis.backgroundSource = require('../lighting.js').backgroundSource;
+	globalThis.carrierSource = require('../lighting.js').carrierSource;
+	globalThis.SPAN = 512;
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas, null, { exposure: 0 });
+	const front = layer(10), back = layer(20);
+	const scene = world([front, back]);
+	scene.lighting = { dim: true, background: true, deep: true };
+	r.render(scene);
+	const emitSource = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.emitSource);
+	const emitStep = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.emitStep);
+	assert.equal(emitSource.length, 1, 'one background source');
+	assert.equal(emitStep.length, 2, 'one attenuation pass per visible layer');
+	// Deep carrier must be the last visible layer (back, index 1).
+	assert.deepEqual(emitStep.map(d => d.offset), [0, 256]);
+	const uniforms = h.calls.writes.find(w => w.buffer.size === 1536).data;
+	assert.equal(uniforms[5], 1, 'deep carrier emits in the first (backmost) pass');
+	assert.equal(uniforms[64 + 5], 0);
+	const present = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.present).at(-1);
+	assert.equal(present.group.entries.length, 3, 'present binds surface + emission + settings');
+	const settingsWrite = h.calls.writes.filter((w) => w.buffer.size === 32).at(-1);
+	assert.ok(Math.abs(settingsWrite.data[6] - 0.2) < 1e-6, 'dim factor scaled into the settings uniform');
 	r.dispose();
 });
 

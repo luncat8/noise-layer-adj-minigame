@@ -214,6 +214,7 @@ function prepareGen(data) {
 function captureSceneLayer(l, paint = encodeLayerPaint(l)) {
 	return {
 		id: l.id, gen: captureGen(l.gen),
+		lightAnchor: lightAnchorFor(l.pix, TILE, l.lightAnchor),
 		angle: l.angle, speed: l.speed, scale: l.scale, secret: l.secret,
 		opacity: l.opacity, blend: l.blend, visible: l.visible, ox: l.ox, oy: l.oy,
 		paint
@@ -230,6 +231,11 @@ function prepareSceneLayer(data, seenIds, textures) {
 	const period = SPAN * scale;
 	const paint = data.paint === null ? null : textures[sceneInt(data.paint, 0, textures.length - 1)];
 	const decoded = decodeLayerPaint(paint, gen);
+	let anchor;
+	if (data.lightAnchor !== undefined) {
+		if (!Array.isArray(data.lightAnchor) || data.lightAnchor.length !== 2) throw Error('Invalid light anchor.');
+		anchor = data.lightAnchor.map(v => sceneNumber(v, 0, 1));
+	}
 	return {
 		id, gen,
 		angle: sceneNumber(data.angle, -1e6, 1e6),
@@ -243,7 +249,8 @@ function prepareSceneLayer(data, seenIds, textures) {
 		ox: (((sceneNumber(data.ox, -period * 4, period * 4) % period) + period) % period),
 		oy: (((sceneNumber(data.oy, -period * 4, period * 4) % period) + period) % period),
 		ex: 1, ey: 1, coh: 0, phase: 0,
-		pix: decoded.pix, painted: decoded.painted, dirty: true
+		pix: decoded.pix, painted: decoded.painted, dirty: true,
+		lightAnchor: lightAnchorFor(decoded.pix, TILE, anchor)
 	};
 }
 
@@ -271,6 +278,7 @@ function captureWorldScene(w) {
 	return {
 		pal: w.pal, name: w.name, bg: w.bg, ink: w.ink || '#ffffff',
 		fade: w.fade, shadow: w.shadow, tol: w.tol, rate: w.rate,
+		lighting: { ...w.lighting },
 		layers: w.layers.map((layer, i) => captureSceneLayer(layer, indices[i])), textures
 	};
 }
@@ -293,6 +301,7 @@ function prepareWorldScene(data) {
 		shadow: sceneNumber(data.shadow, 0, 0.9),
 		tol: sceneNumber(data.tol, 2, 25),
 		rate: sceneNumber(data.rate, 0, 3),
+		lighting: prepareLighting(data.lighting),
 		solve: null, lock: 0,
 		layers: data.layers.map(l => prepareSceneLayer(l, seenIds, data.textures))
 	};

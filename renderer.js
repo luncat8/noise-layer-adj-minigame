@@ -8,6 +8,12 @@ function createRenderer(canvas) {
 	let vw = 0;
 	let vh = 0;
 
+	let curLayers = null;
+	let emi = null;
+	let emiCtx = null;
+	let backgroundGradient = null, backgroundWidth = 0, backgroundHeight = 0;
+	const carrierScratch = {};
+	const noLighting = { dim: false, background: false, deep: false };
 	const upload = (l, entry) => {
 		if (!entry) {
 			const tile = document.createElement('canvas');
@@ -25,11 +31,14 @@ function createRenderer(canvas) {
 		entry.shadeCtx.fillRect(0, 0, TILE, TILE);
 		entry.pattern = ctx.createPattern(entry.tile, 'repeat');
 		entry.shadePattern = ctx.createPattern(entry.shade, 'repeat');
+		l.lightAnchor = lightAnchorFor(l.pix, TILE, l.lightAnchor);
+		entry.emit = null;
+		entry.covOpacity = undefined;
+		entry.emitMaskOpacity = undefined;
 		l.dirty = false;
 		return entry;
 	};
 
-	let curLayers = null;
 	const dropStale = (entry, l) => {
 		for (let i = 0; i < curLayers.length; i++) if (curLayers[i] === l) return;
 		tiles.delete(l);
@@ -47,14 +56,14 @@ function createRenderer(canvas) {
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	};
 
-	const drawTiled = (pattern, l, width, height, dx, dy) => {
+	const drawTiled = (pattern, l, width, height, dx, dy, target = ctx) => {
 		const k = (SPAN * l.scale) / TILE;
-		ctx.save();
-		ctx.translate(l.ox + dx, l.oy + dy);
-		ctx.scale(k, k);
-		ctx.fillStyle = pattern;
-		ctx.fillRect((-l.ox - dx) / k, (-l.oy - dy) / k, width / k, height / k);
-		ctx.restore();
+		target.save();
+		target.translate(l.ox + dx, l.oy + dy);
+		target.scale(k, k);
+		target.fillStyle = pattern;
+		target.fillRect((-l.ox - dx) / k, (-l.oy - dy) / k, width / k, height / k);
+		target.restore();
 	};
 
 	const drawVignette = (w, h) => {
@@ -78,6 +87,8 @@ function createRenderer(canvas) {
 		tiles.forEach(dropStale);
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
+		const L = world.lighting || noLighting;
+		const active = L.background || L.deep;
 		ctx.globalAlpha = 1;
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
@@ -105,6 +116,131 @@ function createRenderer(canvas) {
 		}
 		ctx.globalAlpha = 1;
 		drawVignette(w, h);
+		// Ambient dim scales only the non-emissive surface; emission is added after.
+		if (L.dim) {
+			ctx.globalAlpha = 0.8;
+			ctx.globalCompositeOperation = 'source-over';
+			ctx.fillStyle = '#000';
+			ctx.fillRect(0, 0, w, h);
+			ctx.globalAlpha = 1;
+		}
+		if (active) compositeEmission(world, L, w, h);
+	};
+
+	// Coverage mask whose alpha = tileAlpha * layer opacity, cached per entry/opacity.
+	const coverageFor = (entry, opacity) => {
+		if (!entry.cov) {
+			entry.cov = document.createElement('canvas');
+			entry.cov.width = entry.cov.height = TILE;
+			entry.covCtx = entry.cov.getContext('2d');
+		}
+		if (entry.covOpacity !== opacity) {
+			entry.covCtx.globalCompositeOperation = 'copy';
+			entry.covCtx.globalAlpha = opacity;
+			entry.covCtx.drawImage(entry.tile, 0, 0);
+			entry.covCtx.globalAlpha = 1;
+			entry.covPattern = emiCtx.createPattern(entry.cov, 'repeat');
+			entry.covOpacity = opacity;
+		}
+		return entry.covPattern;
+	};
+
+	// Warm radial patch centred on the tile, cached once per entry.
+	const emitterPatchFor = (entry, l) => {
+		if (!entry.emit) {
+			entry.emit = document.createElement('canvas');
+			entry.emit.width = entry.emit.height = TILE;
+			const c = entry.emit.getContext('2d');
+			const ax = l.lightAnchor[0] * TILE, ay = l.lightAnchor[1] * TILE;
+			const r = TILE * 0.35;
+			for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+				const cx = ax + x * TILE, cy = ay + y * TILE;
+				const g = c.createRadialGradient(cx, cy, 0, cx, cy, r);
+				g.addColorStop(0, 'rgba(255, 232, 180, 1)');
+				g.addColorStop(0.5, 'rgba(255, 200, 130, 0.6)');
+				g.addColorStop(1, 'rgba(255, 180, 110, 0)');
+				c.fillStyle = g;
+				c.fillRect(0, 0, TILE, TILE);
+			}
+		}
+		return entry.emit;
+	};
+
+	// Emitter patch clipped to the carrier's solid pixels (alpha * opacity).
+	const maskedEmitterFor = (entry, l) => {
+		const opacity = l.opacity;
+		if (!entry.emitMasked) {
+			entry.emitMasked = document.createElement('canvas');
+			entry.emitMasked.width = entry.emitMasked.height = TILE;
+		}
+		if (entry.emitMaskOpacity !== opacity) {
+			const mc = entry.emitMasked.getContext('2d');
+			mc.globalCompositeOperation = 'copy';
+			mc.drawImage(emitterPatchFor(entry, l), 0, 0);
+			mc.globalCompositeOperation = 'destination-in';
+			mc.drawImage(entry.cov, 0, 0);
+			mc.globalCompositeOperation = 'source-over';
+			entry.emitPattern = emiCtx.createPattern(entry.emitMasked, 'repeat');
+			entry.emitMaskOpacity = opacity;
+		}
+		return entry.emitPattern;
+	};
+
+	const drawBackgroundEmitter = (c, w, h) => {
+		if (!backgroundGradient || w !== backgroundWidth || h !== backgroundHeight) {
+			backgroundWidth = w; backgroundHeight = h;
+			const s = backgroundSource(w, h);
+			const g = c.createRadialGradient(s.cx, s.cy, 0, s.cx, s.cy, s.radius);
+			g.addColorStop(0, 'rgba(255, 224, 170, 1)');
+			g.addColorStop(0.5, 'rgba(255, 196, 124, 0.55)');
+			g.addColorStop(1, 'rgba(255, 176, 96, 0)');
+			backgroundGradient = g;
+		}
+		c.fillStyle = backgroundGradient;
+		c.fillRect(0, 0, w, h);
+	};
+
+	// Attenuate E by (1 - alpha*opacity) using the layer's actual tile transform.
+	const attenuateEmission = (c, entry, l, w, h) => {
+		c.globalCompositeOperation = 'destination-out';
+		c.globalAlpha = 1;
+		drawTiled(coverageFor(entry, l.opacity), l, w, h, 0, 0, c);
+		c.globalCompositeOperation = 'source-over';
+	};
+
+	const addCarrierEmission = (c, entry, l, w, h) => {
+		c.globalCompositeOperation = 'lighter';
+		c.globalAlpha = 1;
+		drawTiled(maskedEmitterFor(entry, l), l, w, h, 0, 0, c);
+		c.globalCompositeOperation = 'source-over';
+	};
+
+	// Keep emission out of the surface fade, shadow, vignette and ambient paths.
+	const compositeEmission = (world, L, w, h) => {
+		const dpr = Math.min(window.devicePixelRatio || 1, 2);
+		if (!emi) { emi = document.createElement('canvas'); emiCtx = emi.getContext('2d'); }
+		if (emi.width !== canvas.width || emi.height !== canvas.height) {
+			emi.width = canvas.width;
+			emi.height = canvas.height;
+		}
+		emiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		emiCtx.clearRect(0, 0, w, h);
+		emiCtx.globalAlpha = 1;
+		emiCtx.globalCompositeOperation = 'source-over';
+		if (L.background) drawBackgroundEmitter(emiCtx, w, h);
+		const carrier = pickCarrier(world, carrierScratch);
+		const carrierIndex = carrier ? carrier.index : -1;
+		for (let i = world.layers.length - 1; i >= 0; i--) {
+			const l = world.layers[i];
+			if (!l.visible) continue;
+			const e = tiles.get(l);
+			if (!e) continue;
+			attenuateEmission(emiCtx, e, l, w, h);
+			if (i === carrierIndex && L.deep) addCarrierEmission(emiCtx, e, l, w, h);
+		}
+		ctx.globalCompositeOperation = 'lighter';
+		ctx.drawImage(emi, 0, 0, w, h);
+		ctx.globalCompositeOperation = 'source-over';
 	};
 
 	const greyCanvas = (bytes, size) => {

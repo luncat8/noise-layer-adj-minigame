@@ -117,6 +117,7 @@ function panelBuild() {
 	h.append(brushGroup());
 	h.append(generatorGroup());
 	h.append(sceneGroup());
+	h.append(lightingGroup());
 	swapTile();
 }
 
@@ -392,6 +393,25 @@ function sceneGroup() {
 	);
 	grp.body.append(colours);
 	grp.body.append(makeSlider({ label: "Tolerance", min: 2, max: 25, step: 1, value: w().tol, show: (v) => v + "°", onInput: (v) => (w().tol = v) }).el);
+	return grp.el;
+}
+
+// Resolve the live world at interaction time, including after a scene swap.
+function lightingGroup() {
+	const grp = makeGroup("Lighting");
+	const w = () => panel.world;
+	const add = (label, key, title) => {
+		const c = makeCheck({
+			label, title,
+			checked: Boolean(w().lighting[key]),
+			onChange: (v) => { w().lighting[key] = v; },
+		});
+		grp.body.append(c.el);
+		return c;
+	};
+	add("Dim scene light", "dim", "Darken ambient and surface colour so the light reads against it.");
+	add("Background light", "background", "Warm emitter behind every layer, seen through the holes.");
+	add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes.");
 	return grp.el;
 }
 

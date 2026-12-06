@@ -15,15 +15,20 @@ fn encode(v: vec3f) -> vec3f {
 `;
 const wgpuShaders = {
 	present: wgpuCommon + `
-struct Settings { exposure: f32, headroom: f32, matchMode: f32, extended: f32, vw: f32, vh: f32, pad0: f32, pad1: f32 };
+struct Settings { exposure: f32, headroom: f32, matchMode: f32, extended: f32, vw: f32, vh: f32, dim: f32, pad1: f32 };
 @group(0) @binding(0) var image: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> settings: Settings;
+@group(0) @binding(1) var emission: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> settings: Settings;
 @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
-	var c = textureLoad(image, vec2i(p.xy), 0).rgb;
+	var b = textureLoad(image, vec2i(p.xy), 0).rgb * settings.dim;
+	let e = textureLoad(emission, vec2i(p.xy), 0).rgb;
 	if (settings.matchMode < 0.5) {
 		let center = vec2f(settings.vw, settings.vh) * 0.5;
 		let r = distance(p.xy, center) / length(center);
-		c *= 1.0 - clamp((r - 0.3) / 0.6, 0.0, 1.0) * 0.3;
+		b *= 1.0 - clamp((r - 0.3) / 0.6, 0.0, 1.0) * 0.3;
+	}
+	var c = b + e;
+	if (settings.matchMode < 0.5) {
 		c = max(c * exp2(settings.exposure), vec3f(0));
 		let peak = max(c.r, max(c.g, c.b));
 		let h = select(1.0, settings.headroom, settings.extended == 1.0);
@@ -31,6 +36,46 @@ struct Settings { exposure: f32, headroom: f32, matchMode: f32, extended: f32, v
 	}
 	if (settings.extended < 1.5) { c = encode(c); }
 	return vec4f(c, 1);
+}
+`,
+	// Background emitter: a warm radial fixed in screen space (set by uniforms).
+	emitSource: wgpuCommon + `
+struct EmitSrcU { cx: f32, cy: f32, radius: f32, r: f32, g: f32, b: f32, peak: f32, pad: f32 };
+@group(0) @binding(0) var<uniform> u: EmitSrcU;
+@fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+	let d = distance(p.xy, vec2f(u.cx, u.cy));
+	let t = clamp(1.0 - d / u.radius, 0.0, 1.0);
+	let i = t * t * u.peak;
+	return vec4f(u.r * i, u.g * i, u.b * i, 1.0);
+}
+`,
+	// Attenuate the carried emission by (1 - alpha*opacity) for this layer, and at the
+	// carrier depth add the attached emitter clipped to the carrier's solid pixels.
+	emitStep: wgpuCommon + `
+struct EmitU {
+	pad0: f32, opacity: f32, ox: f32, oy: f32, period: f32,
+	isCarrier: f32, emitCx: f32, emitCy: f32, emitRadius: f32,
+	emitR: f32, emitG: f32, emitB: f32, peak: f32,
+	lod: f32, pad1: f32, pad2: f32
+};
+@group(0) @binding(0) var previous: texture_2d<f32>;
+@group(0) @binding(1) var layer: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var<uniform> u: EmitU;
+@fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+	let uv = (p.xy - vec2f(u.ox, u.oy)) / u.period;
+	let s = textureSampleLevel(layer, samp, uv, u.lod);
+	let a = s.a;
+	var e = textureLoad(previous, vec2i(p.xy), 0).rgb;
+	e = e * (1.0 - a * u.opacity);
+	if (u.isCarrier > 0.5) {
+		let delta = (fract((p.xy - vec2f(u.emitCx, u.emitCy)) / u.period + vec2f(0.5)) - vec2f(0.5)) * u.period;
+		let d = length(delta);
+		let t = clamp(1.0 - d / u.emitRadius, 0.0, 1.0);
+		let i = t * t * u.peak;
+		e += vec3f(u.emitR, u.emitG, u.emitB) * i * a * u.opacity;
+	}
+	return vec4f(e, 1.0);
 }
 `,
 	upload: wgpuCommon + `
@@ -83,6 +128,12 @@ struct MatchU { lx: f32, ly: f32, ux: f32, uy: f32, period: f32, pad0: f32, pad1
 `,
 };
 
+// Above-white linear radiance uses the same final shoulder as the surfaces.
+const EMIT_PEAK = 4.0;
+const BG_RGB = [1.0, 0.72, 0.42];
+const CARRIER_RGB = [1.0, 0.8, 0.5];
+const DIM_FACTOR = 0.2;
+
 function wgpuMapColor(rgb, exposure, headroom, extended) {
 	const c = rgb.map((v) => Math.max(v * Math.pow(2, exposure), 0));
 	const peak = Math.max(...c);
@@ -110,13 +161,18 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let disposed = false, lost = false;
 	let width = 0, height = 0, bgHex = null;
 	let targets = [], targetViews = [], presentGroups = [];
-	let layerStage, mipStage, settingsBuffer, composeBuffer, matchBuffer;
+	let emitTargets = [], emitViews = [];
+	let layerStage, mipStage, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
 	const snapshots = new Set();
 	const settings = new Float32Array(8);
 	const matchU = new Float32Array(8);
 	const bg = new Float32Array(3);
+	const emitSourceData = new Float32Array(8);
+	const EMIT_SLOTS = 6;
+	const carrierScratch = {}, backgroundScratch = {};
+	const noLighting = { dim: false, background: false, deep: false };
 	const resources = [];
 	const own = (resource) => { resources.push(resource); return resource; };
 	const clearMatch = () => {
@@ -133,6 +189,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		layers.clear();
 		clearMatch();
 		targets.forEach((t) => t.destroy());
+		emitTargets.forEach((t) => t.destroy());
 		snapshots.forEach((r) => r.destroy());
 		resources.forEach((r) => r.destroy());
 		if (context) context.unconfigure();
@@ -175,6 +232,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		}
 		const uniformStride = Math.max(256, device.limits.minUniformBufferOffsetAlignment);
 		const composeData = new Float32Array(uniformStride / 4 * 12);
+		const emitData = new Float32Array(uniformStride / 4 * EMIT_SLOTS);
 		const dynamicOffset = [0];
 		const composeLayout = device.createBindGroupLayout({ entries: [
 			{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
@@ -182,12 +240,20 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			{ binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
 			{ binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 48 } },
 		] });
+		const emitLayout = device.createBindGroupLayout({ entries: [
+			{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+			{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+			{ binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+			{ binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 64 } },
+		] });
 		const pipelines = await scoped(async () => {
 			const result = {};
 			for (const name of Object.keys(wgpuShaders)) {
 				const shader = device.createShaderModule({ code: wgpuShaders[name] });
+				const bindings = name === 'compose' ? composeLayout : name === 'emitStep' ? emitLayout : null;
+				const layout = bindings ? device.createPipelineLayout({ bindGroupLayouts: [bindings] }) : 'auto';
 				result[name] = await device.createRenderPipelineAsync({
-					layout: name === 'compose' ? device.createPipelineLayout({ bindGroupLayouts: [composeLayout] }) : 'auto',
+					layout,
 					vertex: { module: shader, entryPoint: 'vertex' },
 					fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: name === 'present' ? format : 'rgba16float' }] },
 					primitive: { topology: 'triangle-list' },
@@ -203,11 +269,14 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			settingsBuffer = makeBuffer(32);
 			composeBuffer = makeBuffer(composeData.byteLength);
 			matchBuffer = makeBuffer(32);
+			emitSourceBuffer = makeBuffer(32);
+			emitBuffer = makeBuffer(emitData.byteLength);
 			layerStage = own(makeTexture(tileSize, tileSize, 'rgba8unorm-srgb', textureUsage));
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
+		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer } }]);
 		const mipViews = [];
 		for (let level = 0; level < mipLevels; level++) mipViews.push(mipStage.createView({ baseMipLevel: level, mipLevelCount: 1 }));
 		media = typeof window.matchMedia === 'function' ? window.matchMedia('(dynamic-range: high)') : null;
@@ -237,6 +306,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				{ binding: 0, resource: view }, { binding: 1, resource: entry.view },
 				{ binding: 2, resource: sampler }, { binding: 3, resource: { buffer: composeBuffer, size: 48 } },
 			]));
+			entry.emitGroups = emitViews.map((view) => makeGroup(pipelines.emitStep, [
+				{ binding: 0, resource: view }, { binding: 1, resource: entry.view },
+				{ binding: 2, resource: sampler }, { binding: 3, resource: { buffer: emitBuffer, size: 64 } },
+			]));
 		};
 		const resize = () => {
 			const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -246,9 +319,18 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			width = canvas.width = pw;
 			height = canvas.height = ph;
 			targets.forEach((t) => t.destroy());
+			emitTargets.forEach((t) => t.destroy());
 			targets = [makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING), makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)];
 			targetViews = targets.map((t) => t.createView());
-			presentGroups = targetViews.map((view) => makeGroup(pipelines.present, [{ binding: 0, resource: view }, { binding: 1, resource: { buffer: settingsBuffer } }]));
+			emitTargets = [makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING), makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)];
+			emitViews = emitTargets.map((t) => t.createView());
+			presentGroups = [];
+			for (let b = 0; b < 2; b++) for (let e2 = 0; e2 < 2; e2++) {
+				presentGroups.push(makeGroup(pipelines.present, [
+					{ binding: 0, resource: targetViews[b] }, { binding: 1, resource: emitViews[e2] },
+					{ binding: 2, resource: { buffer: settingsBuffer } },
+				]));
+			}
 			settings[4] = pw;
 			settings[5] = ph;
 			layers.forEach(rebuildLayerGroups);
@@ -263,6 +345,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				layers.set(l, entry);
 				rebuildLayerGroups(entry);
 			}
+			l.lightAnchor = lightAnchorFor(l.pix, tileSize, l.lightAnchor);
 			device.queue.writeTexture({ texture: layerStage }, l.pix, { bytesPerRow: tileSize * 4 }, [tileSize, tileSize]);
 			const encoder = device.createCommandEncoder();
 			// Separate staging avoids sampling the texture being rendered into.
@@ -305,6 +388,16 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			draw(encoder, context.getCurrentTexture().createView(), pipelines.present, presentGroups[index]);
 			device.queue.submit([encoder.finish()]);
 		};
+		// Emission accumulators start black every frame so a lights-off scene (and the
+		// match view) never shows stale light left over from a previous playground frame.
+		const clearEmission = (encoder) => {
+			attachment.loadOp = 'clear';
+			attachment.clearValue[0] = attachment.clearValue[1] = attachment.clearValue[2] = 0;
+			for (const v of emitViews) {
+				attachment.view = v;
+				encoder.beginRenderPass(passDescriptor).end();
+			}
+		};
 		const render = (world) => {
 			if (disposed || lost) return;
 			const dpr = resize();
@@ -316,6 +409,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
 			updateBackground(world.bg);
 			const encoder = device.createCommandEncoder();
+			clearEmission(encoder);
 			attachment.view = targetViews[0];
 			attachment.clearValue[0] = bg[0]; attachment.clearValue[1] = bg[1]; attachment.clearValue[2] = bg[2];
 			encoder.beginRenderPass(passDescriptor).end();
@@ -337,7 +431,53 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			}
 			// Distinct aligned slots keep later queue writes from changing earlier draws.
 			if (slot) device.queue.writeBuffer(composeBuffer, 0, composeData, 0, slot * uniformStride / 4);
-			present(encoder, read, false);
+			const L = world.lighting || noLighting;
+			const active = L.background || L.deep;
+			let readE = 0;
+			if (active) {
+				const carrier = pickCarrier(world, carrierScratch);
+				const carrierIndex = carrier ? carrier.index : -1;
+				if (L.background) {
+					const s = backgroundSource(width, height, backgroundScratch);
+					emitSourceData[0] = s.cx; emitSourceData[1] = s.cy; emitSourceData[2] = s.radius;
+					emitSourceData[3] = BG_RGB[0]; emitSourceData[4] = BG_RGB[1]; emitSourceData[5] = BG_RGB[2];
+					emitSourceData[6] = EMIT_PEAK;
+					device.queue.writeBuffer(emitSourceBuffer, 0, emitSourceData);
+					draw(encoder, emitViews[0], pipelines.emitSource, emitSourceGroup);
+					readE = 0;
+				}
+				let eSlot = 0;
+				for (let i = world.layers.length - 1; i >= 0; i--) {
+					const l = world.layers[i];
+					if (!l.visible) continue;
+					const entry = layers.get(l);
+					if (!entry) continue;
+					const isCarrier = (i === carrierIndex && L.deep) ? 1 : 0;
+					const period = span * l.scale * dpr;
+					const anchor = l.lightAnchor;
+					const o = eSlot * uniformStride / 4;
+					emitData[o] = 0;
+					emitData[o + 1] = l.opacity;
+					emitData[o + 2] = l.ox * dpr;
+					emitData[o + 3] = l.oy * dpr;
+					emitData[o + 4] = span * l.scale * dpr;
+					emitData[o + 5] = isCarrier;
+					emitData[o + 6] = (l.ox * dpr + anchor[0] * period);
+					emitData[o + 7] = (l.oy * dpr + anchor[1] * period);
+					emitData[o + 8] = period * 0.35;
+					emitData[o + 9] = CARRIER_RGB[0];
+					emitData[o + 10] = CARRIER_RGB[1];
+					emitData[o + 11] = CARRIER_RGB[2];
+					emitData[o + 12] = EMIT_PEAK;
+					emitData[o + 13] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
+					draw(encoder, emitViews[1 - readE], pipelines.emitStep, entry.emitGroups[readE], eSlot * uniformStride);
+					readE = 1 - readE;
+					eSlot++;
+				}
+				if (eSlot) device.queue.writeBuffer(emitBuffer, 0, emitData, 0, eSlot * uniformStride / 4);
+			}
+			settings[6] = L.dim ? DIM_FACTOR : 1.0;
+			present(encoder, read * 2 + readE, false);
 		};
 		const refreshMatch = (s) => {
 			if (disposed || lost) return;
@@ -362,6 +502,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			const dpr = resize();
 			if (s.lower !== lowerBytes || s.upper !== upperBytes || s.size !== matchSize) refreshMatch(s);
 			const encoder = device.createCommandEncoder();
+			clearEmission(encoder);
 			if (matchGroup) {
 				matchU[0] = s.lx * dpr; matchU[1] = s.ly * dpr;
 				matchU[2] = s.ux * dpr; matchU[3] = s.uy * dpr; matchU[4] = s.size * dpr;
@@ -372,6 +513,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				attachment.clearValue[0] = attachment.clearValue[1] = attachment.clearValue[2] = 0;
 				encoder.beginRenderPass(passDescriptor).end();
 			}
+			settings[6] = 1.0;
 			present(encoder, 0, true);
 		};
 		const snapshot = async () => {
@@ -396,10 +538,11 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					buffer = device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 					uniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 					for (const resource of [texture, buffer, uniform]) snapshots.add(resource);
-					const values = new Float32Array([settings[0], 1, lastMatch ? 1 : 0, 0, w, h, 0, 0]);
+					const values = new Float32Array([settings[0], 1, lastMatch ? 1 : 0, 0, w, h, settings[6], 0]);
 					device.queue.writeBuffer(uniform, 0, values);
 					const group = makeGroup(snapshotPipeline, [
-						{ binding: 0, resource: targetViews[lastIndex] }, { binding: 1, resource: { buffer: uniform } },
+						{ binding: 0, resource: targetViews[Math.floor(lastIndex / 2)] },
+						{ binding: 1, resource: emitViews[lastIndex % 2] }, { binding: 2, resource: { buffer: uniform } },
 					]);
 					const encoder = device.createCommandEncoder();
 					draw(encoder, texture.createView(), snapshotPipeline, group);

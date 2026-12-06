@@ -2,6 +2,11 @@
 // edit for: layer behaviour, palettes, tuning, secret headings
 
 const MAX_LAYERS = 6;
+
+// Existing scenes keep their appearance until a light is explicitly enabled.
+function defaultLighting() {
+	return { dim: false, background: false, deep: false };
+}
 const MAX_SPEED = 64;
 // Arrow colour per layer id.
 const HUES = ["#ff9b6a", "#ffd66b", "#5fe0c3", "#72b0ff", "#c79bff", "#ff86c2"];
@@ -97,6 +102,7 @@ const PALETTES = [
 // touches canvases: the renderer uploads pix when it sees dirty.
 function regen(l) {
 	l.pix = generate(l.gen);
+	l.lightAnchor = null;
 	l.painted = false;
 	l.dirty = true;
 }
@@ -177,6 +183,7 @@ function newScene(prev) {
 		rate: prev ? prev.rate || 1 : 1,
 		solve: null,
 		lock: 0,
+		lighting: defaultLighting(),
 	};
 }
 
@@ -239,4 +246,4 @@ function step(w, dt) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, BLENDS, PALETTES, recipe, regen, makeLayer, newScene, addLayer, solve, step };
+	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, BLENDS, PALETTES, defaultLighting, recipe, regen, makeLayer, newScene, addLayer, solve, step };

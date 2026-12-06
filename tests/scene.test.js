@@ -13,6 +13,8 @@ const png = require('../png.js');
 Object.assign(globalThis, png);
 const scene = require('../scene.js');
 Object.assign(globalThis, scene);
+const lighting = require('../lighting.js');
+Object.assign(globalThis, lighting);
 const presets = require('../presets.js');
 
 function pngChunk(type, data = Buffer.alloc(0)) {
@@ -48,6 +50,7 @@ function makeMatchState(size = 256, hidden = 'speed') {
 
 test('v3 scene round-trips unedited and painted 1024px layers losslessly inside a PNG under 16 MiB', () => {
 	const w = world.newScene();
+	w.lighting = { dim: true, background: true, deep: true };
 	world.addLayer(w);
 	w.layers[0].visible = false;
 	// Paint brush strokes on layer 1 (delta path) and flood-clear layer 2 (direct path).
@@ -79,6 +82,8 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 
 	assert.equal(prepared.mode, 'playground');
 	assert.equal(prepared.paused, true);
+	assert.deepEqual(prepared.world.lighting, w.lighting);
+	assert.deepEqual(prepared.world.layers.map(l => l.lightAnchor), captured.world.layers.map(l => l.lightAnchor));
 	assert.equal(prepared.world.layers.length, 5);
 	assert.equal(prepared.world.layers[0].visible, false);
 	assert.equal(prepared.world.layers[0].painted, false);
@@ -123,7 +128,7 @@ test('prepareScene rejects v1 scenes, bad bounds, duplicate ids, inconsistent ma
 });
 
 test('all built-in presets build deterministically, preserve pause and untouched mode, and reject unknown ids', () => {
-	assert.equal(presets.BUILTIN_PRESETS.length, 13);
+	assert.equal(presets.BUILTIN_PRESETS.length, 14);
 	const w = world.newScene();
 	w.layers[0].painted = true;
 	w.layers[0].pix[0] = 77;
