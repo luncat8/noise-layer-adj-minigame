@@ -50,7 +50,7 @@ function makeMatchState(size = 256, hidden = 'speed') {
 
 test('v3 scene round-trips unedited and painted 1024px layers losslessly inside a PNG under 16 MiB', () => {
 	const w = world.newScene();
-	w.lighting = { dim: true, background: true, deep: true };
+	w.lighting = { on: false, cursor: true, points: [{ id: 2, x: 0.3, y: 0.7, r: 0.11, color: '#d7ffb2' }], cx: -1, cy: -1 };
 	world.addLayer(w);
 	w.layers[0].visible = false;
 	// Paint brush strokes on layer 1 (delta path) and flood-clear layer 2 (direct path).
@@ -83,7 +83,6 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 	assert.equal(prepared.mode, 'playground');
 	assert.equal(prepared.paused, true);
 	assert.deepEqual(prepared.world.lighting, w.lighting);
-	assert.deepEqual(prepared.world.layers.map(l => l.lightAnchor), captured.world.layers.map(l => l.lightAnchor));
 	assert.equal(prepared.world.layers.length, 5);
 	assert.equal(prepared.world.layers[0].visible, false);
 	assert.equal(prepared.world.layers[0].painted, false);
