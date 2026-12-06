@@ -1,9 +1,9 @@
 # png-export.1 — WebGPU SDR PNG export
 
-**Status: active contract.** CPU and WebGPU save an SDR preview plus the editable
-[scene-file payload](arch.1-deferred-plan.md). Import is renderer-independent.
+**Status: implemented contract.** CPU and WebGPU save an SDR preview plus the editable
+[scene-file payload](scene-file.1-plan.md). Import is renderer-independent.
 
-HDR image saving uses the separate deferred [Ultra HDR JPEG gain-map plan](hdr-export.1-plan.md).
+HDR image saving uses the separate deferred [Ultra HDR JPEG gain-map plan](../hdr-export.1-plan.md).
 PNG is not the HDR delivery format.
 
 ## Output contract
@@ -52,5 +52,5 @@ over the preview dimension/pixel caps before allocating readback resources.
 - CPU PNG save/open retains its rendering path; export resolves the replacement CPU canvas after
   fallback. Oversized/corrupt files and scene data leave the live scene intact.
 
-Related: [WebGPU rendering](renderer-webgpu.1-plan.md), [shared persistence](arch.1-core-plan.md),
+Related: [WebGPU rendering](../renderer-webgpu.1-plan.md), [shared persistence](arch.1-core-plan.md),
 [page controls](arch.1-ui-plan.md).
