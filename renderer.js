@@ -1,5 +1,5 @@
 // owns: CPU reference renderer — playground compositing, tile upload, match drawing
-// edit for: drawing, depth fade, shadows, match rendering
+// edit for: drawing, depth fade, shadows, dynamic lights, match rendering
 function createRenderer(canvas) {
 	const ctx = canvas.getContext('2d');
 	const tiles = new Map();
@@ -11,9 +11,12 @@ function createRenderer(canvas) {
 	let curLayers = null;
 	let emi = null;
 	let emiCtx = null;
-	let backgroundGradient = null, backgroundWidth = 0, backgroundHeight = 0;
-	const carrierScratch = {};
-	const noLighting = { dim: false, background: false, deep: false };
+	let lamp = null;
+	let lampCtx = null;
+	const lightScratch = { x: 0, y: 0, period: 0 };
+	const pointGlows = new WeakMap();
+	const radialGradients = new Map();
+	const noLighting = { on: false, cursor: false, points: [] };
 	const upload = (l, entry) => {
 		if (!entry) {
 			const tile = document.createElement('canvas');
@@ -31,10 +34,7 @@ function createRenderer(canvas) {
 		entry.shadeCtx.fillRect(0, 0, TILE, TILE);
 		entry.pattern = ctx.createPattern(entry.tile, 'repeat');
 		entry.shadePattern = ctx.createPattern(entry.shade, 'repeat');
-		l.lightAnchor = lightAnchorFor(l.pix, TILE, l.lightAnchor);
-		entry.emit = null;
 		entry.covOpacity = undefined;
-		entry.emitMaskOpacity = undefined;
 		l.dirty = false;
 		return entry;
 	};
@@ -56,13 +56,14 @@ function createRenderer(canvas) {
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	};
 
-	const drawTiled = (pattern, l, width, height, dx, dy, target = ctx) => {
+	// Fills the device rect [x0, x0+width] x [y0, y0+height] through the layer transform.
+	const drawTiled = (pattern, l, width, height, dx, dy, target = ctx, x0 = 0, y0 = 0) => {
 		const k = (SPAN * l.scale) / TILE;
 		target.save();
 		target.translate(l.ox + dx, l.oy + dy);
 		target.scale(k, k);
 		target.fillStyle = pattern;
-		target.fillRect((-l.ox - dx) / k, (-l.oy - dy) / k, width / k, height / k);
+		target.fillRect((x0 - l.ox - dx) / k, (y0 - l.oy - dy) / k, width / k, height / k);
 		target.restore();
 	};
 
@@ -87,8 +88,6 @@ function createRenderer(canvas) {
 		tiles.forEach(dropStale);
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
-		const L = world.lighting || noLighting;
-		const active = L.background || L.deep;
 		ctx.globalAlpha = 1;
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
@@ -116,15 +115,7 @@ function createRenderer(canvas) {
 		}
 		ctx.globalAlpha = 1;
 		drawVignette(w, h);
-		// Ambient dim scales only the non-emissive surface; emission is added after.
-		if (L.dim) {
-			ctx.globalAlpha = 0.8;
-			ctx.globalCompositeOperation = 'source-over';
-			ctx.fillStyle = '#000';
-			ctx.fillRect(0, 0, w, h);
-			ctx.globalAlpha = 1;
-		}
-		if (active) compositeEmission(world, L, w, h);
+		compositeLights(world, w, h);
 	};
 
 	// Coverage mask whose alpha = tileAlpha * layer opacity, cached per entry/opacity.
@@ -139,105 +130,156 @@ function createRenderer(canvas) {
 			entry.covCtx.globalAlpha = opacity;
 			entry.covCtx.drawImage(entry.tile, 0, 0);
 			entry.covCtx.globalAlpha = 1;
-			entry.covPattern = emiCtx.createPattern(entry.cov, 'repeat');
+			entry.covPattern = lampCtx.createPattern(entry.cov, 'repeat');
 			entry.covOpacity = opacity;
 		}
 		return entry.covPattern;
 	};
 
-	// Warm radial patch centred on the tile, cached once per entry.
-	const emitterPatchFor = (entry, l) => {
-		if (!entry.emit) {
-			entry.emit = document.createElement('canvas');
-			entry.emit.width = entry.emit.height = TILE;
-			const c = entry.emit.getContext('2d');
-			const ax = l.lightAnchor[0] * TILE, ay = l.lightAnchor[1] * TILE;
-			const r = TILE * 0.35;
-			for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-				const cx = ax + x * TILE, cy = ay + y * TILE;
-				const g = c.createRadialGradient(cx, cy, 0, cx, cy, r);
-				g.addColorStop(0, 'rgba(255, 232, 180, 1)');
-				g.addColorStop(0.5, 'rgba(255, 200, 130, 0.6)');
-				g.addColorStop(1, 'rgba(255, 180, 110, 0)');
-				c.fillStyle = g;
-				c.fillRect(0, 0, TILE, TILE);
+	// Radius-1 radial gradient cached per colour; callers scale it into place.
+	const radialFor = (color) => {
+		let g = radialGradients.get(color);
+		if (!g) {
+			g = lampCtx.createRadialGradient(0, 0, 0, 0, 0, 1);
+			g.addColorStop(0, color + 'ff');
+			g.addColorStop(0.45, color + '8c');
+			g.addColorStop(1, color + '00');
+			radialGradients.set(color, g);
+		}
+		return g;
+	};
+
+	// Lamp patch cached per point in tile space, so it repeats with the material.
+	// Radius follows the layer period; a rebuild only happens when scale or view changes.
+	const glowFor = (point, layer, radius) => {
+		const rTile = (radius * TILE) / (SPAN * layer.scale);
+		let g = pointGlows.get(point);
+		if (!g) {
+			g = { canvas: document.createElement('canvas'), rTile: -1, color: null, pattern: null };
+			g.canvas.width = g.canvas.height = TILE;
+			pointGlows.set(point, g);
+		}
+		if (g.rTile !== rTile || g.color !== point.color) {
+			const c = g.canvas.getContext('2d');
+			c.globalCompositeOperation = 'copy';
+			c.clearRect(0, 0, TILE, TILE);
+			c.globalCompositeOperation = 'lighter';
+			const ax = point.x * TILE;
+			const ay = point.y * TILE;
+			const grad = c.createRadialGradient(ax, ay, 0, ax, ay, rTile);
+			grad.addColorStop(0, point.color + 'ff');
+			grad.addColorStop(0.45, point.color + '8c');
+			grad.addColorStop(1, point.color + '00');
+			c.fillStyle = grad;
+			for (let oy = -1; oy <= 1; oy++) {
+				for (let ox = -1; ox <= 1; ox++) {
+					const cx = ax + ox * TILE;
+					const cy = ay + oy * TILE;
+					if (cx < -rTile || cy < -rTile || cx > TILE + rTile || cy > TILE + rTile) continue;
+					c.save();
+					c.translate(cx - ax, cy - ay);
+					c.fillRect(ax - rTile, ay - rTile, rTile * 2, rTile * 2);
+					c.restore();
+				}
 			}
+			c.globalCompositeOperation = 'source-over';
+			g.rTile = rTile;
+			g.color = point.color;
+			g.pattern = lampCtx.createPattern(g.canvas, 'repeat');
 		}
-		return entry.emit;
+		return g.pattern;
 	};
 
-	// Emitter patch clipped to the carrier's solid pixels (alpha * opacity).
-	const maskedEmitterFor = (entry, l) => {
-		const opacity = l.opacity;
-		if (!entry.emitMasked) {
-			entry.emitMasked = document.createElement('canvas');
-			entry.emitMasked.width = entry.emitMasked.height = TILE;
-		}
-		if (entry.emitMaskOpacity !== opacity) {
-			const mc = entry.emitMasked.getContext('2d');
-			mc.globalCompositeOperation = 'copy';
-			mc.drawImage(emitterPatchFor(entry, l), 0, 0);
-			mc.globalCompositeOperation = 'destination-in';
-			mc.drawImage(entry.cov, 0, 0);
-			mc.globalCompositeOperation = 'source-over';
-			entry.emitPattern = emiCtx.createPattern(entry.emitMasked, 'repeat');
-			entry.emitMaskOpacity = opacity;
-		}
-		return entry.emitPattern;
+	// Project the occluder away from the lamp: scaling its plane about the lamp
+	// by 1/c lands the silhouette where the shadow falls. The fill rect becomes
+	// the viewport's pre-image so no screen corner escapes the punch-out.
+	const drawScaled = (pattern, l, x, y, c, w, h, target) => {
+		const s = 1 / c;
+		const x0 = x * (1 - 1 / s);
+		const y0 = y * (1 - 1 / s);
+		target.save();
+		target.translate(x, y);
+		target.scale(s, s);
+		target.translate(-x, -y);
+		drawTiled(pattern, l, w / s, h / s, 0, 0, target, x0, y0);
+		target.restore();
 	};
 
-	const drawBackgroundEmitter = (c, w, h) => {
-		if (!backgroundGradient || w !== backgroundWidth || h !== backgroundHeight) {
-			backgroundWidth = w; backgroundHeight = h;
-			const s = backgroundSource(w, h);
-			const g = c.createRadialGradient(s.cx, s.cy, 0, s.cx, s.cy, s.radius);
-			g.addColorStop(0, 'rgba(255, 224, 170, 1)');
-			g.addColorStop(0.5, 'rgba(255, 196, 124, 0.55)');
-			g.addColorStop(1, 'rgba(255, 176, 96, 0)');
-			backgroundGradient = g;
+	// One light's contribution: glow into the scratch buffer, then punch out every
+	// layer in front — once at the pixel and once along the lamp ray (shadow).
+	const emitOne = (world, layer, point, x, y, radius, color, depth, frontCount, w, h) => {
+		const c = lampCtx;
+		c.globalAlpha = 1;
+		c.globalCompositeOperation = 'source-over';
+		c.clearRect(0, 0, w, h);
+		if (layer) drawTiled(glowFor(point, layer, radius), layer, w, h, 0, 0, c);
+		else {
+			c.save();
+			c.translate(x, y);
+			c.scale(radius, radius);
+			c.fillStyle = radialFor(color);
+			c.fillRect(-1, -1, 2, 2);
+			c.restore();
 		}
-		c.fillStyle = backgroundGradient;
-		c.fillRect(0, 0, w, h);
-	};
-
-	// Attenuate E by (1 - alpha*opacity) using the layer's actual tile transform.
-	const attenuateEmission = (c, entry, l, w, h) => {
 		c.globalCompositeOperation = 'destination-out';
-		c.globalAlpha = 1;
-		drawTiled(coverageFor(entry, l.opacity), l, w, h, 0, 0, c);
+		for (let j = 0; j < frontCount; j++) {
+			const occl = world.layers[j];
+			if (!occl.visible) continue;
+			const entry = tiles.get(occl);
+			if (!entry) continue;
+			const cov = coverageFor(entry, occl.opacity);
+			drawTiled(cov, occl, w, h, 0, 0, c);
+			drawScaled(cov, occl, x, y, occluderRatio(depth, j), w, h, c);
+		}
 		c.globalCompositeOperation = 'source-over';
+		emiCtx.globalCompositeOperation = 'lighter';
+		emiCtx.drawImage(lamp, 0, 0, w, h);
+		emiCtx.globalCompositeOperation = 'source-over';
 	};
 
-	const addCarrierEmission = (c, entry, l, w, h) => {
-		c.globalCompositeOperation = 'lighter';
-		c.globalAlpha = 1;
-		drawTiled(maskedEmitterFor(entry, l), l, w, h, 0, 0, c);
-		c.globalCompositeOperation = 'source-over';
-	};
-
-	// Keep emission out of the surface fade, shadow, vignette and ambient paths.
-	const compositeEmission = (world, L, w, h) => {
+	const compositeLights = (world, w, h) => {
+		const L = world.lighting || noLighting;
+		if (!L.on || (!L.cursor && !L.points.length)) return;
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
-		if (!emi) { emi = document.createElement('canvas'); emiCtx = emi.getContext('2d'); }
+		if (!emi) {
+			emi = document.createElement('canvas');
+			emiCtx = emi.getContext('2d');
+			lamp = document.createElement('canvas');
+			lampCtx = lamp.getContext('2d');
+		}
 		if (emi.width !== canvas.width || emi.height !== canvas.height) {
-			emi.width = canvas.width;
-			emi.height = canvas.height;
+			emi.width = lamp.width = canvas.width;
+			emi.height = lamp.height = canvas.height;
 		}
 		emiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		emiCtx.clearRect(0, 0, w, h);
+		lampCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		emiCtx.globalAlpha = 1;
 		emiCtx.globalCompositeOperation = 'source-over';
-		if (L.background) drawBackgroundEmitter(emiCtx, w, h);
-		const carrier = pickCarrier(world, carrierScratch);
-		const carrierIndex = carrier ? carrier.index : -1;
-		for (let i = world.layers.length - 1; i >= 0; i--) {
-			const l = world.layers[i];
-			if (!l.visible) continue;
-			const e = tiles.get(l);
-			if (!e) continue;
-			attenuateEmission(emiCtx, e, l, w, h);
-			if (i === carrierIndex && L.deep) addCarrierEmission(emiCtx, e, l, w, h);
+		emiCtx.clearRect(0, 0, w, h);
+		const n = world.layers.length;
+		const minSide = Math.min(w, h);
+		let drawn = 0;
+		for (let pi = 0; pi < L.points.length; pi++) {
+			const point = L.points[pi];
+			let idx = -1;
+			for (let i = 0; i < n; i++) {
+				const l = world.layers[i];
+				if (l.id === point.id && l.visible) { idx = i; break; }
+			}
+			if (idx < 0) continue;
+			const layer = world.layers[idx];
+			const pos = pointLightPos(layer, point, lightScratch);
+			const radius = Math.min(point.r * minSide, pos.period * 0.5);
+			emitOne(world, layer, point, pos.x, pos.y, radius, point.color, lightDepth(idx, n), idx, w, h);
+			drawn++;
 		}
+		if (L.cursor) {
+			const x = L.cx >= 0 ? L.cx : w / 2;
+			const y = L.cy >= 0 ? L.cy : h / 2;
+			emitOne(world, null, null, x, y, CURSOR_LIGHT.radius * minSide, CURSOR_LIGHT.color, lightDepth(-1, n), n, w, h);
+			drawn++;
+		}
+		if (!drawn) return;
 		ctx.globalCompositeOperation = 'lighter';
 		ctx.drawImage(emi, 0, 0, w, h);
 		ctx.globalCompositeOperation = 'source-over';
