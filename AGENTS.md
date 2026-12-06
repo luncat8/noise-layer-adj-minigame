@@ -127,9 +127,10 @@ The baseline snapshot, shared CPU core, CPU renderer and fable UI are implemente
 `renderer-webgpu.1-plan.md` stages 0–2 specify optional WebGPU with native extended-range
 HDR/SDR presentation, linear premultiplied playground composition and native encoded-byte
 match. Implementation evidence is in `archive/renderer-webgpu.1-worklog.md`; real HDR display
-checks remain manual. WebGPU SDR PNG export (`png-export.1-plan.md`) and scene files (`arch.1-deferred-plan.md`)
-are active: version 3 metadata regenerates procedural tiles and embeds shared custom/painted
-textures. Metadata-free PNG/JPEG/WebP images replace current playground textures.
+checks remain manual. WebGPU SDR PNG export (`archive/png-export.1-plan.md`) and scene files
+(`archive/scene-file.1-plan.md`) are implemented: version 3 metadata regenerates procedural
+tiles and embeds shared custom/painted textures. Metadata-free PNG/JPEG/WebP images replace
+current playground textures; remaining rendering and puzzle candidates are in `arch.1-deferred-plan.md`.
 Ultra HDR JPEG gain-map export (`hdr-export.1-plan.md`) remains deferred independently of
 lighting and layer text; HDR JPEG is an image export, not editable scene persistence.
 Next feature work is `lighting.3-plan.md` (phase 3 sources), followed by `text-layers.4-plan.md`
