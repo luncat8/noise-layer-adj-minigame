@@ -86,7 +86,7 @@ function gpuHarness(opts = {}) {
 }
 
 const world = (layers = []) => ({ layers, bg: '#000000', fade: 0.2, shadow: 0.3 });
-const layer = (ox = 0) => ({ pix: new Uint8ClampedArray(1024 * 1024 * 4), dirty: true, visible: true, opacity: 1, scale: 1, ox, oy: 0, blend: 'normal' });
+const layer = (ox = 0, id = 0) => ({ id, pix: new Uint8ClampedArray(1024 * 1024 * 4), dirty: true, visible: true, opacity: 1, scale: 1, ox, oy: 0, blend: 'normal' });
 const match = (size = 128) => ({ generated: true, size, lower: new Uint8Array(size * size), upper: new Uint8Array(size * size), lx: 2, ly: 3, ux: 4, uy: 5 });
 
 test('shoulder preserves ratios, bounds, SDR encoding and exposure', () => {
@@ -244,7 +244,7 @@ test('SDR snapshots use a dedicated target, padded readback and frozen pose acro
 	assert.equal(capture.src.texture.format, 'rgba8unorm');
 	const exportDraw = h.calls.draws.at(-1);
 	assert.equal(exportDraw.pipeline.fragment.targets[0].format, 'rgba8unorm');
-	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 0, 0, 10, 20, 1, 0]);
+	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 0, 0, 10, 20, 0, 0]);
 	await assert.rejects(r.snapshot(), /already running/);
 	h.canvas.clientWidth = 30;
 	r.renderMatch(match());
@@ -255,34 +255,53 @@ test('SDR snapshots use a dedicated target, padded readback and frozen pose acro
 	assert.equal(h.calls.image.data[40], 256 % 251, 'row padding must be stripped');
 	assert.ok(capture.src.texture.destroyed && capture.dst.buffer.destroyed && capture.dst.buffer.unmapped);
 	await r.snapshot();
-	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 1, 0, 30, 20, 1, 0]);
+	assert.deepEqual(h.calls.writes.at(-1).data, [2, 1, 1, 0, 30, 20, 0, 0]);
 	r.dispose();
 });
 
-test('lighting emits a background source and a clipped carrier emitter with an additive present', async () => {
-	globalThis.pickCarrier = require('../lighting.js').pickCarrier;
-	globalThis.backgroundSource = require('../lighting.js').backgroundSource;
-	globalThis.carrierSource = require('../lighting.js').carrierSource;
+test('dynamic lamps glow through front layers with radial occlusion and an additive present', async () => {
 	globalThis.SPAN = 512;
 	const h = gpuHarness();
 	const r = await createWgpuRenderer(h.canvas, null, { exposure: 0 });
-	const front = layer(10), back = layer(20);
+	const front = layer(10, 0), back = layer(20, 1);
 	const scene = world([front, back]);
-	scene.lighting = { dim: true, background: true, deep: true };
+	const byCode = (code) => h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === code);
+	const mark = () => ({ glow: byCode(wgpuShaders.glow).length, occl: byCode(wgpuShaders.occlude).length, acc: byCode(wgpuShaders.accumulate).length });
+
+	// Lamp on the back layer: only the front layer occludes, at ratio (2-1)/2.
+	scene.lighting = { on: true, cursor: false, points: [{ id: 1, x: 0.5, y: 0.5, r: 0.12, color: '#ffd9a6' }], cx: -1, cy: -1 };
 	r.render(scene);
-	const emitSource = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.emitSource);
-	const emitStep = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.emitStep);
-	assert.equal(emitSource.length, 1, 'one background source');
-	assert.equal(emitStep.length, 2, 'one attenuation pass per visible layer');
-	// Deep carrier must be the last visible layer (back, index 1).
-	assert.deepEqual(emitStep.map(d => d.offset), [0, 256]);
-	const uniforms = h.calls.writes.find(w => w.buffer.size === 1536).data;
-	assert.equal(uniforms[5], 1, 'deep carrier emits in the first (backmost) pass');
-	assert.equal(uniforms[64 + 5], 0);
-	const present = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.present).at(-1);
+	let counts = mark();
+	assert.deepEqual(counts, { glow: 1, occl: 1, acc: 1 });
+	const occl = h.calls.writes.find((w) => w.buffer.size === 15360).data;
+	assert.equal(occl[3], 1, 'occluder opacity');
+	assert.ok(Math.abs(occl[6] - 0.5) < 1e-6, 'lamp ray crosses the front layer at half distance');
+	const glow = h.calls.writes.find((w) => w.buffer.size === 2560).data;
+	assert.equal(glow[3], 1, 'carrier lamps wrap with their layer period');
+	assert.ok(glow[4] > 0 && glow[4] <= (512 * 1) / 2, 'radius capped at half the period');
+	assert.ok(glow[7] > 1, 'colour is above-white linear radiance');
+
+	// Cursor lamp behind the whole stack: both layers occlude at 2/3 and 1/3.
+	scene.lighting = { on: true, cursor: true, points: [], cx: 100, cy: 50 };
+	r.render(scene);
+	counts = mark();
+	assert.deepEqual(counts, { glow: 2, occl: 3, acc: 2 });
+	const occl2 = h.calls.writes.filter((w) => w.buffer.size === 15360).at(-1).data;
+	assert.ok(Math.abs(occl2[6] - 2 / 3) < 1e-6);
+	assert.ok(Math.abs(occl2[64 + 6] - 1 / 3) < 1e-6);
+	const glow2 = h.calls.writes.filter((w) => w.buffer.size === 2560).at(-1).data;
+	assert.equal(glow2[3], 0, 'cursor lamp is screen-fixed');
+	assert.equal(glow2[0], 100, 'cursor follows the pointer');
+	assert.ok(Math.abs(glow2[4] - 3) < 1e-6, 'cursor radius scales with the viewport');
+
+	// Master blackout skips emission entirely; presentation still runs.
+	scene.lighting = { on: false, cursor: true, points: [], cx: 0, cy: 0 };
+	r.render(scene);
+	assert.deepEqual(mark(), counts, 'no lamp passes while the scene light is off');
+
+	const present = byCode(wgpuShaders.present).at(-1);
 	assert.equal(present.group.entries.length, 3, 'present binds surface + emission + settings');
-	const settingsWrite = h.calls.writes.filter((w) => w.buffer.size === 32).at(-1);
-	assert.ok(Math.abs(settingsWrite.data[6] - 0.2) < 1e-6, 'dim factor scaled into the settings uniform');
+	assert.doesNotMatch(wgpuShaders.present, /settings\.dim/, 'ambient dim is gone');
 	r.dispose();
 });
 
