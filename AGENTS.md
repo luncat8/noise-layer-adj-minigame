@@ -149,7 +149,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
 - renderer.js — owns the CPU reference renderer: playground compositing, tile upload, word mask, match drawing. edit for drawing.
 - renderer-wgpu.js — owns WebGPU setup, HDR/SDR presentation and temporary CPU scene bridge; future linear composition and encoded-space match are in renderer-webgpu.1-plan.md.
-- text-mask.js — planned shared glyph rasterization owner, extracted from renderer.js before GPU integration.
+- text-mask.js — shared glyph rasterization owner (extracted from renderer.js); feeds both renderers' match masks.
 - text-layers.js — planned DOM-free complementary-fragment puzzle construction and phase simulation; see text-layers.4-plan.md.
 - ui/text-layer-controls.js — planned layer-text direction/phase controls and Manual/Auto variant settings.
 - ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.
