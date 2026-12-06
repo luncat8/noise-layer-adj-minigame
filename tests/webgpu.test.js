@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 Object.assign(globalThis, require('../world.js'), require('../lighting.js'));
-const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders } = require('../renderer-wgpu.js');
+const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
 
 function gpuHarness(opts = {}) {
 	let lose;
@@ -141,7 +141,7 @@ test('uploads linear premultiplied tiles with exact parent mip copies and distin
 	for (let i = 0; i < 11; i++) assert.deepEqual(h.calls.copies[i].size, [1024 >> i, 1024 >> i]);
 	const compose = h.calls.draws.filter((d) => d.pipeline.fragment.module.code === wgpuShaders.compose);
 	assert.deepEqual(compose.map((d) => d.offset), [0, 256, 512, 768]);
-	const uniforms = h.calls.writes.find((w) => w.buffer.size === 3072).data;
+	const uniforms = h.calls.writes.find((w) => w.buffer.size === 256 * COMPOSE_SLOTS).data;
 	assert.deepEqual([uniforms[2], uniforms[66], uniforms[130], uniforms[194]], [56, 49, 24, 17]);
 	assert.ok(Math.abs(uniforms[128 + 6] - 0.2) < 1e-6);
 	assert.equal(uniforms[192 + 6], 0);
@@ -163,7 +163,7 @@ test('cached layers retain independent animated transforms and shadow offsets ac
 	const front = layer(17), back = layer(49);
 	const scene = world([front, back]);
 	r.render(scene);
-	const uniforms = () => h.calls.writes.filter((w) => w.buffer.size === 3072).at(-1).data;
+	const uniforms = () => h.calls.writes.filter((w) => w.buffer.size === 256 * COMPOSE_SLOTS).at(-1).data;
 	const first = uniforms();
 	back.ox += 23; back.oy = -9;
 	r.render(scene);
@@ -276,7 +276,7 @@ test('lighting emits a background source and a clipped carrier emitter with an a
 	assert.equal(emitStep.length, 2, 'one attenuation pass per visible layer');
 	// Deep carrier must be the last visible layer (back, index 1).
 	assert.deepEqual(emitStep.map(d => d.offset), [0, 256]);
-	const uniforms = h.calls.writes.find(w => w.buffer.size === 1536).data;
+	const uniforms = h.calls.writes.find(w => w.buffer.size === 256 * EMIT_SLOTS).data;
 	assert.equal(uniforms[5], 1, 'deep carrier emits in the first (backmost) pass');
 	assert.equal(uniforms[64 + 5], 0);
 	const present = h.calls.draws.filter((d) => d.pipeline && d.pipeline.fragment.module.code === wgpuShaders.present).at(-1);
