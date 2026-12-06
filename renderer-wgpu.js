@@ -180,9 +180,11 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let pointTarget = null, pointView = null, pointGroup = null;
-	let layerStage, mipStage, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer;
+	let layerStage, mipStage, layerArray, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
+	const freeSlots = [];
+	for (let slot = MAX_LAYERS - 1; slot >= 0; slot--) freeSlots.push(slot);
 	const snapshots = new Set();
 	const settings = new Float32Array(8);
 	const matchU = new Float32Array(8);
@@ -205,7 +207,6 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		if (disposed) return;
 		disposed = true;
 		if (media && mediaChange) media.removeEventListener('change', mediaChange);
-		layers.forEach((e) => e.texture.destroy());
 		layers.clear();
 		clearMatch();
 		targets.forEach((t) => t.destroy());
@@ -288,6 +289,13 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					primitive: { topology: 'triangle-list' },
 				});
 			}
+			const surfaceShader = device.createShaderModule({ code: wgpuSurfaceShader() });
+			result.surface = await device.createRenderPipelineAsync({
+				layout: 'auto',
+				vertex: { module: surfaceShader, entryPoint: 'vertex' },
+				fragment: { module: surfaceShader, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
+				primitive: { topology: 'triangle-list' },
+			});
 			result.emitPunch = await device.createRenderPipelineAsync({
 				layout: device.createPipelineLayout({ bindGroupLayouts: [emitLayout] }),
 				vertex: { module: emitShader, entryPoint: 'vertex' },
@@ -309,12 +317,21 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			matchBuffer = makeBuffer(32);
 			emitSourceBuffer = makeBuffer(EMIT_SOURCE_SLOTS * uniformStride);
 			emitBuffer = makeBuffer(emitData.byteLength);
+			surfaceBuffer = makeBuffer(surfaceUniformBytes());
+			// One bounded array holds every layer: Emission binds per-slot 2D views, Surface traces the whole array.
+			layerArray = own(device.createTexture({ size: [tileSize, tileSize, MAX_LAYERS], format: 'rgba16float', usage: textureUsage, mipLevelCount: mipLevels }));
 			layerStage = own(makeTexture(tileSize, tileSize, 'rgba8unorm-srgb', textureUsage));
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
 		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer, size: 32 } }]);
+		const surfaceGroup = makeGroup(pipelines.surface, [
+			{ binding: 0, resource: layerArray.createView({ dimension: '2d-array' }) },
+			{ binding: 1, resource: sampler }, { binding: 2, resource: { buffer: surfaceBuffer } },
+		]);
+		const lodOf = (period) => Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
+		const surfacePacker = createWgpuSurfacePacker((l) => layers.get(l).slot, lodOf);
 		const mipViews = [];
 		for (let level = 0; level < mipLevels; level++) mipViews.push(mipStage.createView({ baseMipLevel: level, mipLevelCount: 1 }));
 		media = typeof window.matchMedia === 'function' ? window.matchMedia('(dynamic-range: high)') : null;
@@ -389,9 +406,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const uploadLayer = (l) => {
 			let entry = layers.get(l);
 			if (!entry) {
-				const texture = makeTexture(tileSize, tileSize, 'rgba16float', textureUsage, mipLevels);
-				entry = { texture, view: texture.createView(), groups: null, mips: [] };
-				for (let level = 0; level < mipLevels - 1; level++) entry.mips.push(makeGroup(pipelines.mip, [{ binding: 0, resource: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }) }]));
+				const slot = freeSlots.pop();
+				const slotView = (level, count) => layerArray.createView({ dimension: '2d', baseArrayLayer: slot, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: count });
+				entry = { slot, view: slotView(0, mipLevels), groups: null, mips: [] };
+				for (let level = 0; level < mipLevels - 1; level++) entry.mips.push(makeGroup(pipelines.mip, [{ binding: 0, resource: slotView(level, 1) }]));
 				layers.set(l, entry);
 				rebuildLayerGroups(entry);
 			}
@@ -401,7 +419,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			// Separate staging avoids sampling the texture being rendered into.
 			for (let level = 0; level < mipLevels; level++) {
 				draw(encoder, mipViews[level], level ? pipelines.mip : pipelines.upload, level ? entry.mips[level - 1] : uploadGroup);
-				encoder.copyTextureToTexture({ texture: mipStage, mipLevel: level }, { texture: entry.texture, mipLevel: level }, [tileSize >> level, tileSize >> level]);
+				encoder.copyTextureToTexture({ texture: mipStage, mipLevel: level }, { texture: layerArray, mipLevel: level, origin: { x: 0, y: 0, z: entry.slot } }, [tileSize >> level, tileSize >> level]);
 			}
 			device.queue.submit([encoder.finish()]);
 			l.dirty = false;
@@ -425,7 +443,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			composeData[i + 4] = span * l.scale * dpr;
 			composeData[i + 5] = shadow;
 			composeData[i + 6] = fade;
-			composeData[i + 7] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / (span * l.scale * dpr))));
+			composeData[i + 7] = lodOf(span * l.scale * dpr);
 			composeData[i + 8] = bg[0]; composeData[i + 9] = bg[1]; composeData[i + 10] = bg[2];
 		};
 		let lastIndex = 0, lastMatch = false, hasFrame = false, snapshotBusy = false;
@@ -480,24 +498,33 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				emitData[o + 3] = f * caster.oy * dpr + (1 - f) * light.y * height;
 				emitData[o + 4] = period;
 				emitData[o + 5] = 0;
-				emitData[o + 13] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
+				emitData[o + 13] = lodOf(period);
 				draw(encoder, pointView, pipelines.emitPunch, entry.emitGroups[readE], eSlot * uniformStride);
 				eSlot++;
 			}
 			draw(encoder, emitViews[readE], pipelines.emitAdd, pointGroup);
+		};
+		// Surface writes only the image target; the cleared emission targets present as zero.
+		const renderSurface = (encoder, world, dpr) => {
+			lightCount = gatherLights(world, scratchLights);
+			device.queue.writeBuffer(surfaceBuffer, 0, surfacePacker.pack(world, width / dpr, height / dpr, dpr, scratchLights, lightCount));
+			draw(encoder, targetViews[0], pipelines.surface, surfaceGroup);
+			settings[6] = 1.0;
+			present(encoder, 0, false);
 		};
 		const render = (world) => {
 			if (disposed || lost) return;
 			const dpr = resize();
 			for (const [l, entry] of layers) {
 				if (world.layers.includes(l)) continue;
-				entry.texture.destroy();
+				freeSlots.push(entry.slot);
 				layers.delete(l);
 			}
 			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
 			updateBackground(world.bg);
 			const encoder = device.createCommandEncoder();
 			clearEmission(encoder);
+			if (world.lighting?.mode === 'surface') { renderSurface(encoder, world, dpr); return; }
 			clearPass(encoder, targetViews[0], bg[0], bg[1], bg[2]);
 			let read = 0, slot = 0, drawn = 0;
 			const cw = width / dpr, ch = height / dpr;
@@ -577,7 +604,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					emitData[o + 10] = CARRIER_RGB[1];
 					emitData[o + 11] = CARRIER_RGB[2];
 					emitData[o + 12] = EMIT_PEAK;
-					emitData[o + 13] = Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
+					emitData[o + 13] = lodOf(period);
 					draw(encoder, emitViews[1 - readE], pipelines.emitStep, entry.emitGroups[readE], eSlot * uniformStride);
 					readE = 1 - readE;
 					eSlot++;
@@ -688,6 +715,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			get displayHint() { return Boolean(media?.matches); },
 			get headroom() { return headroom; },
 			get canSnapshot() { return true; },
+			surfaceStatus: () => 'WebGPU · full resolution · hard shadows',
 		};
 	} catch (_) {
 		dispose();
@@ -695,4 +723,4 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	}
 }
 
-if (typeof module !== 'undefined') module.exports = { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, COMPOSE_SLOTS, EMIT_SLOTS };
+if (typeof module !== 'undefined') module.exports = { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, wgpuCommon, COMPOSE_SLOTS, EMIT_SLOTS };
