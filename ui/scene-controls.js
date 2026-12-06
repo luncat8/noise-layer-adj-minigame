@@ -45,6 +45,45 @@ function sceneGroup() {
 function lightingGroup() {
 	const grp = makeGroup("Lighting");
 	const w = () => sceneControls.world;
+	const modeRow = elt("label", "row");
+	modeRow.title = "Emission: stylized glow through holes. Surface: layers shade from source position, distance and occlusion.";
+	modeRow.append(elt("span", "row-label", "Mode"));
+	const mode = makeSeg({
+		options: [
+			{ value: "emission", label: "emission" },
+			{ value: "surface", label: "surface" },
+		],
+		get: () => w().lighting.mode ?? "emission",
+		onChange: (v) => { w().lighting.mode = v; mode.refresh(); },
+	});
+	modeRow.append(mode.el);
+	grp.body.append(modeRow);
+	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => (w().lighting.ambient = v) });
+	ambient.el.title = "Low uniform light in Surface mode; covered surfaces stay black when it and all sources are off.";
+	grp.body.append(ambient.el);
+	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => (w().lighting.depthScale = v) });
+	depthScale.el.title = "Stack depth in world units; larger values separate layers for stronger angle and shadow shifts.";
+	grp.body.append(depthScale.el);
+	const softness = makeSlider({ label: "Softness", value: w().lighting.softness ?? 0, onInput: (v) => (w().lighting.softness = v) });
+	softness.el.title = "Source softness: how far finite-source diffusion widens shadows. Hard at 0.";
+	grp.body.append(softness.el);
+	const qualityRow = elt("label", "row");
+	qualityRow.title = "Surface sampling quality: source samples and lighting resolution. Low is fastest.";
+	qualityRow.append(elt("span", "row-label", "Quality"));
+	const quality = makeSeg({
+		options: [
+			{ value: "low", label: "low" },
+			{ value: "medium", label: "medium" },
+			{ value: "high", label: "high" },
+		],
+		get: () => w().lighting.quality ?? "medium",
+		onChange: (v) => { w().lighting.quality = v; quality.refresh(); },
+	});
+	qualityRow.append(quality.el);
+	grp.body.append(qualityRow);
+	const indirect = makeSlider({ label: "Bounce", value: w().lighting.indirect ?? 0, onInput: (v) => (w().lighting.indirect = v) });
+	indirect.el.title = "One-bounce reflected light strength. 0 is direct light only.";
+	grp.body.append(indirect.el);
 	const add = (label, key, title) => {
 		const c = makeCheck({
 			label, title,
@@ -110,18 +149,25 @@ function lightingGroup() {
 		},
 	}));
 
-	sceneControls.lightRefs = { dim, background, deep, shadow, cursor, range };
+	sceneControls.lightRefs = { mode, ambient, depthScale, softness, quality, indirect, dim, background, deep, shadow, cursor, range };
 	return grp.el;
 }
 
 function refreshLighting() {
 	const r = sceneControls.lightRefs;
 	if (!r) return;
-	r.dim.input.checked = sceneControls.world.lighting.dim;
-	r.background.input.checked = sceneControls.world.lighting.background;
-	r.deep.input.checked = sceneControls.world.lighting.deep;
+	const L = sceneControls.world.lighting;
+	r.dim.input.checked = L.dim;
+	r.background.input.checked = L.background;
+	r.deep.input.checked = L.deep;
 	r.cursor.input.checked = cursorLight.on;
 	r.shadow.refresh();
+	r.mode.refresh();
+	r.quality.refresh();
+	for (const [s, v] of [[r.ambient, L.ambient ?? 0], [r.depthScale, L.depthScale ?? 1], [r.softness, L.softness ?? 0], [r.indirect, L.indirect ?? 0]]) {
+		s.input.value = v;
+		s.fmt();
+	}
 }
 
 function refreshLightRange(n) {

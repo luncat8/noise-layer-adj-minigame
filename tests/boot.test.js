@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const SCRIPTS = [
-	'noise.js', 'world.js', 'lighting.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
+	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
 	'text-mask.js', 'renderer.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];

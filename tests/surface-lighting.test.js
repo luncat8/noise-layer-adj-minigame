@@ -1,0 +1,256 @@
+// owns: Surface lighting reference math (geometry, falloff, visibility, BRDF) and material round-trips
+// edit for: lighting.5 gate 1 reference and schema coverage
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const noise = require('../noise.js');
+Object.assign(globalThis, noise);
+const world = require('../world.js');
+Object.assign(globalThis, world);
+const surface = require('../surface-lighting.js');
+Object.assign(globalThis, surface);
+const lighting = require('../lighting.js');
+Object.assign(globalThis, lighting);
+const scene = require('../scene.js');
+Object.assign(globalThis, scene);
+const match = require('../match.js');
+Object.assign(globalThis, match);
+
+function matchState(size = 256, hidden = 'speed') {
+	const s = { generated: true, size, hidden, word: 'DRIFT', seed: 12345, angle: 0, speed: 40, target: [0, 0], upperVel: [0, 0], lx: 12.5, ly: 34.25, ux: 20, uy: 8, lower: null, mask: null, upper: null };
+	match.pickPuzzle(s, match.seededRandom(77));
+	s.lx = 12.5; s.ly = 34.25; s.ux = 20; s.uy = 8;
+	match.buildSceneTiles(s, (i) => ((i % size) > 30 && (i % size) < size - 30 ? 1 : 0));
+	return s;
+}
+
+// Alpha sampler for segment visibility: solid tile or fractional coverage.
+function solidCover(alpha) {
+	return () => alpha;
+}
+
+test('layer geometry maps indices to world z and clamps light depth', () => {
+	assert.equal(surface.layerZ(0), 0.5);
+	assert.equal(surface.layerZ(3), 3.5);
+	assert.equal(surface.backgroundZ(4), 4.5);
+	assert.equal(surface.clampLightZ(-2, 4), 0);
+	assert.equal(surface.clampLightZ(9, 4), 4);
+	assert.equal(surface.clampLightZ(1.5, 4), 1.5);
+	assert.equal(surface.surfaceMin(800, 600), 600);
+});
+
+test('source and receiver world conversion uses normalized min-dimension coordinates', () => {
+	const out = { x: 0, y: 0, z: 0 };
+	const s = surface.sourceWorld({ x: 0.5, y: 0.5, z: 2 }, 800, 600, 1.5, 4, out);
+	assert.deepEqual(s, { x: (0.5 * 800) / 600, y: 0.5, z: 3 });
+	const r = surface.receiverWorld(300, 200, 1, 1.5, 600, { x: 0, y: 0, z: 0 });
+	assert.deepEqual(r, { x: 0.5, y: 0.3333333333333333, z: 2.25 });
+	const b = surface.backgroundWorld(300, 200, 4, 1.5, 600, { x: 0, y: 0, z: 0 });
+	assert.deepEqual(b, { x: 0.5, y: 0.3333333333333333, z: 6.75 });
+	// Light behind a plane clamps to that plane without mutating the input record.
+	const light = { x: 0.2, y: 0.3, z: 99 };
+	surface.sourceWorld(light, 800, 600, 1, 4, out);
+	assert.equal(light.z, 99);
+	assert.equal(out.z, 4);
+});
+
+test('distance falloff is bounded and normalized to the reference distance', () => {
+	// A zero radius floors to SURFACE_MIN_RADIUS, so the reference distance attenuates slightly below 1.
+	assert.ok(Math.abs(surface.distanceFalloff(1, 0) - 1 / (1 + surface.SURFACE_MIN_RADIUS * surface.SURFACE_MIN_RADIUS)) < 1e-12);
+	// An explicitly sized source keeps the reference distance exact.
+	assert.ok(Math.abs(surface.distanceFalloff(1, 1) - 0.5) < 1e-12);
+	// Larger distances decay; radius floors the minimum source size.
+	assert.ok(surface.distanceFalloff(2, 0) < 0.25);
+	assert.ok(Math.abs(surface.distanceFalloff(0, 0) - surface.distanceFalloff(0, 0.02)) < 1e-12, 'radius floors at SURFACE_MIN_RADIUS');
+	const far = surface.distanceFalloff(10, 1);
+	assert.ok(far > 0 && Number.isFinite(far));
+});
+
+test('segment t and point resolve only strictly between receiver and source', () => {
+	assert.equal(surface.segmentT(1, 3, 2), 0.5);
+	assert.equal(surface.segmentT(1, 3, 1), -1, 'receiver endpoint never occludes');
+	assert.equal(surface.segmentT(1, 3, 3), -1, 'source endpoint never occludes');
+	assert.equal(surface.segmentT(1, 3, 4), -1, 'caster behind the source is skipped');
+	assert.equal(surface.segmentT(1, 3, 0), -1, 'caster below the receiver is skipped');
+	assert.equal(surface.segmentT(1, 1, 2), -1, 'coplanar source is skipped');
+	const p = { x: 0, y: 0, z: 0 };
+	assert.equal(surface.segmentPoint(0, 0, 1, 2, 2, 3, 2, p), 0.5);
+	assert.deepEqual(p, { x: 1, y: 1, z: 2 });
+	assert.equal(surface.segmentPoint(0, 0, 1, 0, 0, 3, 4, p), -1);
+});
+
+test('caster UV wrapping maps a world point into a layer tile with its own origin', () => {
+	const out = { u: -1, v: -1 };
+	const caster = { ox: 0, oy: 0, scale: 1 };
+	surface.casterUV(caster, 0.5, 0.5, 512, out);
+	assert.deepEqual(out, { u: 0.5, v: 0.5 });
+	// Half-period origin shifts the same world point onto the wrapped tile edge.
+	caster.ox = noise.SPAN * 0.5;
+	surface.casterUV(caster, 0.5, 0.5, 512, out);
+	assert.equal(out.u, 0);
+	// A negative origin wraps negative fractions back into [0, 1).
+	caster.ox = -noise.SPAN * 0.25;
+	surface.casterUV(caster, 0.5, 0.5, 512, out);
+	assert.equal(out.u, 0.75);
+});
+
+test('segmentVisibility multiplies coverage and skips hidden, transparent and endpoint casters', () => {
+	const receiver = { x: 0.5, y: 0.5, z: 1 };
+	const source = { x: 0.5, y: 0.5, z: 3 };
+	assert.equal(surface.segmentVisibility(receiver, source, [{ z: 2, visible: true, opacity: 1, scale: 1, ox: 0, oy: 0 }], 512, solidCover(0.4)), 0.6);
+	assert.equal(surface.segmentVisibility(receiver, source, [{ z: 2, visible: false, opacity: 1, scale: 1, ox: 0, oy: 0 }], 512, solidCover(1)), 1, 'hidden casters never occlude');
+	assert.equal(surface.segmentVisibility(receiver, source, [{ z: 2, visible: true, opacity: 0, scale: 1, ox: 0, oy: 0 }], 512, solidCover(1)), 1, 'zero-opacity casters never occlude');
+	assert.equal(surface.segmentVisibility(receiver, source, [{ z: 1, visible: true, opacity: 1, scale: 1, ox: 0, oy: 0 }, { z: 3, visible: true, opacity: 1, scale: 1, ox: 0, oy: 0 }], 512, solidCover(1)), 1, 'endpoints never occlude');
+	assert.equal(surface.segmentVisibility(receiver, source, [{ z: 2, visible: true, opacity: 1, scale: 1, ox: 0, oy: 0 }, { z: 2.5, visible: true, opacity: 1, scale: 1, ox: 0, oy: 0 }], 512, solidCover(0.5)), 0.25);
+	// Fully opaque middle caster blocks the source completely.
+	assert.equal(surface.segmentVisibility(receiver, source, [{ z: 2, visible: true, opacity: 1, scale: 1, ox: 0, oy: 0 }], 512, solidCover(1)), 0);
+});
+
+test('sRGB conversion and hex decoding are exact at endpoints and round-trip', () => {
+	assert.equal(surface.srgbToLinear(0), 0);
+	assert.ok(Math.abs(surface.srgbToLinear(1) - 1) < 1e-12);
+	// sRGB is perceptually encoded: mid-grey decodes below linear 0.5 and round-trips exactly.
+	assert.ok(surface.srgbToLinear(0.5) < 0.5);
+	assert.ok(Math.abs(surface.linearToSrgb(surface.srgbToLinear(0.5)) - 0.5) < 1e-12);
+	const lin = surface.hexToLinear('#808080', [0, 0, 0]);
+	assert.ok(Math.abs(lin[0] - surface.srgbToLinear(128 / 255)) < 1e-9);
+	assert.ok(lin[2] > 0);
+	assert.deepEqual(surface.hexToLinear('#000000', [0.1, 0.2, 0.3]), [0, 0, 0]);
+	assert.deepEqual(surface.hexToLinear('#ffffff', [0, 0, 0]), [1, 1, 1]);
+});
+
+test('Fresnel, GGX and Smith are bounded and consistent', () => {
+	assert.equal(surface.fresnelSchlick(0.04, 1), 0.04);
+	assert.equal(surface.fresnelSchlick(0.04, 0), 1, 'grazing incidence reflects everything');
+	assert.ok(surface.fresnelSchlick(0.04, 0.5) > 0.04);
+	assert.ok(surface.fresnelSchlick(0.04, 2) <= 1, 'cosTheta clamps above 1');
+	assert.ok(surface.ggxDistribution(1, 0.5) > 0);
+	assert.equal(surface.ggxDistribution(-1, 0.5), 0);
+	assert.ok(surface.smithG1(1, 0.5) === 1);
+	assert.equal(surface.smithG1(0, 0.5), 0);
+	assert.ok(surface.smithG(0.8, 0.6, 0.4) > 0 && surface.smithG(0.8, 0.6, 0.4) <= 1);
+	assert.ok(surface.specularBRDF(0.8, 0.8, 0.9, 0.9, 0.3, 0.04) > 0);
+	assert.equal(surface.specularBRDF(-0.1, 0.8, 0.9, 0.9, 0.3, 0.04), 0);
+	assert.equal(surface.specularBRDF(0.8, -0.1, 0.9, 0.9, 0.3, 0.04), 0);
+});
+
+test('surfaceRadiance returns diffuse plus specular plus emissive, zero behind the sheet', () => {
+	const out = [0, 0, 0];
+	// Light in front (negative lz, NdotL > 0): diffuse plus a specular highlight.
+	surface.surfaceRadiance([0.5, 0.5, 0.5], 0.3, 0, [0, 0, 0], 0, 0, 0, -1, [2, 2, 2], out);
+	assert.ok(out[0] > 0 && out[0] < 2, 'front response stays below incident');
+	// Rough dielectric spreads most incident light as diffuse.
+	surface.surfaceRadiance([0.9, 0.9, 0.9], 1, 0, [0, 0, 0], 0, 0, 0, -1, [1, 1, 1], out);
+	assert.ok(out[0] > 0.9 / Math.PI * 0.9, 'high roughness spreads diffuse');
+	// Light behind the one-sided sheet does not illuminate the front face.
+	surface.surfaceRadiance([0.9, 0.9, 0.9], 0.5, 0, [0, 0, 0], 0, 0, 0, 1, [2, 2, 2], out);
+	assert.deepEqual(out, [0, 0, 0]);
+	// Transmission lets backlight through as backlight only.
+	surface.surfaceRadiance([0.9, 0.9, 0.9], 0.5, 0, [0, 0, 0], 0.5, 0, 0, 1, [2, 2, 2], out);
+	assert.ok(out[0] > 0 && out[0] < 2, 'backlight adds but stays below incident');
+	// Metallic removes diffuse and tints the highlight with the albedo F0.
+	surface.surfaceRadiance([0.5, 0.5, 0.5], 0.3, 1, [0, 0, 0], 0, 0, 0, -1, [1, 1, 1], out);
+	assert.ok(out[0] > 0);
+	// Emissive adds on top of any incident light.
+	const emitOnly = [0, 0, 0];
+	surface.surfaceRadiance([0, 0, 0], 0.5, 0, [0.2, 0.4, 0.6], 0, 0, 0, 1, [2, 2, 2], emitOnly);
+	assert.deepEqual(emitOnly, [0.2, 0.4, 0.6]);
+	// Zero incident light leaves emissive only.
+	surface.surfaceRadiance([0.9, 0.9, 0.9], 0.5, 0, [0, 0, 0], 0, 0, 0, -1, [0, 0, 0], out);
+	assert.deepEqual(out, [0, 0, 0]);
+	// Roughness and metallic are clamped, not rejected.
+	surface.surfaceRadiance([0.5, 0.5, 0.5], -5, 9, [0, 0, 0], -1, 0, 0, -1, [1, 1, 1], out);
+	assert.ok(out[0] >= 0);
+});
+
+test('ambient, coverage and premultiply helpers stay bounded', () => {
+	const out = [0, 0, 0];
+	const amb = surface.ambientTerm([0.5, 0.25, 0.75], 0.2, out);
+	for (let i = 0; i < 3; i++) assert.ok(Math.abs(amb[i] - [0.1, 0.05, 0.15][i]) < 1e-12);
+	assert.deepEqual(surface.ambientTerm([0.5, 0.5, 0.5], 0, out), [0, 0, 0]);
+	assert.equal(surface.coverageOf(0.5, 0.5), 0.25);
+	assert.equal(surface.coverageOf(2, 2), 1, 'both factors clamp to 1');
+	assert.equal(surface.coverageOf(0.5, -1), 0);
+	assert.equal(surface.coverageOf(-1, 2), 0);
+	const prem = surface.premultiplyCoverage([0.5, 0.25, 1], 0.25, out);
+	for (let i = 0; i < 3; i++) assert.ok(Math.abs(prem[i] - [0.125, 0.0625, 0.25][i]) < 1e-12);
+});
+
+test('default material is dielectric, bounded and survives scene capture/prepare', () => {
+	const m = world.defaultMaterial();
+	assert.deepEqual(m, { roughness: 0.5, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0 });
+	const w = world.newScene();
+	w.layers[0].material = { roughness: 0.2, metallic: 0.5, emissive: '#ff8040', emissiveStrength: 1.5, transmission: 0.25 };
+	const captured = scene.captureWorldScene(w);
+	assert.deepEqual(captured.layers[0].material, w.layers[0].material);
+	// Untouched layers serialize the defaults explicitly.
+	assert.deepEqual(captured.layers[1].material, world.defaultMaterial());
+	const prepared = scene.prepareWorldScene(captured);
+	assert.deepEqual(prepared.layers[0].material, w.layers[0].material);
+	assert.equal(prepared.layers[0].roughness, undefined);
+	assert.equal(prepared.layers[0].material.roughness, 0.2);
+	assert.equal(prepared.layers[1].material.metallic, 0);
+});
+
+test('scene layer validation bounds materials and rejects malformed values', () => {
+	const w = world.newScene();
+	const captured = scene.captureWorldScene(w);
+	const base = JSON.parse(JSON.stringify(captured));
+	const good = { roughness: 0.08, metallic: 1, emissive: '#1A2B3C', emissiveStrength: 4, transmission: 1 };
+	base.layers[0].material = good;
+	const prepared = scene.prepareWorldScene(base);
+	assert.deepEqual(prepared.layers[0].material, { ...good, emissive: '#1a2b3c' });
+	const bads = [
+		{ roughness: 0.05 },
+		{ roughness: 1.5 },
+		{ metallic: -0.1 },
+		{ emissive: 'red' },
+		{ emissive: '#12345' },
+		{ emissiveStrength: 5 },
+		{ transmission: 1.2 },
+		{ roughness: 'soft' },
+	];
+	for (const bad of bads) {
+		const data = JSON.parse(JSON.stringify(base));
+		data.layers[0].material = bad;
+		assert.throws(() => scene.prepareWorldScene(data), /scene/i);
+	}
+});
+
+test('v4 scenes persist lighting settings, lights and materials; v3 scenes stay compatible', () => {
+	const w = world.newScene();
+	w.lighting.mode = 'surface';
+	w.lighting.ambient = 0.3;
+	w.lighting.depthScale = 2;
+	w.lighting.softness = 0.4;
+	w.lighting.quality = 'high';
+	w.lighting.indirect = 0.2;
+	lighting.spawnLight(w, 0.25, 0.75, 1.5, 0.6, [1, 0.5, 0.25], 0.5);
+	w.layers[1].material = { roughness: 0.15, metallic: 0.3, emissive: '#0080ff', emissiveStrength: 0.8, transmission: 0.1 };
+	const captured = scene.captureWorldScene(w);
+	assert.deepEqual(captured.lighting, w.lighting);
+	assert.deepEqual(captured.lights, [{ x: 0.25, y: 0.75, z: 1.5, i: 0.6, color: [1, 0.5, 0.25], radius: 0.5 }]);
+	assert.deepEqual(captured.layers[1].material, w.layers[1].material);
+	const prepared = scene.prepareScene(scene.captureScene({ mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } }));
+	assert.deepEqual(prepared.world.lighting, w.lighting);
+	assert.deepEqual(prepared.world.lights, captured.lights);
+	assert.deepEqual(prepared.world.layers[1].material, w.layers[1].material);
+
+	// A v3 scene without the new fields loads with emission mode and default dielectric materials.
+	const legacyScene = scene.captureScene({ mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
+	const legacy = JSON.parse(JSON.stringify(legacyScene));
+	legacy.version = 3;
+	// Drop the new fields entirely, as a v3 file would.
+	delete legacy.world.lights;
+	delete legacy.world.layers[1].material;
+	for (const key of ['mode', 'ambient', 'depthScale', 'softness', 'quality', 'indirect']) delete legacy.world.lighting[key];
+	const legacyPrepared = scene.prepareScene(legacy);
+	assert.equal(legacyPrepared.world.lighting.mode, 'emission');
+	assert.equal(legacyPrepared.world.lighting.ambient, 0);
+	assert.deepEqual(legacyPrepared.world.lights, []);
+	assert.deepEqual(legacyPrepared.world.layers[1].material, world.defaultMaterial());
+
+	// Selecting surface mode never rewrites material fields.
+	const before = JSON.stringify(prepared.world.layers[1].material);
+	prepared.world.lighting.mode = 'surface';
+	assert.equal(JSON.stringify(prepared.world.layers[1].material), before);
+});

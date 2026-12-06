@@ -1,4 +1,4 @@
-// owns: v3 scene schema, lossless painted tile persistence, PNG round-trip and preset regressions
+// owns: v4 scene schema (v3 compat), lossless painted tile persistence, PNG round-trip and preset regressions
 // edit for: schema rules, paint codec bounds, preset determinism and untouched-mode preservation
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,14 +7,14 @@ const noise = require('../noise.js');
 Object.assign(globalThis, noise);
 const world = require('../world.js');
 Object.assign(globalThis, world);
+const lighting = require('../lighting.js');
+Object.assign(globalThis, lighting);
 const match = require('../match.js');
 Object.assign(globalThis, match);
 const png = require('../png.js');
 Object.assign(globalThis, png);
 const scene = require('../scene.js');
 Object.assign(globalThis, scene);
-const lighting = require('../lighting.js');
-Object.assign(globalThis, lighting);
 const presets = require('../presets.js');
 
 function pngChunk(type, data = Buffer.alloc(0)) {
@@ -70,7 +70,7 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 	const m = makeMatchState(256, 'speed');
 	const controls = { dial: 'polar', assist: 'distance', fine: true, autoPrecision: true, adaptiveTime: false };
 	const captured = scene.captureScene({ mode: 'playground', paused: true, world: w, match: m, controls });
-	assert.equal(captured.version, 3);
+	assert.equal(captured.version, 4);
 	assert.equal(captured.world.layers[0].paint, null);
 	assert.equal(typeof captured.world.layers[1].paint, 'number');
 	assert.equal(typeof captured.world.layers[2].paint, 'number');
@@ -82,7 +82,7 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 
 	assert.equal(prepared.mode, 'playground');
 	assert.equal(prepared.paused, true);
-	assert.deepEqual(prepared.world.lighting, w.lighting);
+	assert.deepEqual(prepared.world.lighting, { ...lighting.prepareLighting(), ...w.lighting });
 	assert.deepEqual(prepared.world.layers.map(l => l.lightAnchor), captured.world.layers.map(l => l.lightAnchor));
 	assert.equal(prepared.world.layers.length, 5);
 	assert.equal(prepared.world.layers[0].visible, false);

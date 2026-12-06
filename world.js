@@ -5,7 +5,12 @@ const MAX_LAYERS = 6;
 
 // Existing scenes keep their appearance until a light is explicitly enabled.
 function defaultLighting() {
-	return { dim: false, background: false, deep: false };
+	return { dim: false, background: false, deep: false, mode: "emission", ambient: 0, depthScale: 1, softness: 0, quality: "medium", indirect: 0 };
+}
+
+// Dielectric defaults: no metal, no emission, one-sided sheet.
+function defaultMaterial() {
+	return { roughness: 0.5, metallic: 0, emissive: "#000000", emissiveStrength: 0, transmission: 0 };
 }
 const MAX_SPEED = 64;
 // Arrow colour per layer id.
@@ -143,6 +148,7 @@ function makeLayer(id, gen, angle, speed, scale, secret) {
 		id, gen, angle, speed, scale, secret,
 		pix: null, painted: false,
 		opacity: 1, blend: "normal", visible: true, ox: 0, oy: 0, ex: 1, ey: 1, coh: 0, phase: 0, dirty: true,
+		material: defaultMaterial(),
 	};
 	regen(l);
 	return l;
@@ -184,6 +190,7 @@ function newScene(prev) {
 		solve: null,
 		lock: 0,
 		lighting: defaultLighting(),
+		lights: [],
 	};
 }
 
@@ -246,4 +253,4 @@ function step(w, dt) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, BLENDS, PALETTES, defaultLighting, recipe, regen, makeLayer, newScene, addLayer, solve, step };
+	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, BLENDS, PALETTES, defaultLighting, defaultMaterial, recipe, regen, makeLayer, newScene, addLayer, solve, step };

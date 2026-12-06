@@ -3,7 +3,7 @@
 <head>
 <!-- owns: page shell, mount containers and script load order. edit for: load order, static markup.
 file map:
-core: noise · world · match · png · scene · presets.
+core: noise · world · lighting · surface-lighting · match · png · scene · presets.
 renderers: text-mask (shared glyph rasterization) · renderer (CPU reference; WebGPU presentation is optional).
 ui/: ui · compass · panel · scene-controls · match-controls · scene-file.
 session/boot: app · main.
@@ -52,6 +52,7 @@ session/boot: app · main.
 	<script src="noise.js"></script>
 	<script src="world.js"></script>
 	<script src="lighting.js"></script>
+	<script src="surface-lighting.js"></script>
 	<script src="match.js"></script>
 	<script src="png.js"></script>
 	<script src="scene.js"></script>

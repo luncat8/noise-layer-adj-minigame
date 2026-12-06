@@ -1,7 +1,7 @@
-// owns: versioned v3 scene schema, lossless tile paint codec, validation and atomic preparation
+// owns: versioned v4 scene schema, lossless tile paint codec, validation and atomic preparation
 // edit for: serialized scene fields, bounds checks, tile encoding
 const SCENE_FORMAT = 'noise-field/scene';
-const SCENE_VERSION = 3;
+const SCENE_VERSION = 4;
 const GEN_MODES = ['grey', 'rgb', 'duo'];
 const GEN_DISTS = ['gauss', 'uniform', 'bimodal', 'ridged', 'terrace'];
 const GEN_HOLES = ['none', 'blobs', 'veins', 'bands', 'cells', 'dots', 'squares', 'tone'];
@@ -212,11 +212,13 @@ function prepareGen(data) {
 }
 
 function captureSceneLayer(l, paint = encodeLayerPaint(l)) {
+	const m = l.material || defaultMaterial();
 	return {
 		id: l.id, gen: captureGen(l.gen),
 		lightAnchor: lightAnchorFor(l.pix, TILE, l.lightAnchor),
 		angle: l.angle, speed: l.speed, scale: l.scale, secret: l.secret,
 		opacity: l.opacity, blend: l.blend, visible: l.visible, ox: l.ox, oy: l.oy,
+		material: { roughness: m.roughness, metallic: m.metallic, emissive: m.emissive, emissiveStrength: m.emissiveStrength, transmission: m.transmission },
 		paint
 	};
 }
@@ -236,6 +238,18 @@ function prepareSceneLayer(data, seenIds, textures) {
 		if (!Array.isArray(data.lightAnchor) || data.lightAnchor.length !== 2) throw Error('Invalid light anchor.');
 		anchor = data.lightAnchor.map(v => sceneNumber(v, 0, 1));
 	}
+	const base = defaultMaterial();
+	let material = base;
+	if (data.material !== undefined) {
+		sceneObject(data.material);
+		material = {
+			roughness: data.material.roughness === undefined ? base.roughness : sceneNumber(data.material.roughness, 0.08, 1),
+			metallic: data.material.metallic === undefined ? base.metallic : sceneNumber(data.material.metallic, 0, 1),
+			emissive: data.material.emissive === undefined ? base.emissive : sceneHex(data.material.emissive),
+			emissiveStrength: data.material.emissiveStrength === undefined ? base.emissiveStrength : sceneNumber(data.material.emissiveStrength, 0, 4),
+			transmission: data.material.transmission === undefined ? base.transmission : sceneNumber(data.material.transmission, 0, 1)
+		};
+	}
 	return {
 		id, gen,
 		angle: sceneNumber(data.angle, -1e6, 1e6),
@@ -249,6 +263,7 @@ function prepareSceneLayer(data, seenIds, textures) {
 		ox: (((sceneNumber(data.ox, -period * 4, period * 4) % period) + period) % period),
 		oy: (((sceneNumber(data.oy, -period * 4, period * 4) % period) + period) % period),
 		ex: 1, ey: 1, coh: 0, phase: 0,
+		material,
 		pix: decoded.pix, painted: decoded.painted, dirty: true,
 		lightAnchor: lightAnchorFor(decoded.pix, TILE, anchor)
 	};
@@ -279,6 +294,7 @@ function captureWorldScene(w) {
 		pal: w.pal, name: w.name, bg: w.bg, ink: w.ink || '#ffffff',
 		fade: w.fade, shadow: w.shadow, tol: w.tol, rate: w.rate,
 		lighting: { ...w.lighting },
+		lights: captureLights(w),
 		layers: w.layers.map((layer, i) => captureSceneLayer(layer, indices[i])), textures
 	};
 }
@@ -302,6 +318,7 @@ function prepareWorldScene(data) {
 		tol: sceneNumber(data.tol, 2, 25),
 		rate: sceneNumber(data.rate, 0, 3),
 		lighting: prepareLighting(data.lighting),
+		lights: prepareLights(data.lights),
 		solve: null, lock: 0,
 		layers: data.layers.map(l => prepareSceneLayer(l, seenIds, data.textures))
 	};
@@ -390,7 +407,7 @@ function captureScene(source) {
 // Validates and allocates everything in pure JS without mutating live state.
 function prepareScene(data) {
 	sceneObject(data);
-	if (data.format !== SCENE_FORMAT || data.version !== SCENE_VERSION) {
+	if (data.format !== SCENE_FORMAT || (data.version !== 3 && data.version !== SCENE_VERSION)) {
 		throw Error('Unsupported Noise Field scene version.');
 	}
 	const mode = sceneChoice(data.mode, ['playground', 'match']);

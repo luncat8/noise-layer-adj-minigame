@@ -1,8 +1,12 @@
 // owns: light-source placement math, carrier selection and emission transmission
 // edit for: source geometry, occlusion formula, carrier rules, dynamic light state
 const MAX_LIGHTS = 8;
+const LIGHTING_MODES = ['emission', 'surface'];
+const LIGHTING_QUALITIES = ['low', 'medium', 'high'];
+const DEFAULT_LIGHT_COLOR = [1, 0.9, 0.7];
+const DEFAULT_LIGHT_RADIUS = 0.3;
 // Session tool: z lives in stack units (0 = above all, n = under all) and is clamped on use.
-const cursorLight = { on: false, x: 0.5, y: 0.5, z: 0, i: 1 };
+const cursorLight = { on: false, x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 0.9, 0.7], radius: 0.3 };
 const lightOff = { stage: 0, snap: null };
 
 function pickCarrier(world, result) {
@@ -72,10 +76,14 @@ function lightRangeOptions(n) {
 	return out;
 }
 
-function spawnLight(world, x, y, z, i) {
+function spawnLight(world, x, y, z, i, color, radius) {
 	if (!world.lights) world.lights = [];
 	if (world.lights.length >= MAX_LIGHTS) world.lights.shift();
-	const light = { x, y, z, i };
+	const light = {
+		x, y, z, i,
+		color: color ? color.slice() : cursorLight.color ? cursorLight.color.slice() : DEFAULT_LIGHT_COLOR.slice(),
+		radius: radius !== undefined ? radius : cursorLight.radius !== undefined ? cursorLight.radius : DEFAULT_LIGHT_RADIUS
+	};
 	world.lights.push(light);
 	return light;
 }
@@ -107,10 +115,12 @@ function cycleSceneLight(world) {
 			dim: world.lighting.dim,
 			background: world.lighting.background,
 			deep: world.lighting.deep,
+			ambient: world.lighting.ambient ?? 0,
 			lights: world.lights ? world.lights.slice() : [],
 			cursor: cursorLight.on,
 		};
 		world.lighting.dim = true;
+		world.lighting.ambient = 0;
 		lightOff.stage = 1;
 		return;
 	}
@@ -126,6 +136,7 @@ function cycleSceneLight(world) {
 	world.lighting.dim = snap.dim;
 	world.lighting.background = snap.background;
 	world.lighting.deep = snap.deep;
+	world.lighting.ambient = snap.ambient;
 	world.lights = snap.lights;
 	cursorLight.on = snap.cursor;
 	lightOff.snap = null;
@@ -162,16 +173,66 @@ function lightPunchFactor(world, light, i) {
 function prepareLighting(data) {
 	if (data === undefined || data === null) return defaultLighting();
 	if (typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid lighting settings.');
+	const base = defaultLighting();
 	const lit = (v) => {
 		if (v === undefined) return false;
 		if (v === true || v === false) return v;
 		throw Error('Invalid lighting settings.');
 	};
-	return { dim: lit(data.dim), background: lit(data.background), deep: lit(data.deep) };
+	const num = (v, min, max, fallback) => {
+		if (v === undefined) return fallback;
+		if (!Number.isFinite(v) || v < min || v > max) throw Error('Invalid lighting settings.');
+		return v;
+	};
+	const choice = (v, choices, fallback) => {
+		if (v === undefined) return fallback;
+		if (!choices.includes(v)) throw Error('Invalid lighting settings.');
+		return v;
+	};
+	return {
+		dim: lit(data.dim), background: lit(data.background), deep: lit(data.deep),
+		mode: choice(data.mode, LIGHTING_MODES, base.mode),
+		ambient: num(data.ambient, 0, 1, base.ambient),
+		depthScale: num(data.depthScale, 0.05, 4, base.depthScale),
+		softness: num(data.softness, 0, 1, base.softness),
+		quality: choice(data.quality, LIGHTING_QUALITIES, base.quality),
+		indirect: num(data.indirect, 0, 1, base.indirect)
+	};
+}
+
+function prepareLights(data) {
+	if (data === undefined || data === null) return [];
+	if (!Array.isArray(data) || data.length > MAX_LIGHTS) throw Error('Invalid light settings.');
+	return data.map((entry) => {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw Error('Invalid light settings.');
+		const num = (v, min, max) => {
+			if (!Number.isFinite(v) || v < min || v > max) throw Error('Invalid light settings.');
+			return v;
+		};
+		let color = DEFAULT_LIGHT_COLOR.slice();
+		if (entry.color !== undefined) {
+			if (!Array.isArray(entry.color) || entry.color.length !== 3) throw Error('Invalid light settings.');
+			color = entry.color.map((v) => num(v, 0, 4));
+		}
+		return {
+			x: num(entry.x, 0, 1), y: num(entry.y, 0, 1), z: num(entry.z, -10, 10), i: num(entry.i, 0, 4),
+			color, radius: entry.radius === undefined ? DEFAULT_LIGHT_RADIUS : num(entry.radius, 0.02, 2)
+		};
+	});
+}
+
+function captureLights(world) {
+	const src = world.lights || [];
+	return src.map((l) => ({
+		x: l.x, y: l.y, z: l.z, i: l.i,
+		color: l.color ? l.color.slice() : DEFAULT_LIGHT_COLOR.slice(),
+		radius: l.radius !== undefined ? l.radius : DEFAULT_LIGHT_RADIUS
+	}));
 }
 
 if (typeof module !== 'undefined') module.exports = {
-	MAX_LIGHTS, cursorLight, pickCarrier, transmissionProduct, backgroundSource, carrierSource,
-	lightAnchorFor, prepareLighting, lightStopZ, lightRangeOptions, spawnLight, gatherLights,
+	MAX_LIGHTS, LIGHTING_MODES, LIGHTING_QUALITIES, DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_RADIUS,
+	cursorLight, pickCarrier, transmissionProduct, backgroundSource, carrierSource,
+	lightAnchorFor, prepareLighting, prepareLights, captureLights, lightStopZ, lightRangeOptions, spawnLight, gatherLights,
 	adjustCursorLight, cycleSceneLight, resetLightOff, lightShadowVec, lightPunchFactor
 };

@@ -25,20 +25,28 @@ function matchState(size = 256, hidden = 'speed') {
 
 test('newScene and legacy presets ship all lighting off by default', () => {
 	const w = world.newScene();
-	assert.deepEqual(w.lighting, { dim: false, background: false, deep: false });
+	assert.deepEqual(w.lighting, { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0 });
 	const built = presets.buildPresetScene('classic', { mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
-	assert.deepEqual(built.world.lighting, { dim: false, background: false, deep: false });
+	assert.deepEqual(built.world.lighting, w.lighting);
 });
 
-test('prepareLighting defaults legacy scenes to all off and rejects malformed values', () => {
-	assert.deepEqual(lighting.prepareLighting(undefined), { dim: false, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting(null), { dim: false, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting({}), { dim: false, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting({ dim: true }), { dim: true, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting({ background: true, deep: true }), { dim: false, background: true, deep: true });
+test('prepareLighting defaults legacy scenes to emission mode and all off, and rejects malformed values', () => {
+	const off = { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0 };
+	assert.deepEqual(lighting.prepareLighting(undefined), off);
+	assert.deepEqual(lighting.prepareLighting(null), off);
+	assert.deepEqual(lighting.prepareLighting({}), off);
+	assert.deepEqual(lighting.prepareLighting({ dim: true }), { ...off, dim: true });
+	assert.deepEqual(lighting.prepareLighting({ background: true, deep: true }), { ...off, background: true, deep: true });
+	assert.deepEqual(lighting.prepareLighting({ mode: 'surface', ambient: 0.4, depthScale: 2, softness: 0.5, quality: 'high', indirect: 0.2 }), { ...off, mode: 'surface', ambient: 0.4, depthScale: 2, softness: 0.5, quality: 'high', indirect: 0.2 });
 	assert.throws(() => lighting.prepareLighting('on'), /lighting/);
 	assert.throws(() => lighting.prepareLighting({ dim: 'yes' }), /lighting/);
 	assert.throws(() => lighting.prepareLighting(42), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ mode: 'volume' }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ quality: 'ultra' }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ ambient: 2 }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ depthScale: 0.01 }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ softness: -1 }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ indirect: 1.5 }), /lighting/);
 });
 
 test('pickCarrier reattaches on hide, remove and reorder', () => {
@@ -89,14 +97,14 @@ test('scene round-trips lighting and a malformed value throws without partial ap
 	const captured = scene.captureWorldScene(w);
 	assert.deepEqual(captured.lighting, w.lighting);
 	const prepared = scene.prepareWorldScene(captured);
-	assert.deepEqual(prepared.lighting, w.lighting);
+	assert.deepEqual(prepared.lighting, { ...lighting.prepareLighting(), dim: true, background: true, deep: false });
 	// Malformed lighting in a scene must throw so restoreScene never swaps a partial object.
 	const bad = JSON.parse(JSON.stringify(captured));
 	bad.lighting = { dim: 'x' };
 	assert.throws(() => scene.prepareWorldScene(bad), /lighting/);
 	// Scene file path keeps the value through a full capture/prepare cycle.
 	const full = scene.prepareScene(scene.captureScene({ mode: 'playground', paused: true, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } }));
-	assert.deepEqual(full.world.lighting, { dim: true, background: true, deep: false });
+	assert.deepEqual(full.world.lighting, { ...lighting.prepareLighting(), dim: true, background: true, deep: false });
 });
 
 test('open-window preset demonstrates all three sources and stays deterministic', () => {
@@ -106,18 +114,20 @@ test('open-window preset demonstrates all three sources and stays deterministic'
 	const a = presets.buildPresetScene('openwindow', current);
 	const b = presets.buildPresetScene('openwindow', current);
 	assert.deepEqual(a, b, 'deterministic preset');
-	assert.deepEqual(a.world.lighting, { dim: true, background: true, deep: true });
+	assert.deepEqual(a.world.lighting, { ...lighting.prepareLighting(), dim: true, background: true, deep: true });
 	const prepared = scene.prepareScene(a);
-	assert.deepEqual(prepared.world.lighting, { dim: true, background: true, deep: true });
+	assert.deepEqual(prepared.world.lighting, { ...lighting.prepareLighting(), dim: true, background: true, deep: true });
 });
 
 
 test('all eight lighting combinations validate independently without aliasing', () => {
+	const off = { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0 };
 	for (let bits = 0; bits < 8; bits++) {
 		const data = { dim: !!(bits & 1), background: !!(bits & 2), deep: !!(bits & 4) };
 		const prepared = lighting.prepareLighting(data);
-		assert.deepEqual(prepared, data);
+		assert.deepEqual(prepared, { ...off, ...data });
 		assert.notEqual(prepared, data);
+		assert.notEqual(prepared, off);
 	}
 	for (const value of [[], true, { deep: 1 }, { background: null }, { dim: {} }]) {
 		assert.throws(() => lighting.prepareLighting(value), /lighting/);
@@ -138,4 +148,55 @@ test('a normalized anchor is deterministic, solid and moves with the carrier', (
 	const moved = lighting.carrierSource(l);
 	assert.equal(moved.cx, 49 + noise.SPAN * anchor[0]);
 	assert.equal(moved.radius, source.radius * 2);
+});
+
+test('spawned lights carry bounded color and radius, and cap at MAX_LIGHTS', () => {
+	const w = world.newScene();
+	const l = lighting.spawnLight(w, 0.25, 0.75, 2, 0.5, [1, 0.5, 0.25], 0.4);
+	assert.deepEqual(l.color, [1, 0.5, 0.25]);
+	assert.equal(l.radius, 0.4);
+	assert.equal(w.lights.length, 1);
+	const defaulted = lighting.spawnLight(w, 0.1, 0.2, 1, 0.8);
+	assert.deepEqual(defaulted.color, lighting.DEFAULT_LIGHT_COLOR);
+	assert.equal(defaulted.radius, lighting.DEFAULT_LIGHT_RADIUS);
+	for (let i = 0; i < lighting.MAX_LIGHTS; i++) lighting.spawnLight(w, 0.5, 0.5, 0, 0.5);
+	assert.equal(w.lights.length, lighting.MAX_LIGHTS);
+	lighting.spawnLight(w, 0.5, 0.5, 0, 0.5);
+	assert.equal(w.lights.length, lighting.MAX_LIGHTS);
+});
+
+test('prepareLights and captureLights bound and round-trip light records', () => {
+	assert.deepEqual(lighting.prepareLights(undefined), []);
+	const bounded = lighting.prepareLights([{ x: 0.2, y: 0.8, z: 2, i: 0.5 }]);
+	assert.deepEqual(bounded[0], { x: 0.2, y: 0.8, z: 2, i: 0.5, color: lighting.DEFAULT_LIGHT_COLOR, radius: lighting.DEFAULT_LIGHT_RADIUS });
+	const custom = lighting.prepareLights([{ x: 0.5, y: 0.5, z: -1, i: 2, color: [2, 1, 0.5], radius: 1.2 }]);
+	assert.deepEqual(custom[0], { x: 0.5, y: 0.5, z: -1, i: 2, color: [2, 1, 0.5], radius: 1.2 });
+	for (const bad of [{}, 1, [1, 2], { x: -1, y: 0, z: 0, i: 0 }, { x: 0, y: 0, z: 0, i: 0, color: [1, 2] }, { x: 0, y: 0, z: 0, i: 0, radius: 0.01 }, { x: 0, y: 0, z: 0, i: 0, color: [1, 0, 0, 9] }]) {
+		assert.throws(() => lighting.prepareLights([bad]), /light/);
+	}
+	assert.throws(() => lighting.prepareLights([{}, {}, {}, {}, {}, {}, {}, {}, {}]), /light/);
+	const w = world.newScene();
+	lighting.spawnLight(w, 0.3, 0.4, 1.5, 1, [1, 0.8, 0.4], 0.6);
+	const captured = lighting.captureLights(w);
+	assert.deepEqual(captured, w.lights.map((l) => ({ x: l.x, y: l.y, z: l.z, i: l.i, color: l.color.slice(), radius: l.radius })));
+	assert.deepEqual(lighting.prepareLights(captured), captured);
+});
+
+test('cycleSceneLight stages ambient, sources and restore', () => {
+	const w = world.newScene();
+	w.lighting.ambient = 0.5;
+	w.lighting.background = true;
+	lighting.spawnLight(w, 0.5, 0.5, 0, 0.5);
+	cursorLight.on = true;
+	lighting.cycleSceneLight(w);
+	assert.equal(w.lighting.ambient, 0);
+	lighting.cycleSceneLight(w);
+	assert.equal(w.lights.length, 0);
+	assert.equal(cursorLight.on, false);
+	assert.equal(w.lighting.background, false);
+	lighting.cycleSceneLight(w);
+	assert.equal(w.lighting.ambient, 0.5);
+	assert.equal(w.lighting.background, true);
+	assert.equal(w.lights.length, 1);
+	assert.equal(cursorLight.on, true);
 });

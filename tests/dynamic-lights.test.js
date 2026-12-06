@@ -60,12 +60,12 @@ test('staged off button removes ambient, then sources, then restores the snapsho
 	assert.equal(w.lights.length, 1);
 
 	lighting.cycleSceneLight(w);
-	assert.deepEqual(w.lighting, { dim: true, background: false, deep: false });
+	assert.deepEqual(w.lighting, { dim: true, background: false, deep: false, ambient: 0 });
 	assert.equal(w.lights.length, 0);
 	assert.equal(lighting.cursorLight.on, false);
 
 	lighting.cycleSceneLight(w);
-	assert.deepEqual(w.lighting, { dim: false, background: true, deep: false });
+	assert.deepEqual(w.lighting, { dim: false, background: true, deep: false, ambient: 0 });
 	assert.equal(w.lights.length, 1);
 	assert.equal(lighting.cursorLight.on, true);
 

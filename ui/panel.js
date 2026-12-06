@@ -19,6 +19,7 @@ const panel = {
 	brushLabel: null,
 	toolSeg: null,
 	genRefs: null,
+	matRefs: null,
 	duoBox: null,
 	holeRows: [],
 	slopeRow: null,
@@ -57,10 +58,17 @@ function panelSelect(i) {
 	for (let k = 0; k < panel.rowRefs.length; k++) panel.rowRefs[k].el.classList.toggle("sel", k === panel.sel);
 	panel.brushLabel.textContent = `Brush · layer ${i + 1}`;
 	syncGenerator();
+	syncMaterial();
 	swapTile();
 }
 
 const panelLayer = () => panel.world.layers[Math.min(panel.sel, panel.world.layers.length - 1)];
+
+const panelMaterial = () => {
+	const l = panelLayer();
+	if (!l.material) l.material = defaultMaterial();
+	return l.material;
+};
 
 function ensurePanelCanvas() {
 	if (!panel.canvas) {
@@ -116,6 +124,7 @@ function panelBuild() {
 	h.append(layersGroup());
 	h.append(brushGroup());
 	h.append(generatorGroup());
+	h.append(materialGroup());
 	swapTile();
 }
 
@@ -376,6 +385,41 @@ function refreshHoles() {
 	for (const r of panel.holeRows) r.el.hidden = off;
 	panel.genRefs.size.el.hidden = off || g.holes === "tone";
 	panel.slopeRow.el.hidden = off || (g.holes !== "blobs" && g.holes !== "veins" && g.holes !== "bands");
+}
+
+function materialGroup() {
+	const grp = makeGroup("Material");
+	const m = () => panelMaterial();
+	const roughness = makeSlider({ label: "Roughness", min: 0.08, value: m().roughness, onInput: (v) => (m().roughness = v) });
+	roughness.el.title = "Highlight width: low roughness gives tight specular highlights, high roughness spreads diffuse scattering.";
+	grp.body.append(roughness.el);
+	const metallic = makeSlider({ label: "Metallic", value: m().metallic, onInput: (v) => (m().metallic = v) });
+	metallic.el.title = "Metal weight: tints highlights with the layer colour and removes diffuse scattering.";
+	grp.body.append(metallic.el);
+	const emitRow = elt("label", "row");
+	emitRow.title = "Emissive colour and strength glow without any light.";
+	emitRow.append(elt("span", "row-label", "Emissive"));
+	const sw = makeSwatch({ title: "Emissive colour", value: m().emissive, onChange: (v) => (m().emissive = v) });
+	emitRow.append(sw);
+	grp.body.append(emitRow);
+	const emitStrength = makeSlider({ label: "Glow", min: 0, max: 4, step: 0.05, value: m().emissiveStrength, onInput: (v) => (m().emissiveStrength = v) });
+	grp.body.append(emitStrength.el);
+	const transmission = makeSlider({ label: "Backlight", value: m().transmission, onInput: (v) => (m().transmission = v) });
+	transmission.el.title = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
+	grp.body.append(transmission.el);
+	panel.matRefs = { roughness, metallic, sw, emitStrength, transmission };
+	return grp.el;
+}
+
+function syncMaterial() {
+	const r = panel.matRefs;
+	if (!r) return;
+	const m = panelMaterial();
+	r.sw.value = m.emissive;
+	for (const [s, v] of [[r.roughness, m.roughness], [r.metallic, m.metallic], [r.emitStrength, m.emissiveStrength], [r.transmission, m.transmission]]) {
+		s.input.value = v;
+		s.fmt();
+	}
 }
 
 // Coalesce tile regeneration to one per frame while a slider is being dragged.
