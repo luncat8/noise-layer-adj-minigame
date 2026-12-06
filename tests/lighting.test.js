@@ -1,5 +1,5 @@
-// owns: phase-3 light-source state, persistence, carrier rules and demo preset
-// edit for: lighting defaults, occlusion math, reattachment and round-trip
+// owns: dynamic light state, placement, shadow geometry and persistence
+// edit for: defaults, random seeding, occlusion ratios and round-trip
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const noise = require('../noise.js');
@@ -23,119 +23,120 @@ function matchState(size = 256, hidden = 'speed') {
 	return s;
 }
 
-test('newScene and legacy presets ship all lighting off by default', () => {
+const fresh = () => ({ on: true, cursor: true, points: [], cx: -1, cy: -1 });
+
+test('newScene and legacy presets default to the lit dynamic rig', () => {
 	const w = world.newScene();
-	assert.deepEqual(w.lighting, { dim: false, background: false, deep: false });
+	assert.deepEqual(w.lighting, fresh());
 	const built = presets.buildPresetScene('classic', { mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
-	assert.deepEqual(built.world.lighting, { dim: false, background: false, deep: false });
+	assert.deepEqual(built.world.lighting, fresh());
 });
 
-test('prepareLighting defaults legacy scenes to all off and rejects malformed values', () => {
-	assert.deepEqual(lighting.prepareLighting(undefined), { dim: false, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting(null), { dim: false, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting({}), { dim: false, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting({ dim: true }), { dim: true, background: false, deep: false });
-	assert.deepEqual(lighting.prepareLighting({ background: true, deep: true }), { dim: false, background: true, deep: true });
-	assert.throws(() => lighting.prepareLighting('on'), /lighting/);
-	assert.throws(() => lighting.prepareLighting({ dim: 'yes' }), /lighting/);
-	assert.throws(() => lighting.prepareLighting(42), /lighting/);
+test('prepareLighting defaults legacy scenes, drops old sources and rejects malformed values', () => {
+	assert.deepEqual(lighting.prepareLighting(undefined), fresh());
+	assert.deepEqual(lighting.prepareLighting(null), fresh());
+	assert.deepEqual(lighting.prepareLighting({}), fresh());
+	// Phase-3 scenes migrate to defaults: ambient dim and static sources are gone.
+	assert.deepEqual(lighting.prepareLighting({ dim: true, background: true, deep: true }), fresh());
+	assert.deepEqual(lighting.prepareLighting({ on: false }), { ...fresh(), on: false });
+	assert.deepEqual(lighting.prepareLighting({ cursor: false }), { ...fresh(), cursor: false });
+	const points = [{ id: 2, x: 0.25, y: 0.75, r: 0.1, color: '#ffd9a6' }];
+	const prepared = lighting.prepareLighting({ on: false, points });
+	assert.deepEqual(prepared.points, points);
+	assert.notEqual(prepared.points, points);
+	assert.notEqual(prepared.points[0], points[0]);
+	for (const value of ['on', 42, [], { on: 'x' }, { cursor: 1 }, { points: 'x' }, { points: {} }]) {
+		assert.throws(() => lighting.prepareLighting(value), /lighting/);
+	}
+	for (const value of [
+		{ points: [{}] },
+		{ points: [{ id: 6, x: 0.5, y: 0.5, r: 0.1, color: '#ffd9a6' }] },
+		{ points: [{ id: -1, x: 0.5, y: 0.5, r: 0.1, color: '#ffd9a6' }] },
+		{ points: [{ id: 1, x: 2, y: 0.5, r: 0.1, color: '#ffd9a6' }] },
+		{ points: [{ id: 1, x: 0.5, y: 0.5, r: -0.1, color: '#ffd9a6' }] },
+		{ points: [{ id: 1, x: 0.5, y: 0.5, r: 0.1, color: 'red' }] },
+		{ points: Array(lighting.MAX_LIGHTS + 1).fill({ id: 1, x: 0.5, y: 0.5, r: 0.1, color: '#ffd9a6' }) },
+	]) assert.throws(() => lighting.prepareLighting(value), /lighting/);
 });
 
-test('pickCarrier reattaches on hide, remove and reorder', () => {
+test('addRandomLights seeds visible layers up to the cap and dropLayerLights prunes', () => {
 	const w = world.newScene();
-	const carrier = lighting.pickCarrier(w);
-	assert.equal(carrier.index, w.layers.length - 1);
-	assert.equal(carrier.layer, w.layers[w.layers.length - 1]);
-	// Hiding every layer removes the carrier entirely.
+	assert.equal(lighting.addRandomLights(w, lighting.LIGHT_ADD), lighting.LIGHT_ADD);
+	assert.equal(w.lighting.points.length, lighting.LIGHT_ADD);
+	for (const p of w.lighting.points) {
+		assert.ok(w.layers.some((l) => l.id === p.id && l.visible));
+		assert.ok(p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+		assert.ok(p.r >= 0.07 && p.r < 0.16);
+		assert.ok(lighting.LIGHT_TINTS.includes(p.color));
+	}
+	assert.equal(lighting.addRandomLights(w, lighting.LIGHT_ADD), lighting.LIGHT_ADD);
+	assert.equal(lighting.addRandomLights(w, 99), lighting.MAX_LIGHTS - 2 * lighting.LIGHT_ADD);
+	assert.equal(lighting.addRandomLights(w, 1), 0, 'cap holds');
 	w.layers.forEach((l) => (l.visible = false));
-	assert.equal(lighting.pickCarrier(w), null);
-	// Re-showing a middle layer reattaches to it.
-	w.layers[1].visible = true;
-	assert.equal(lighting.pickCarrier(w).index, 1);
-	w.layers[2].visible = true;
-	const deep = w.layers[2];
-	assert.equal(lighting.pickCarrier(w).layer, deep);
-	w.layers.splice(2, 1);
-	assert.equal(lighting.pickCarrier(w).layer, w.layers[1]);
-	w.layers.unshift(w.layers.pop());
-	assert.equal(lighting.pickCarrier(w).index, 2);
+	assert.equal(lighting.addRandomLights(w, 1), 0, 'no visible layers');
+	w.layers[0].visible = true;
+	const keep = w.lighting.points.filter((p) => p.id !== w.layers[0].id).length;
+	lighting.dropLayerLights(w, w.layers[0].id);
+	assert.equal(w.lighting.points.length, keep);
+	assert.ok(w.lighting.points.every((p) => p.id !== w.layers[0].id));
 });
 
-test('transmissionProduct multiplies (1 - alpha*opacity) over layers deep-to-front', () => {
-	assert.equal(lighting.transmissionProduct([]), 1);
-	assert.equal(lighting.transmissionProduct([0, 0, 0]), 1);
-	assert.equal(lighting.transmissionProduct([1, 1, 1]), 0);
-	assert.ok(Math.abs(lighting.transmissionProduct([0.5, 0.5]) - 0.25) < 1e-9);
-	assert.ok(Math.abs(lighting.transmissionProduct([0.5, 0.5, 0.5]) - 0.125) < 1e-9);
-	// Blend mode does not exempt a layer from occlusion.
-	assert.ok(Math.abs(lighting.transmissionProduct([1]) - 0) < 1e-9);
+test('light depth and occluder ratios model the viewer-facing stack', () => {
+	assert.equal(lighting.lightDepth(-1, 4), 5, 'cursor sits behind a four-layer stack');
+	assert.equal(lighting.lightDepth(0, 4), 1, 'a lamp on the top layer');
+	assert.equal(lighting.lightDepth(2, 4), 3);
+	// A lamp on layer 2: the top layer crosses at 2/3 of the ray, layer 1 at 1/3.
+	assert.equal(lighting.occluderRatio(3, 0), 2 / 3);
+	assert.equal(lighting.occluderRatio(3, 1), 1 / 3);
+	// The cursor lamp behind four layers: deepest occluder at 1/5, top at 4/5.
+	assert.equal(lighting.occluderRatio(5, 3), 1 / 5);
+	assert.equal(lighting.occluderRatio(5, 0), 4 / 5);
+	assert.ok(lighting.occluderRatio(3, 0) > lighting.occluderRatio(3, 1), 'nearer lamps magnify more');
 });
 
-test('background source is screen-fixed and carrier source rides the layer transform', () => {
-	const s = lighting.backgroundSource(800, 400);
-	assert.equal(s.cx, 400);
-	assert.equal(s.cy, 200);
-	assert.equal(s.radius, 0.55 * 400);
-	const l = { ox: 50, oy: 70, scale: 2 };
-	const c = lighting.carrierSource(l);
-	assert.equal(c.cx, 50 + 0.5 * (noise.SPAN * 2));
-	assert.equal(c.cy, 70 + 0.5 * (noise.SPAN * 2));
-	assert.ok(c.radius < 0.5 * (noise.SPAN * 2), 'emitter patch stays inside one tile period');
+test('pointLightPos rides the layer offset, scale and repeat period', () => {
+	const layer = { ox: 10, oy: 20, scale: 2 };
+	const point = { x: 0.25, y: 0.75, r: 0.1, color: '#ffd9a6' };
+	const pos = lighting.pointLightPos(layer, point, {});
+	assert.equal(pos.period, noise.SPAN * 2);
+	assert.equal(pos.x, 10 + 0.25 * noise.SPAN * 2);
+	assert.equal(pos.y, 20 + 0.75 * noise.SPAN * 2);
+	layer.ox += 37;
+	assert.equal(lighting.pointLightPos(layer, point, {}).x, pos.x + 37);
+	layer.scale = 4;
+	const scaled = lighting.pointLightPos(layer, point, {});
+	assert.equal(scaled.period, noise.SPAN * 4);
+	assert.equal(scaled.x, 47 + 0.25 * noise.SPAN * 4, 'tile coordinates keep their fraction under rescale');
 });
 
-test('scene round-trips lighting and a malformed value throws without partial apply', () => {
+test('scene round-trips dynamic lighting; malformed values throw without partial apply', () => {
 	const w = world.newScene();
-	w.lighting = { dim: true, background: true, deep: false };
+	w.lighting = { on: false, cursor: true, points: [{ id: 1, x: 0.4, y: 0.6, r: 0.12, color: '#a8e4ff' }], cx: 80, cy: 90 };
 	const captured = scene.captureWorldScene(w);
-	assert.deepEqual(captured.lighting, w.lighting);
+	assert.deepEqual(captured.lighting, { ...w.lighting, cx: -1, cy: -1 }, 'pointer position is runtime-only');
 	const prepared = scene.prepareWorldScene(captured);
-	assert.deepEqual(prepared.lighting, w.lighting);
+	assert.deepEqual(prepared.lighting, captured.lighting);
 	// Malformed lighting in a scene must throw so restoreScene never swaps a partial object.
 	const bad = JSON.parse(JSON.stringify(captured));
-	bad.lighting = { dim: 'x' };
+	bad.lighting = { on: 'x' };
 	assert.throws(() => scene.prepareWorldScene(bad), /lighting/);
-	// Scene file path keeps the value through a full capture/prepare cycle.
 	const full = scene.prepareScene(scene.captureScene({ mode: 'playground', paused: true, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } }));
-	assert.deepEqual(full.world.lighting, { dim: true, background: true, deep: false });
+	assert.deepEqual(full.world.lighting, captured.lighting);
+	// A saved phase-3 scene loads as the new default instead of failing.
+	const legacy = JSON.parse(JSON.stringify(captured));
+	legacy.lighting = { dim: true, background: true, deep: false };
+	assert.deepEqual(scene.prepareWorldScene(legacy).lighting, fresh());
 });
 
-test('open-window preset demonstrates all three sources and stays deterministic', () => {
+test('open-window preset ships explicit lamps and stays deterministic', () => {
 	const recipe = presets.BUILTIN_PRESETS.find((p) => p.id === 'openwindow');
-	assert.deepEqual(recipe.lighting, { dim: true, background: true, deep: true });
+	assert.equal(recipe.lighting.on, true);
+	assert.equal(recipe.lighting.points.length, 3);
 	const current = { mode: 'playground', paused: false, world: world.newScene(), match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } };
 	const a = presets.buildPresetScene('openwindow', current);
 	const b = presets.buildPresetScene('openwindow', current);
 	assert.deepEqual(a, b, 'deterministic preset');
-	assert.deepEqual(a.world.lighting, { dim: true, background: true, deep: true });
+	assert.deepEqual(a.world.lighting.points, recipe.lighting.points);
 	const prepared = scene.prepareScene(a);
-	assert.deepEqual(prepared.world.lighting, { dim: true, background: true, deep: true });
-});
-
-
-test('all eight lighting combinations validate independently without aliasing', () => {
-	for (let bits = 0; bits < 8; bits++) {
-		const data = { dim: !!(bits & 1), background: !!(bits & 2), deep: !!(bits & 4) };
-		const prepared = lighting.prepareLighting(data);
-		assert.deepEqual(prepared, data);
-		assert.notEqual(prepared, data);
-	}
-	for (const value of [[], true, { deep: 1 }, { background: null }, { dim: {} }]) {
-		assert.throws(() => lighting.prepareLighting(value), /lighting/);
-	}
-});
-
-test('a normalized anchor is deterministic, solid and moves with the carrier', () => {
-	const pix = new Uint8ClampedArray(8 * 8 * 4);
-	pix[(2 * 8 + 6) * 4 + 3] = 255;
-	const anchor = lighting.lightAnchorFor(pix, 8);
-	assert.deepEqual(anchor, [6.5 / 8, 2.5 / 8]);
-	assert.deepEqual(lighting.lightAnchorFor(pix, 8), anchor);
-	assert.equal(lighting.lightAnchorFor(pix, 8, anchor), anchor);
-	const l = { ox: 12, oy: -4, scale: 0.5, lightAnchor: anchor };
-	const source = lighting.carrierSource(l);
-	l.ox += 37;
-	l.scale *= 2;
-	const moved = lighting.carrierSource(l);
-	assert.equal(moved.cx, 49 + noise.SPAN * anchor[0]);
-	assert.equal(moved.radius, source.radius * 2);
+	assert.deepEqual(prepared.world.lighting, { ...fresh(), ...recipe.lighting });
 });
