@@ -13,3 +13,14 @@
 - decisions: reference distance 1 world unit with point-source falloff 1/(d²+r²), radius floored at 0.02; light behind a one-sided sheet never illuminates the front; backlight is a separate thin-sheet transmission term.
 - pitfalls: VM smoke must drive UI through app.world (const globals stay script-scoped) and provide window.addEventListener + ImageData for main.js/panel init.
 - next: gate 2 — direct Surface rendering on CPU and WebGPU (receiver coverage/albedo, segment trace, lit compose) without touching the emission accumulator.
+
+# Lighting.5 Gate 2 — direct Surface
+
+- changed: surface-lighting.js — Surface frame (planes, sources, background/carrier emitters) and CPU reference; front-to-back compose with transmittance early-out. Gate 1 fixes: per-source caster visibility samples the caster at the segment crossing (casterUV) instead of segmentVisibility; specular is integrated as BRDF·cosθ (old energy 1.149 > 1 at metallic, roughness 0.5).
+- changed: renderer-wgpu-surface.js (new) WGSL mirror; renderer-wgpu.js layers in a bounded texture_2d_array with freed-slot reuse, separate Surface pipeline writing only the image target (emission targets cleared, never punched); renderer.js reduced-resolution CPU path (low 1/8, medium 1/4, high 1/2); explicit status note in ui/scene-controls.js via main.js.
+- changed: tests — surface-frame.test.js (7), energy check, webgpu mock Surface contract + slot reuse, boot status; tests/chromium-launch.cjs, tests/surface-browser.cjs (22 GPU/CPU fixtures); experiments/surface-bench.cjs + log-diff.cjs.
+- validation: node --check; full suite 104/104; surface-browser worst rel err 2.8e-4, shadow/covered/opaque-back/dark exactly 0; webgpu-browser, webgpu-motion-browser, projected shadows (DPR 1, 2) pass.
+- perf: SwiftShader 800×600 4 layers × 1 light 767 ms GPU, CPU low 6–12 ms; 1920×1080 6×8 GPU 6.2 s, CPU medium 128 ms. Over the 16.7 ms target only because no hardware adapter exists here.
+- decisions: light scale π; radial emitter peak 4, strength 4R²/6; background light at z=(n+.5)·ds; carrier 2×2 nearest anchors, skips own plane; source sprite core 0.25·radius, occluded by coverage at its depth; Emission stays default; Surface never rewrites materials.
+- pitfalls: `self` reserved in WGSL; full-radius sprites hid specular highlights; mock harness needs Surface globals; sparticuz CJS has no `.default` (projected-shadows-browser.cjs launcher still broken, pre-existing).
+- next: gate 3 — finite-source sampling and soft shadows; split renderer-wgpu.js (726 lines); hardware-adapter benchmark.
