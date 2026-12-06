@@ -1,5 +1,5 @@
 // owns: CPU reference renderer — playground compositing, tile upload, match drawing
-// edit for: drawing, depth fade, shadows, match rendering
+// edit for: drawing, depth fade, shadows, light pools, match rendering
 function createRenderer(canvas) {
 	const ctx = canvas.getContext('2d');
 	const tiles = new Map();
@@ -14,6 +14,10 @@ function createRenderer(canvas) {
 	let backgroundGradient = null, backgroundWidth = 0, backgroundHeight = 0;
 	const carrierScratch = {};
 	const noLighting = { dim: false, background: false, deep: false };
+	const scratchLights = new Array(MAX_LIGHTS + 1).fill(null);
+	const shadowScratch = { dx: 0, dy: 0 };
+	let lightCount = 0;
+	let lightSprite = null, lightSpriteCss = 0, lightSpriteDpr = 0;
 	const upload = (l, entry) => {
 		if (!entry) {
 			const tile = document.createElement('canvas');
@@ -56,15 +60,18 @@ function createRenderer(canvas) {
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	};
 
-	const drawTiled = (pattern, l, width, height, dx, dy, target = ctx) => {
-		const k = (SPAN * l.scale) / TILE;
+	const drawTiledAt = (pattern, ox, oy, period, width, height, target = ctx) => {
+		const k = period / TILE;
 		target.save();
-		target.translate(l.ox + dx, l.oy + dy);
+		target.translate(ox, oy);
 		target.scale(k, k);
 		target.fillStyle = pattern;
-		target.fillRect((-l.ox - dx) / k, (-l.oy - dy) / k, width / k, height / k);
+		target.fillRect(-ox / k, -oy / k, width / k, height / k);
 		target.restore();
 	};
+
+	const drawTiled = (pattern, l, width, height, dx, dy, target = ctx) =>
+		drawTiledAt(pattern, l.ox + dx, l.oy + dy, SPAN * l.scale, width, height, target);
 
 	const drawVignette = (w, h) => {
 		if (!vignette || vw !== w || vh !== h) {
@@ -88,7 +95,9 @@ function createRenderer(canvas) {
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
 		const L = world.lighting || noLighting;
-		const active = L.background || L.deep;
+		lightCount = gatherLights(world, scratchLights);
+		const shadowMode = world.lightShadow ?? 'offset';
+		const active = L.background || L.deep || lightCount > 0;
 		ctx.globalAlpha = 1;
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
@@ -109,6 +118,7 @@ function createRenderer(canvas) {
 				ctx.globalAlpha = world.shadow * l.opacity;
 				drawTiled(e.shadePattern, l, w, h, 7, 11);
 			}
+			if (shadowMode === 'offset' && l.blend === 'normal') drawLightShadows(world, e, l, i, w, h);
 			ctx.globalAlpha = l.opacity;
 			ctx.globalCompositeOperation = BLENDS[l.blend];
 			drawTiled(e.pattern, l, w, h, 0, 0);
@@ -124,7 +134,70 @@ function createRenderer(canvas) {
 			ctx.fillRect(0, 0, w, h);
 			ctx.globalAlpha = 1;
 		}
-		if (active) compositeEmission(world, L, w, h);
+		if (active) compositeEmission(world, L, w, h, shadowMode === 'projected');
+	};
+
+	// One drop shadow per dynamic light: the layer's silhouette swung away from the light.
+	const drawLightShadows = (world, entry, l, i, w, h) => {
+		for (let k = 0; k < lightCount; k++) {
+			const strength = lightShadowVec(world, scratchLights[k], i, w, h, shadowScratch);
+			if (!strength) continue;
+			ctx.globalAlpha = strength * l.opacity;
+			drawTiled(entry.shadePattern, l, w, h, shadowScratch.dx, shadowScratch.dy);
+		}
+	};
+
+	// Warm radial sprite shared by every dynamic light; rebuilt only on size or DPR change.
+	const lightPatch = (w, h) => {
+		const dpr = Math.min(window.devicePixelRatio || 1, 2);
+		const css = Math.max(2, Math.round(0.6 * Math.min(w, h)));
+		if (lightSprite && lightSpriteCss === css && lightSpriteDpr === dpr) return lightSprite;
+		lightSprite = document.createElement('canvas');
+		lightSprite.width = lightSprite.height = Math.round(css * dpr);
+		const c = lightSprite.getContext('2d');
+		const r = lightSprite.width / 2;
+		const g = c.createRadialGradient(r, r, 0, r, r, r);
+		g.addColorStop(0, 'rgba(255, 232, 185, 1)');
+		g.addColorStop(0.45, 'rgba(255, 205, 140, 0.55)');
+		g.addColorStop(1, 'rgba(255, 180, 110, 0)');
+		c.fillStyle = g;
+		c.fillRect(0, 0, lightSprite.width, lightSprite.height);
+		lightSpriteCss = css;
+		lightSpriteDpr = dpr;
+		return lightSprite;
+	};
+
+	// Add one light into E, then optionally punch the silhouettes standing behind it.
+	const insertLightEmission = (light, world, w, h, projected) => {
+		const r = Math.min(w, h) * 0.3;
+		const px = light.x * w;
+		const py = light.y * h;
+		const spr = lightPatch(w, h);
+		emiCtx.globalCompositeOperation = 'lighter';
+		for (let rem = light.i; rem > 0.001; rem -= 1) {
+			emiCtx.globalAlpha = Math.min(1, rem);
+			emiCtx.drawImage(spr, px - r, py - r, r * 2, r * 2);
+		}
+		emiCtx.globalAlpha = 1;
+		emiCtx.globalCompositeOperation = 'source-over';
+		if (!projected) return;
+		for (let i = world.layers.length - 1; i >= 0; i--) {
+			const caster = world.layers[i];
+			if (!caster.visible) continue;
+			const f = lightPunchFactor(world, light, i);
+			if (!f) continue;
+			const entry = tiles.get(caster);
+			if (!entry) continue;
+			emiCtx.globalCompositeOperation = 'destination-out';
+			drawTiledAt(
+				coverageFor(entry, caster.opacity),
+				f * caster.ox + (1 - f) * px,
+				f * caster.oy + (1 - f) * py,
+				f * SPAN * caster.scale,
+				w, h, emiCtx,
+			);
+			emiCtx.globalCompositeOperation = 'source-over';
+		}
 	};
 
 	// Coverage mask whose alpha = tileAlpha * layer opacity, cached per entry/opacity.
@@ -216,7 +289,7 @@ function createRenderer(canvas) {
 	};
 
 	// Keep emission out of the surface fade, shadow, vignette and ambient paths.
-	const compositeEmission = (world, L, w, h) => {
+	const compositeEmission = (world, L, w, h, projected) => {
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
 		if (!emi) { emi = document.createElement('canvas'); emiCtx = emi.getContext('2d'); }
 		if (emi.width !== canvas.width || emi.height !== canvas.height) {
@@ -230,13 +303,23 @@ function createRenderer(canvas) {
 		if (L.background) drawBackgroundEmitter(emiCtx, w, h);
 		const carrier = pickCarrier(world, carrierScratch);
 		const carrierIndex = carrier ? carrier.index : -1;
+		let ptr = 0;
 		for (let i = world.layers.length - 1; i >= 0; i--) {
 			const l = world.layers[i];
 			if (!l.visible) continue;
 			const e = tiles.get(l);
 			if (!e) continue;
+			// Lights enter just before the first layer standing in front of them.
+			while (ptr < lightCount && scratchLights[ptr].z > i + 0.5) {
+				insertLightEmission(scratchLights[ptr], world, w, h, projected);
+				ptr++;
+			}
 			attenuateEmission(emiCtx, e, l, w, h);
 			if (i === carrierIndex && L.deep) addCarrierEmission(emiCtx, e, l, w, h);
+		}
+		while (ptr < lightCount) {
+			insertLightEmission(scratchLights[ptr], world, w, h, projected);
+			ptr++;
 		}
 		ctx.globalCompositeOperation = 'lighter';
 		ctx.drawImage(emi, 0, 0, w, h);
