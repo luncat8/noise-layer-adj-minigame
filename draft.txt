@@ -66,12 +66,18 @@ i expect light come through alpha holes . if this is difficult - then no need be
 
 next:
 improve dynamic light.
-button to turn scene light off. firstly   remove ambient . if already removed - remove existing sources
-btn to add few random light sources across layers.
-btn to toggle cursor-light.
-try do shadows
+- button to turn scene light off. first click remove ambient . if already removed - remove existing sources
+- btn to add few random light sources across layers. off | under all | between 3-4 | 2-3| 1-2 | above all
+- checkbox toggle cursor-light
+- click spawn light at cursor pos
+- wheel or gesture to change Z or cursor-light
+implement shadows from light sources
+
+
+
 
 rim light from sources behind layers
+
 
 rays from sources behind layers
 
