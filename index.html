@@ -3,7 +3,7 @@
 <head>
 <!-- owns: page shell, mount containers and script load order. edit for: load order, static markup.
 file map:
-core: noise · world · match · png · scene · presets.
+core: noise · world · lighting · match · png · scene · presets.
 renderers: text-mask (shared glyph rasterization) · renderer (CPU reference; WebGPU presentation is optional).
 ui/: ui · compass · panel · match-controls · scene-file.
 session/boot: app · main.
@@ -31,6 +31,9 @@ session/boot: app · main.
 		<button id="btn-realign" class="btn" type="button" hidden title="Drop displacement, keep velocity">Re-align</button>
 		<button id="btn-pause" class="btn" type="button" title="Pause or resume animation (Space)" aria-label="Pause animation">Ⅱ</button>
 		<button id="btn-editor" class="btn" type="button" title="Layers, brush, noise generator, scene settings">Editor</button>
+		<button id="btn-lights" class="btn on" type="button" aria-pressed="true" title="Turn the scene light off or on">Lights</button>
+		<button id="btn-addlights" class="btn" type="button" title="Add a few random light sources across the layers">+ lights</button>
+		<button id="btn-cursor" class="btn on" type="button" aria-pressed="true" title="Toggle the cursor light">Cursor</button>
 		<button id="btn-save" class="btn" type="button" title="Save a still PNG containing the editable scene">Save PNG</button>
 		<button id="btn-open" class="btn" type="button" title="Restore a scene PNG, or apply an image to all current playground layers">Open image</button>
 		<input id="png-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
