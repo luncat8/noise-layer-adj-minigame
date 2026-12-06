@@ -100,6 +100,34 @@ app.toggleUi = function (force) {
 	app.syncUi();
 };
 
+app.toggleSceneLight = function (force) {
+	const L = app.world.lighting;
+	L.on = force === undefined ? !L.on : Boolean(force);
+	app.syncLights();
+};
+
+app.toggleCursorLight = function (force) {
+	const L = app.world.lighting;
+	L.cursor = force === undefined ? !L.cursor : Boolean(force);
+	app.syncLights();
+};
+
+app.addLights = function () {
+	const added = addRandomLights(app.world, LIGHT_ADD);
+	app.syncLights();
+	if (!added) app.setStatus("No visible layers to light.");
+};
+
+app.syncLights = function () {
+	const L = app.world && app.world.lighting;
+	if (!L) return;
+	for (const [id, on] of [["btn-lights", L.on], ["btn-cursor", L.cursor]]) {
+		const b = $(id);
+		b.classList.toggle("on", on);
+		b.setAttribute("aria-pressed", String(on));
+	}
+};
+
 app.setMode = function (mode) {
 	app.mode = mode;
 	document.body.dataset.mode = mode;
@@ -119,11 +147,15 @@ app.syncUi = function () {
 	$("match-panel").hidden = !(app.ui && match);
 	$("btn-editor").hidden = match;
 	$("btn-realign").hidden = !match;
+	$("btn-lights").hidden = match;
+	$("btn-addlights").hidden = match;
+	$("btn-cursor").hidden = match;
 	$("btn-new").textContent = match ? "Generate" : "New scene";
 	$("btn-new").title = match ? "New word, seed and hidden target" : "Generate a new scene";
 	$("mode-play").classList.toggle("on", !match);
 	$("mode-match").classList.toggle("on", match);
 	$("scene-name").textContent = match ? "· match" : (app.world ? "· " + app.world.name : "");
+	app.syncLights();
 	if (!app.ui || match) closePanel();
 };
 
