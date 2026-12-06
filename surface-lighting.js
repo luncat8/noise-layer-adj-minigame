@@ -1,5 +1,5 @@
-// owns: receiver-based surface lighting reference math (geometry, segment visibility, BRDF)
-// edit for: falloff, Fresnel/GGX/Smith, diffuse/specular response and world conversion
+// owns: receiver-based surface lighting reference math (geometry, segment visibility, BRDF) and the CPU Surface frame
+// edit for: falloff, Fresnel/GGX/Smith, emitter/source semantics, per-sample Surface shading
 const SURFACE_REFERENCE_DISTANCE = 1;
 const SURFACE_MIN_ROUGHNESS = 0.08;
 const SURFACE_F0_DIELECTRIC = 0.04;
@@ -65,6 +65,8 @@ function casterUV(caster, qx, qy, minDim, out) {
 	return out;
 }
 
+const surfaceUV = { u: 0, v: 0 };
+
 // Visibility through planes strictly between receiver and source; endpoints never occlude.
 function segmentVisibility(receiver, source, casters, minDim, sampleAlpha) {
 	let t = 1;
@@ -73,14 +75,8 @@ function segmentVisibility(receiver, source, casters, minDim, sampleAlpha) {
 		if (!c.visible || !c.opacity) continue;
 		const k = segmentT(receiver.z, source.z, c.z);
 		if (k < 0) continue;
-		const qx = receiver.x + k * (source.x - receiver.x);
-		const qy = receiver.y + k * (source.y - receiver.y);
-		const period = SPAN * c.scale;
-		let u = ((qx * minDim - c.ox) / period) % 1;
-		if (u < 0) u += 1;
-		let v = ((qy * minDim - c.oy) / period) % 1;
-		if (v < 0) v += 1;
-		const cov = sampleAlpha(c, u, v) * c.opacity;
+		casterUV(c, receiver.x + k * (source.x - receiver.x), receiver.y + k * (source.y - receiver.y), minDim, surfaceUV);
+		const cov = sampleAlpha(c, surfaceUV.u, surfaceUV.v) * c.opacity;
 		t *= 1 - (cov < 0 ? 0 : cov > 1 ? 1 : cov);
 		if (t === 0) return 0;
 	}
@@ -135,6 +131,7 @@ function specularBRDF(NdotL, NdotV, NdotH, VdotH, roughness, F0) {
 }
 
 // Straight radiance before coverage premultiply; N = V = (0,0,-1), L is normalized source direction.
+// Specular carries the rendering-equation cosine: DFG / (4 NdotL NdotV) * NdotL with NdotV = 1.
 function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx, ly, lz, incident, out) {
 	const NdotL = -lz;
 	const inv = 1 / Math.max(1e-6, Math.hypot(lx, ly, lz - 1));
@@ -156,7 +153,7 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 		const F0 = SURFACE_F0_DIELECTRIC + (albedo[i] - SURFACE_F0_DIELECTRIC) * m;
 		const f = fresnelSchlick(F0, VdotH);
 		const diffuse = (albedo[i] / Math.PI) * NdotL * incident[i] * (1 - f) * (1 - m);
-		const spec = (d * f * g) / (4 * NdotL) * incident[i];
+		const spec = (d * f * g) / 4 * incident[i];
 		out[i] = diffuse + spec + emissive[i];
 	}
 	return out;
@@ -182,10 +179,232 @@ function premultiplyCoverage(radiance, coverage, out) {
 	return out;
 }
 
+// Intensity 1 at the reference distance, on axis, reflects exactly the albedo: incident = PI * i * falloff.
+const SURFACE_LIGHT_SCALE = Math.PI;
+const SURFACE_EMITTER_PEAK = 4;
+const SURFACE_BACKGROUND_RGB = [1, 0.72, 0.42];
+const SURFACE_BACKGROUND_RADIUS = 0.55;
+const SURFACE_CARRIER_RGB = [1, 0.8, 0.5];
+const SURFACE_CARRIER_RADIUS = 0.35;
+// The visible bulb is a core of the source disk: a full-radius sprite would cover the highlight beneath it.
+const SURFACE_SPRITE_RADIUS = 0.25;
+const SURFACE_CPU_STEP = { low: 8, medium: 4, high: 2 };
+// Remaining transmittance below which deeper receivers cannot change an SDR/HDR pixel.
+const SURFACE_OPAQUE = 1 / 4096;
+const SURFACE_SRGB_LUT = new Float32Array(256);
+for (let i = 0; i < 256; i++) SURFACE_SRGB_LUT[i] = srgbToLinear(i / 255);
+const SURFACE_NO_EMISSION = [0, 0, 0];
+const SURFACE_BACKGROUND_MATERIAL = { roughness: 0.5, metallic: 0, transmission: 0 };
+const surfaceCarrierScratch = {};
+const surfaceP = { x: 0, y: 0, z: 0 };
+const surfaceS = { x: 0, y: 0, z: 0 };
+const surfaceAlbedo = [0, 0, 0];
+const surfaceSum = [0, 0, 0];
+const surfaceIncident = [0, 0, 0];
+const surfaceTmp = [0, 0, 0];
+const surfacePixel = [0, 0, 0];
+
+function radialProfile(d) {
+	const t = d < 0 ? 1 : d > 1 ? 0 : 1 - d;
+	return t * t;
+}
+
+// A t² radial emitter of peak Le and radius R has mean radiance Le / 6, so it acts as a source of strength Le R² / 6.
+function emitterStrength(radius) { return SURFACE_EMITTER_PEAK / 6 * radius * radius; }
+
+// Planes are listed deep to front; unused slots stay invisible so they never cast.
+function createSurfaceFrame() {
+	const planes = [], sources = [];
+	for (let i = 0; i < MAX_LAYERS; i++) {
+		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
+	}
+	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, planeCount: 0, planes, sourceCount: 0, sources };
+}
+
+function texelOffset(u, v) {
+	const tx = Math.min(TILE - 1, (u * TILE) | 0);
+	const ty = Math.min(TILE - 1, (v * TILE) | 0);
+	return (ty * TILE + tx) * 4;
+}
+
+function surfaceAlpha(plane, u, v) { return plane.layer.pix[texelOffset(u, v) + 3] / 255; }
+
+function fillPlane(p, l, i, ds) {
+	const m = l.material;
+	p.layer = l; p.visible = true; p.index = i; p.z = (i + 0.5) * ds;
+	p.ox = l.ox; p.oy = l.oy; p.scale = l.scale; p.period = SPAN * l.scale;
+	p.opacity = l.opacity > 1 ? 1 : l.opacity;
+	p.ax = l.lightAnchor ? l.lightAnchor[0] : 0.5;
+	p.ay = l.lightAnchor ? l.lightAnchor[1] : 0.5;
+	p.roughness = m ? m.roughness : 0.5;
+	p.metallic = m ? m.metallic : 0;
+	p.transmission = m ? m.transmission : 0;
+	const hex = m ? m.emissive : '#000000', strength = m ? m.emissiveStrength : 0;
+	if (p.emissiveHex === hex && p.emissiveStrength === strength) return;
+	hexToLinear(hex, p.emissive);
+	for (let c = 0; c < 3; c++) p.emissive[c] *= strength;
+	p.emissiveHex = hex; p.emissiveStrength = strength;
+}
+
+// Lights must arrive deep-first (gatherLights order) so sprites enter the compose at their depth.
+function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
+	const L = world.lighting;
+	const n = world.layers.length;
+	const m = w < h ? w : h;
+	const ds = L.depthScale ?? 1;
+	frame.w = w; frame.h = h; frame.minDim = m; frame.depthScale = ds; frame.ambient = L.ambient ?? 0;
+	if (frame.bgHex !== world.bg) { hexToLinear(world.bg, frame.bg); frame.bgHex = world.bg; }
+	frame.background = Boolean(L.background);
+	frame.bgX = w / 2 / m; frame.bgY = h / 2 / m; frame.bgZ = (n + 0.5) * ds;
+	const carrier = L.deep ? pickCarrier(world, surfaceCarrierScratch) : null;
+	frame.carrier = -1;
+	let k = 0;
+	for (let i = n - 1; i >= 0; i--) {
+		const l = world.layers[i];
+		if (!l.visible || !(l.opacity > 0)) continue;
+		const p = frame.planes[k];
+		fillPlane(p, l, i, ds);
+		if (carrier && carrier.index === i) {
+			frame.carrier = k;
+			frame.carrierCov = l.pix[texelOffset(p.ax, p.ay) + 3] / 255 * p.opacity;
+		}
+		k++;
+	}
+	frame.planeCount = k;
+	for (; k < frame.planes.length; k++) { frame.planes[k].visible = false; frame.planes[k].layer = null; }
+	frame.sourceCount = lightCount;
+	for (let s = 0; s < lightCount; s++) {
+		const light = lights[s], src = frame.sources[s];
+		const c = light.color || DEFAULT_LIGHT_COLOR;
+		sourceWorld(light, w, h, ds, n, src);
+		src.radius = light.radius ?? DEFAULT_LIGHT_RADIUS;
+		src.rgb[0] = c[0] * light.i; src.rgb[1] = c[1] * light.i; src.rgb[2] = c[2] * light.i;
+	}
+	return frame;
+}
+
+// One source at the current receiver surfaceP; a back source only reaches two-sided sheets.
+function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out) {
+	const P = surfaceP;
+	const dx = sx - P.x, dy = sy - P.y, dz = sz - P.z;
+	const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+	const inv = 1 / Math.max(dist, 1e-6);
+	if (dz >= 0 && !(mat.transmission > 0)) return;
+	surfaceS.x = sx; surfaceS.y = sy; surfaceS.z = sz;
+	const k = SURFACE_LIGHT_SCALE * distanceFalloff(dist, radius) * segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha);
+	if (k <= 0) return;
+	surfaceIncident[0] = r * k; surfaceIncident[1] = g * k; surfaceIncident[2] = b * k;
+	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp);
+	out[0] += surfaceTmp[0]; out[1] += surfaceTmp[1]; out[2] += surfaceTmp[2];
+}
+
+// The carrier is a coverage-masked area source sampled at the 2x2 nearest tile anchors; it never lights itself.
+function shadeCarrier(frame, albedo, mat, out) {
+	const pl = frame.planes[frame.carrier];
+	const m = frame.minDim, period = pl.period;
+	const bx = Math.floor((surfaceP.x * m - pl.ox) / period - pl.ax);
+	const by = Math.floor((surfaceP.y * m - pl.oy) / period - pl.ay);
+	const re = SURFACE_CARRIER_RADIUS * period / m;
+	const k = emitterStrength(re) * frame.carrierCov;
+	const rgb = SURFACE_CARRIER_RGB;
+	for (let j = 0; j < 4; j++) {
+		const ax = (pl.ox + (bx + (j & 1) + pl.ax) * period) / m;
+		const ay = (pl.oy + (by + (j >> 1) + pl.ay) * period) / m;
+		shadeSource(frame, ax, ay, pl.z, re, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out);
+	}
+}
+
+function surfaceLightSum(frame, albedo, mat, self, out) {
+	out[0] = out[1] = out[2] = 0;
+	for (let s = 0; s < frame.sourceCount; s++) {
+		const src = frame.sources[s];
+		shadeSource(frame, src.x, src.y, src.z, src.radius, src.rgb[0], src.rgb[1], src.rgb[2], albedo, mat, out);
+	}
+	if (frame.background) {
+		const k = emitterStrength(SURFACE_BACKGROUND_RADIUS), rgb = SURFACE_BACKGROUND_RGB;
+		shadeSource(frame, frame.bgX, frame.bgY, frame.bgZ, SURFACE_BACKGROUND_RADIUS, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out);
+	}
+	if (frame.carrier >= 0 && frame.carrier !== self) shadeCarrier(frame, albedo, mat, out);
+	return out;
+}
+
+function addSprite(src, t, out) {
+	const r = (src.radius < SURFACE_MIN_RADIUS ? SURFACE_MIN_RADIUS : src.radius) * SURFACE_SPRITE_RADIUS;
+	const k = t * SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(surfaceP.x - src.x, surfaceP.y - src.y) / r);
+	out[0] += src.rgb[0] * k; out[1] += src.rgb[1] * k; out[2] += src.rgb[2] * k;
+}
+
+function carrierGlow(pl, x, y) {
+	let u = (x - pl.ox) / pl.period - pl.ax + 0.5;
+	let v = (y - pl.oy) / pl.period - pl.ay + 0.5;
+	u -= Math.floor(u) + 0.5;
+	v -= Math.floor(v) + 0.5;
+	return SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(u, v) / SURFACE_CARRIER_RADIUS);
+}
+
+// Linear straight albedo from the nearest texel; returns geometric coverage alpha * opacity.
+function sampleAlbedo(pl, x, y, out) {
+	let u = ((x - pl.ox) / pl.period) % 1;
+	if (u < 0) u += 1;
+	let v = ((y - pl.oy) / pl.period) % 1;
+	if (v < 0) v += 1;
+	const pix = pl.layer.pix, o = texelOffset(u, v);
+	out[0] = SURFACE_SRGB_LUT[pix[o]]; out[1] = SURFACE_SRGB_LUT[pix[o + 1]]; out[2] = SURFACE_SRGB_LUT[pix[o + 2]];
+	return pix[o + 3] / 255 * pl.opacity;
+}
+
+// CPU reference for one CSS-pixel sample: lit receivers composed front to back by coverage, so
+// receivers under opaque texels are never shaded; sprites enter at their depth, the background last.
+function shadeSurfaceSample(frame, x, y, out) {
+	const P = surfaceP, amb = frame.ambient;
+	P.x = x / frame.minDim; P.y = y / frame.minDim;
+	out[0] = out[1] = out[2] = 0;
+	let t = 1, s = frame.sourceCount - 1;
+	for (let k = frame.planeCount - 1; k >= 0 && t > SURFACE_OPAQUE; k--) {
+		const pl = frame.planes[k];
+		for (; s >= 0 && frame.sources[s].z <= pl.z; s--) addSprite(frame.sources[s], t, out);
+		const cov = sampleAlbedo(pl, x, y, surfaceAlbedo);
+		if (cov <= 0) continue;
+		P.z = pl.z;
+		surfaceLightSum(frame, surfaceAlbedo, pl, k, surfaceSum);
+		const cg = k === frame.carrier ? carrierGlow(pl, x, y) : 0;
+		const w = t * cov;
+		for (let c = 0; c < 3; c++) out[c] += (surfaceAlbedo[c] * amb + pl.emissive[c] + SURFACE_CARRIER_RGB[c] * cg + surfaceSum[c]) * w;
+		t *= 1 - cov;
+	}
+	if (t <= SURFACE_OPAQUE) return out;
+	for (; s >= 0; s--) addSprite(frame.sources[s], t, out);
+	P.z = frame.bgZ;
+	surfaceLightSum(frame, frame.bg, SURFACE_BACKGROUND_MATERIAL, -1, surfaceSum);
+	const glow = frame.background ? SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(P.x - frame.bgX, P.y - frame.bgY) / SURFACE_BACKGROUND_RADIUS) : 0;
+	for (let c = 0; c < 3; c++) out[c] += (frame.bg[c] * amb + surfaceSum[c] + SURFACE_BACKGROUND_RGB[c] * glow) * t;
+	return out;
+}
+
+// Reduced-resolution CPU image: one sample per step x step CSS cell, SDR shoulder then sRGB bytes.
+function shadeSurfaceImage(frame, sw, sh, step, bytes) {
+	const px = surfacePixel;
+	for (let cy = 0; cy < sh; cy++) for (let cx = 0; cx < sw; cx++) {
+		shadeSurfaceSample(frame, (cx + 0.5) * step, (cy + 0.5) * step, px);
+		const peak = Math.max(px[0], px[1], px[2]);
+		const k = 1 / Math.sqrt(1 + peak * peak);
+		const o = (cy * sw + cx) * 4;
+		bytes[o] = linearToSrgb(px[0] * k) * 255;
+		bytes[o + 1] = linearToSrgb(px[1] * k) * 255;
+		bytes[o + 2] = linearToSrgb(px[2] * k) * 255;
+		bytes[o + 3] = 255;
+	}
+	return bytes;
+}
+
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,
 	srgbToLinear, linearToSrgb, hexToLinear, fresnelSchlick, ggxDistribution, smithG1, smithG,
-	specularBRDF, surfaceRadiance, ambientTerm, coverageOf, premultiplyCoverage
+	specularBRDF, surfaceRadiance, ambientTerm, coverageOf, premultiplyCoverage,
+	SURFACE_LIGHT_SCALE, SURFACE_EMITTER_PEAK, SURFACE_BACKGROUND_RGB, SURFACE_BACKGROUND_RADIUS,
+	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_OPAQUE, radialProfile, emitterStrength,
+	createSurfaceFrame, buildSurfaceFrame, shadeSurfaceSample, shadeSurfaceImage
 };
