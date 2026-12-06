@@ -41,21 +41,27 @@ function makeRange(o) {
 	return input;
 }
 
+function setPickOptions(pick, options) {
+	pick.select.innerHTML = "";
+	for (const opt of options) {
+		const item = document.createElement("option");
+		item.value = typeof opt === "object" ? opt.value : opt;
+		item.textContent = typeof opt === "object" ? opt.label : opt;
+		pick.select.append(item);
+	}
+}
+
 function makePick(o) {
 	const wrap = elt("label", "row");
 	wrap.append(elt("span", "row-label", o.label));
 	const select = document.createElement("select");
 	select.className = "pick";
-	for (const opt of o.options) {
-		const item = document.createElement("option");
-		item.value = typeof opt === "object" ? opt.value : opt;
-		item.textContent = typeof opt === "object" ? opt.label : opt;
-		select.append(item);
-	}
+	const pick = { el: wrap, select };
+	setPickOptions(pick, o.options);
 	select.value = o.value;
 	select.addEventListener("change", () => o.onChange(select.value));
 	wrap.append(select);
-	return { el: wrap, select };
+	return pick;
 }
 
 function makeSeg(o) {
@@ -120,4 +126,4 @@ function makeGroup(title) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { elt, makeSlider, makeRange, makePick, makeSeg, makeSwatch, makeBtn, makeCheck, makeGroup };
+	module.exports = { elt, makeSlider, makeRange, makePick, setPickOptions, makeSeg, makeSwatch, makeBtn, makeCheck, makeGroup };
