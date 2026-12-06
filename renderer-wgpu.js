@@ -5,6 +5,7 @@ const wgpuShader = `
 struct Settings { exposure: f32, headroom: f32, matchMode: f32, extended: f32, vw: f32, vh: f32, pad0: f32, pad1: f32 };
 struct ComposeU { blend: f32, opacity: f32, ox: f32, oy: f32, period: f32, shadow: f32, fade: f32, lod: f32, bgR: f32, bgG: f32, bgB: f32, pad: f32 };
 struct MipU { lod: f32, size: f32, pad0: f32, pad1: f32 };
+struct MatchU { lx: f32, ly: f32, ux: f32, uy: f32, dpr: f32, size: f32, pad0: f32, pad1: f32 };
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> settings: Settings;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -17,21 +18,21 @@ fn decode(v: vec3f) -> vec3f {
 fn encode(v: vec3f) -> vec3f {
 	return select(1.055 * pow(v, vec3f(1.0 / 2.4)) - vec3f(0.055), v * 12.92, v <= vec3f(0.0031308));
 }
-@fragment fn linearize(@builtin(position) p: vec4f) -> @location(0) vec4f {
-	return vec4f(decode(textureLoad(image, vec2i(p.xy), 0).rgb), 1);
-}
 @fragment fn present(@builtin(position) p: vec4f) -> @location(0) vec4f {
 	var c = textureLoad(image, vec2i(p.xy), 0).rgb;
-	if (settings.matchMode < 0.5) {
-		// Vignette once after composition: transparent to 0.3 black at the frame edges.
-		let half = vec2f(settings.vw * 0.5, settings.vh * 0.5);
-		let r = distance(p.xy, half) / distance(vec2f(0.0), half);
-		c *= 1.0 - clamp((r - 0.3) / 0.6, 0.0, 1.0) * 0.3;
-		c = max(c * exp2(settings.exposure), vec3f(0));
-		let peak = max(c.r, max(c.g, c.b));
-		let h = select(1.0, settings.headroom, settings.extended == 1.0);
-		c *= inverseSqrt(1.0 + (peak / h) * (peak / h));
+	if (settings.matchMode > 0.5) {
+		// Match holds encoded bytes: SDR writes them as-is, extended decodes once.
+		if (settings.extended > 0.5) { c = decode(c); }
+		return vec4f(c, 1);
 	}
+	// Vignette once after composition: transparent to 0.3 black at the frame edges.
+	let halfSize = vec2f(settings.vw * 0.5, settings.vh * 0.5);
+	let r = distance(p.xy, halfSize) / distance(vec2f(0.0), halfSize);
+	c *= 1.0 - clamp((r - 0.3) / 0.6, 0.0, 1.0) * 0.3;
+	c = max(c * exp2(settings.exposure), vec3f(0));
+	let peak = max(c.r, max(c.g, c.b));
+	let h = select(1.0, settings.headroom, settings.extended == 1.0);
+	c *= inverseSqrt(1.0 + (peak / h) * (peak / h));
 	if (settings.extended < 0.5) { c = encode(c); }
 	return vec4f(c, 1);
 }
@@ -41,29 +42,29 @@ fn encode(v: vec3f) -> vec3f {
 	let c = textureLoad(src, vec2i(p.xy), 0);
 	return vec4f(c.rgb * c.a, c.a);
 }
-@group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var<uniform> mip: MipU;
+@group(0) @binding(1) var sampMip: sampler;
+@group(0) @binding(2) var<uniform> mipU: MipU;
 @fragment fn mip(@builtin(position) p: vec4f) -> @location(0) vec4f {
 	// 2x2 box average from the parent mip level in linear premultiplied space.
-	let s = vec2f(mip.size);
-	let uv = (p.xy + vec2f(0.5)) / s;
+	// p.xy is the pixel center, so p/s is already the parent texel pair midpoint.
+	let s = vec2f(mipU.size);
+	let uv = p.xy / s;
 	let t = vec2f(0.25 / s.x, 0.25 / s.y);
-	let a = textureSampleLevel(src, samp, uv + vec2f(-t.x, -t.y), mip.lod);
-	let b = textureSampleLevel(src, samp, uv + vec2f(t.x, -t.y), mip.lod);
-	let c = textureSampleLevel(src, samp, uv + vec2f(-t.x, t.y), mip.lod);
-	let d = textureSampleLevel(src, samp, uv + vec2f(t.x, t.y), mip.lod);
+	let a = textureSampleLevel(src, sampMip, uv + vec2f(-t.x, -t.y), mipU.lod);
+	let b = textureSampleLevel(src, sampMip, uv + vec2f(t.x, -t.y), mipU.lod);
+	let c = textureSampleLevel(src, sampMip, uv + vec2f(-t.x, t.y), mipU.lod);
+	let d = textureSampleLevel(src, sampMip, uv + vec2f(t.x, t.y), mipU.lod);
 	return (a + b + c + d) * 0.25;
 }
 @group(0) @binding(0) var prev: texture_2d<f32>;
 @group(0) @binding(1) var layer: texture_2d<f32>;
-@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(2) var sampLayer: sampler;
 @group(0) @binding(3) var<uniform> u: ComposeU;
 @fragment fn compose(@builtin(position) p: vec4f) -> @location(0) vec4f {
 	var dst = textureLoad(prev, vec2i(p.xy), 0).rgb;
 	if (u.fade > 0.0) { dst = mix(dst, vec3f(u.bgR, u.bgG, u.bgB), u.fade); }
 	let uv = (p.xy - vec2f(u.ox, u.oy)) / u.period;
-	let s = textureSampleLevel(layer, samp, uv, u.lod);
+	let s = textureSampleLevel(layer, sampLayer, uv, u.lod);
 	if (u.blend > 2.5) {
 		// Shadow silhouette: black shaped by the layer alpha, offset on screen.
 		let sa = s.a * u.shadow * u.opacity;
@@ -76,6 +77,17 @@ fn encode(v: vec3f) -> vec3f {
 	else if (u.blend < 1.5) { out = dst + prem; }
 	else { out = dst + prem * (1.0 - clamp(dst, vec3f(0.0), vec3f(1.0))); }
 	return vec4f(out, 1.0);
+}
+@group(0) @binding(0) var lowerT: texture_2d<f32>;
+@group(0) @binding(1) var upperT: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> matchU: MatchU;
+@fragment fn matchPass(@builtin(position) p: vec4f) -> @location(0) vec4f {
+	// Encoded-space 50% average: cancellation needs raw bytes, never linear light.
+	let span = matchU.size * matchU.dpr;
+	let l = textureSampleLevel(lowerT, sampLayer, (p.xy - vec2f(matchU.lx, matchU.ly) * matchU.dpr) / span, 0.0).r;
+	let up = textureSampleLevel(upperT, sampLayer, (p.xy - vec2f(matchU.ux, matchU.uy) * matchU.dpr) / span, 0.0).r;
+	let m = 0.5 * (l + up);
+	return vec4f(m, m, m, 1);
 }
 `;
 
@@ -110,44 +122,49 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	const TILE = typeof globalThis.TILE !== 'undefined' ? globalThis.TILE : 1024;
 	const SPAN = typeof globalThis.SPAN !== 'undefined' ? globalThis.SPAN : 512;
 	const MIP_LEVELS = Math.log2(TILE) + 1;
-	let device, context, cpu, media;
+	let device, context, media;
 	let disposed = false;
 	let lost = false;
 	let mediaChange;
-	let targets = [], targetViews = [], bridgeUpload = null, bridgeView = null, bridgeScene = null, bridgeView2 = null;
-	let readback = null, readbackView = null, readbackBuffer = null;
-	let layerStage = null, layerStageView = null, uploadBuffer = null;
+	let targets = [], targetViews = [], readback = null, readbackView = null, readbackBuffer = null;
+	let layerStage = null, layerStageView = null;
 	let mipStage = null;
-	let settingsBuffer = null, composeBuffer = null, mipBuffer = null;
+	let settingsBuffer = null, composeBuffer = null, mipBuffer = null, matchBuffer = null;
 	let samplers = null, uploadGroup = null;
-	let presentGroups = null, bridgePresentGroup = null, linearGroup = null;
+	let presentGroups = null;
 	let width = 0, height = 0;
 	let lastMatch = false;
-	let lastSceneView = null;
+	let sceneIndex = 0;
+	let matchLower = null, matchUpper = null, matchLowerView = null, matchUpperView = null;
+	let matchSize = 0, matchGroup = null;
 	const layers = new Map();
 	const settings = new Float32Array(8);
+	const snapSettings = new Float32Array(8);
 	const composeU = new Float32Array(12);
-	const mipArray = new Float32Array(MIP_LEVELS * 4);
+	const matchU = new Float32Array(8);
+	const bgLinear = new Float32Array(3);
+	const mipArray = new Float32Array(MIP_LEVELS * 64);
 	for (let lvl = 1; lvl < MIP_LEVELS; lvl++) {
-		mipArray[lvl * 4] = lvl - 1;
-		mipArray[lvl * 4 + 1] = TILE >> lvl;
+		mipArray[lvl * 64] = lvl - 1;
+		mipArray[lvl * 64 + 1] = TILE >> lvl;
 	}
 	const dispose = () => {
 		if (disposed) return;
 		disposed = true;
 		if (media && mediaChange && media.removeEventListener) media.removeEventListener('change', mediaChange);
-		if (cpu) cpu.dispose();
+		targets.forEach((t) => t.destroy());
+		targets = [];
 		layers.forEach((e) => e.texture.destroy());
 		layers.clear();
+		if (matchLower) matchLower.destroy();
+		if (matchUpper) matchUpper.destroy();
 		if (readbackBuffer) readbackBuffer.destroy();
 		if (readback) readback.destroy();
-		if (bridgeUpload) bridgeUpload.destroy();
-		if (bridgeScene) bridgeScene.destroy();
 		if (layerStage) layerStage.destroy();
 		if (mipStage) mipStage.destroy();
-		if (uploadBuffer) uploadBuffer.destroy();
 		if (composeBuffer) composeBuffer.destroy();
 		if (mipBuffer) mipBuffer.destroy();
+		if (matchBuffer) matchBuffer.destroy();
 		if (settingsBuffer) settingsBuffer.destroy();
 		if (context && context.unconfigure) context.unconfigure();
 		if (device) device.destroy();
@@ -199,39 +216,30 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				primitive: { topology: 'triangle-list' },
 			});
 			return {
-				linearize: await build('linearize', 'rgba16float'),
 				present: await build('present', format),
 				upload: await build('upload', 'rgba16float'),
 				mip: await build('mip', 'rgba16float'),
 				compose: await build('compose', 'rgba16float'),
+				match: await build('matchPass', 'rgba16float'),
 			};
 		});
 		await scoped(() => {
 			settingsBuffer = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 			composeBuffer = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-			mipBuffer = device.createBuffer({ size: MIP_LEVELS * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+			// 256-byte stride: uniform offsets must honor minUniformBufferOffsetAlignment.
+			mipBuffer = device.createBuffer({ size: MIP_LEVELS * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 			device.queue.writeBuffer(mipBuffer, 0, mipArray);
-			uploadBuffer = device.createBuffer({ size: TILE * TILE * 4, usage: GPUBufferUsage.COPY_DST });
+			matchBuffer = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 			layerStage = device.createTexture({ size: [TILE, TILE], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
 			layerStageView = layerStage.createView();
 			// Staging render target for mip generation: WebGPU forbids sampling a
 			// texture while rendering into the same texture (feedback loop).
-			// mipStage has its own mip chain; each level is rendered here then
-			// copied to the layer texture at the same mip level.
 			mipStage = device.createTexture({ size: [TILE, TILE], format: 'rgba16float', mipLevelCount: MIP_LEVELS, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
 			const layerSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 			const mipSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
 			samplers = { layer: layerSampler, mip: mipSampler };
 			uploadGroup = device.createBindGroup({ layout: pipelines.upload.getBindGroupLayout(0), entries: [{ binding: 0, resource: layerStageView }] });
 		});
-		const staging = document.createElement('canvas');
-		const proxy = {
-			get clientWidth() { return canvas.clientWidth; }, get clientHeight() { return canvas.clientHeight; },
-			get width() { return staging.width; }, set width(v) { staging.width = v; },
-			get height() { return staging.height; }, set height(v) { staging.height = v; },
-			getContext: (...args) => staging.getContext(...args),
-		};
-		cpu = createRenderer(proxy);
 		media = typeof window.matchMedia === 'function' ? window.matchMedia('(dynamic-range: high)') : null;
 		const override = Number(options.headroom);
 		const hasOverride = options.headroom !== undefined && Number.isFinite(override);
@@ -244,11 +252,6 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		settings[0] = Number.isFinite(options.exposure) ? Math.max(-16, Math.min(16, options.exposure)) : 0;
 		settings[1] = headroom;
 		settings[3] = extended ? 1 : format.endsWith('-srgb') ? 2 : 0;
-		const copySource = { source: staging };
-		const copyTarget = { texture: null };
-		const copySize = [0, 0];
-		const attachment = { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] };
-		const passDescriptor = { colorAttachments: [attachment] };
 		const makeTexture = (w, h, texFormat, usage) => device.createTexture({ size: [w, h], format: texFormat, usage });
 		const resize = () => {
 			const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -265,32 +268,20 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING),
 			];
 			targetViews = [targets[0].createView(), targets[1].createView()];
-			if (bridgeUpload) bridgeUpload.destroy();
-			bridgeUpload = makeTexture(pw, ph, 'rgba8unorm', GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT);
-			bridgeView = bridgeUpload.createView();
-			copyTarget.texture = bridgeUpload;
-			if (bridgeScene) bridgeScene.destroy();
-			bridgeScene = makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
-			bridgeView2 = bridgeScene.createView();
 			if (readback) readback.destroy();
 			readback = makeTexture(pw, ph, 'rgba8unorm', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC);
 			readbackView = readback.createView();
 			if (readbackBuffer) readbackBuffer.destroy();
 			const rowBytes = Math.ceil(pw * 4 / 256) * 256;
 			readbackBuffer = device.createBuffer({ size: rowBytes * ph, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-			copySize[0] = pw; copySize[1] = ph;
 			settings[4] = pw;
 			settings[5] = ph;
 			rebuildGroups();
 		};
-			const makePresentGroup = (view) => device.createBindGroup({
-				layout: pipelines.present.getBindGroupLayout(0),
-				entries: [{ binding: 0, resource: view }, { binding: 1, resource: { buffer: settingsBuffer } }],
-			});
-			const makeSnapshotGroup = () => device.createBindGroup({
-				layout: pipelines.present.getBindGroupLayout(0),
-				entries: [{ binding: 0, resource: lastSceneView || targetViews[0] }, { binding: 1, resource: { buffer: settingsBuffer } }],
-			});
+		const makePresentGroup = (view) => device.createBindGroup({
+			layout: pipelines.present.getBindGroupLayout(0),
+			entries: [{ binding: 0, resource: view }, { binding: 1, resource: { buffer: settingsBuffer } }],
+		});
 		const makeComposeGroup = (prevView, layerView) => device.createBindGroup({
 			layout: pipelines.compose.getBindGroupLayout(0),
 			entries: [
@@ -303,31 +294,30 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		};
 		const rebuildGroups = () => {
 			presentGroups = [makePresentGroup(targetViews[0]), makePresentGroup(targetViews[1])];
-			bridgePresentGroup = makePresentGroup(bridgeView2);
-			linearGroup = device.createBindGroup({ layout: pipelines.linearize.getBindGroupLayout(0), entries: [{ binding: 0, resource: bridgeView }] });
 			layers.forEach(rebuildLayerGroups);
 		};
 		const mipLod = (scale, dpr) => {
 			const t = TILE / (SPAN * scale * dpr);
 			return Math.min(MIP_LEVELS - 1, Math.max(0, Math.floor(Math.log2(t))));
 		};
-		const hexLinear = (h) => {
+		const hexLinear = (h, out) => {
 			const n = parseInt(h.slice(1), 16) || 0;
-			return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
-				v /= 255;
-				return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-			});
+			out[0] = (n >> 16) & 255;
+			out[1] = (n >> 8) & 255;
+			out[2] = n & 255;
+			for (let i = 0; i < 3; i++) {
+				const v = out[i] / 255;
+				out[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+			}
+			return out;
 		};
-		// One layer upload: encoded sRGB bytes -> linear premultiplied float level 0,
-		// then explicit mip levels averaged down in linear premultiplied space.
-		// Mip generation renders into mipStage (a separate texture) and copies each
-		// level to the layer texture — WebGPU forbids sampling a texture while
-		// rendering into the same texture (feedback loop).
+		// Level 0 decodes sRGB to premultiplied linear; mips box-average in that
+		// space through mipStage because writing a texture while sampling it is a feedback loop.
 		const uploadLayer = (l) => {
 			let entry = layers.get(l);
 			if (!entry) {
 				entry = {
-					texture: device.createTexture({ size: [TILE, TILE], format: 'rgba16float', mipLevelCount: MIP_LEVELS, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }),
+					texture: device.createTexture({ size: [TILE, TILE], format: 'rgba16float', mipLevelCount: MIP_LEVELS, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }),
 					view: null, groups: null, mipGroups: [],
 				};
 				entry.view = entry.texture.createView();
@@ -336,38 +326,37 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 						layout: pipelines.mip.getBindGroupLayout(0),
 						entries: [
 							{ binding: 0, resource: entry.view }, { binding: 1, resource: samplers.mip },
-							{ binding: 2, resource: { buffer: mipBuffer, offset: lvl * 16, size: 16 } },
+							{ binding: 2, resource: { buffer: mipBuffer, offset: lvl * 256, size: 16 } },
 						],
 					}));
 				}
 				layers.set(l, entry);
 			}
-			device.queue.writeBuffer(uploadBuffer, 0, l.pix);
-			device.queue.copyBufferToTexture({ buffer: uploadBuffer, offset: 0, bytesPerRow: TILE * 4, rowsPerImage: TILE }, { texture: layerStage, origin: { x: 0, y: 0, z: 0 } }, { size: { width: TILE, height: TILE, depthOrArrayLayers: 1 } });
+			// writeTexture has no row-alignment requirement, unlike copyBufferToTexture.
+			device.queue.writeTexture({ texture: layerStage, origin: { x: 0, y: 0, z: 0 } }, l.pix, { bytesPerRow: TILE * 4, rowsPerImage: TILE }, { width: TILE, height: TILE, depthOrArrayLayers: 1 });
+			// One encoder keeps decode and every mip level in submission order.
+			const encoder = device.createCommandEncoder();
 			// Level 0: upload shader decodes sRGB from layerStage into mipStage level 0.
 			{
-				const encoder = device.createCommandEncoder();
 				const pass = encoder.beginRenderPass({ colorAttachments: [{ view: mipStage.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
 				pass.setPipeline(pipelines.upload);
 				pass.setBindGroup(0, uploadGroup);
 				pass.draw(3);
 				pass.end();
-				device.queue.submit([encoder.finish()]);
 			}
-			device.queue.copyTextureToTexture({ texture: mipStage, origin: { x: 0, y: 0, z: 0 } }, { texture: entry.texture, origin: { x: 0, y: 0, z: 0 } }, { size: { width: TILE, height: TILE, depthOrArrayLayers: 1 }, mipLevel: 0 });
+			encoder.copyTextureToTexture({ texture: mipStage, mipLevel: 0, origin: { x: 0, y: 0, z: 0 } }, { texture: entry.texture, mipLevel: 0, origin: { x: 0, y: 0, z: 0 } }, { width: TILE, height: TILE, depthOrArrayLayers: 1 });
 			// Mip levels 1..N-1: render into mipStage level N (sampling layer level
 			// N-1), then copy to the layer texture level N.
 			for (let lvl = 1; lvl < MIP_LEVELS; lvl++) {
-				const encoder = device.createCommandEncoder();
 				const pass = encoder.beginRenderPass({ colorAttachments: [{ view: mipStage.createView({ baseMipLevel: lvl, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
 				pass.setPipeline(pipelines.mip);
 				pass.setBindGroup(0, entry.mipGroups[lvl - 1]);
 				pass.draw(3);
 				pass.end();
-				device.queue.submit([encoder.finish()]);
 				const ms = TILE >> lvl;
-				device.queue.copyTextureToTexture({ texture: mipStage, origin: { x: 0, y: 0, z: 0 } }, { texture: entry.texture, origin: { x: 0, y: 0, z: 0 } }, { size: { width: ms, height: ms, depthOrArrayLayers: 1 }, mipLevel: lvl });
+				encoder.copyTextureToTexture({ texture: mipStage, mipLevel: lvl, origin: { x: 0, y: 0, z: 0 } }, { texture: entry.texture, mipLevel: lvl, origin: { x: 0, y: 0, z: 0 } }, { width: ms, height: ms, depthOrArrayLayers: 1 });
 			}
+			device.queue.submit([encoder.finish()]);
 			rebuildLayerGroups(entry);
 			l.dirty = false;
 		};
@@ -402,6 +391,37 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			pass.draw(3);
 			pass.end();
 		};
+		// Match greyscale as r8unorm: no sRGB conversion, bytes stay encoded.
+		const uploadMatch = (size, lower, upper) => {
+			if (!matchLower || matchSize !== size) {
+				if (matchLower) {
+					matchLower.destroy();
+					matchUpper.destroy();
+				}
+				matchSize = size;
+				const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
+				matchLower = device.createTexture({ size: [size, size], format: 'r8unorm', usage });
+				matchUpper = device.createTexture({ size: [size, size], format: 'r8unorm', usage });
+				matchLowerView = matchLower.createView();
+				matchUpperView = matchUpper.createView();
+				matchGroup = device.createBindGroup({
+					layout: pipelines.match.getBindGroupLayout(0),
+					entries: [
+						{ binding: 0, resource: matchLowerView }, { binding: 1, resource: matchUpperView },
+						{ binding: 2, resource: samplers.layer }, { binding: 3, resource: { buffer: matchBuffer } },
+					],
+				});
+			}
+			const write = (bytes, texture) => device.queue.writeTexture({ texture, origin: { x: 0, y: 0, z: 0 } }, bytes, { bytesPerRow: size, rowsPerImage: size }, { width: size, height: size, depthOrArrayLayers: 1 });
+			write(lower, matchLower);
+			write(upper, matchUpper);
+		};
+		const refreshMatch = () => {
+			if (disposed || lost) return;
+			const s = typeof matchScene !== 'undefined' ? matchScene : null;
+			if (!s || !s.generated || !s.lower || !s.upper) return;
+			uploadMatch(s.size, s.lower, s.upper);
+		};
 		// Playground composition on GPU: ping-pong targets, one compose draw per
 		// visible layer (shadow first for normal layers), then one present draw.
 		const render = (world) => {
@@ -418,7 +438,8 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			for (const l of wlayers) {
 				if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
 			}
-			const bg = hexLinear(world.bg || '#000000');
+			const bg = hexLinear(world.bg || '#000000', bgLinear);
+			const dpr = Math.min(window.devicePixelRatio || 1, 2);
 			const encoder = device.createCommandEncoder();
 			{
 				const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targetViews[0], loadOp: 'clear', storeOp: 'store', clearValue: [bg[0], bg[1], bg[2], 1] }] });
@@ -431,7 +452,6 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				if (!l.visible) continue;
 				const entry = layers.get(l);
 				const fade = drawn > 0 ? (world.fade || 0) : 0;
-				const dpr = Math.min(window.devicePixelRatio || 1, 2);
 				if (l.blend === 'normal' && (world.shadow || 0) > 0) {
 					// CPU order: fade once, then shadow, then blend. Shadow pass
 					// carries the fade; the blend pass sees the already-faded scene.
@@ -448,36 +468,43 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				}
 				drawn++;
 			}
-			lastSceneView = targetViews[read];
+			sceneIndex = read;
 			presentPass(encoder, presentGroups[read], false);
 			device.queue.submit([encoder.finish()]);
 		};
-		// Match stays on the CPU bridge until stage 2: bridge draws encoded bytes to
-		// staging, linearize decodes once, present writes the match without exposure.
+		// Encoded-space match composed on the GPU, presented without exposure,
+		// vignette or shoulder — the correlation path is independent of the playground.
 		const renderMatch = (s) => {
 			if (disposed || lost) return;
 			resize();
+			if (!matchLower) refreshMatch();
+			if (!matchLower) return;
 			lastMatch = true;
-			cpu.renderMatch(s);
-			device.queue.copyExternalImageToTexture(copySource, copyTarget, copySize);
+			matchU[0] = s.lx;
+			matchU[1] = s.ly;
+			matchU[2] = s.ux;
+			matchU[3] = s.uy;
+			matchU[4] = Math.min(window.devicePixelRatio || 1, 2);
+			matchU[5] = matchSize;
+			device.queue.writeBuffer(matchBuffer, 0, matchU);
 			const encoder = device.createCommandEncoder();
 			{
-				const pass = encoder.beginRenderPass({ colorAttachments: [{ view: bridgeView2, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
-				pass.setPipeline(pipelines.linearize);
-				pass.setBindGroup(0, linearGroup);
+				const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targetViews[0], loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+				pass.setPipeline(pipelines.match);
+				pass.setBindGroup(0, matchGroup);
 				pass.draw(3);
 				pass.end();
 			}
-			lastSceneView = bridgeView2;
-			presentPass(encoder, bridgePresentGroup, true);
+			sceneIndex = 0;
+			presentPass(encoder, presentGroups[0], true);
 			device.queue.submit([encoder.finish()]);
 		};
 		if (lost) throw Error('Device lost during setup');
 		return {
 			render,
 			renderMatch,
-			refreshMatch: cpu.refreshMatch,
-			wordMask: cpu.wordMask,
+			refreshMatch,
+			wordMask,
 			dispose,
 			get presentation() { return extended ? 'hdr' : 'sdr'; },
 			get displayHint() { return Boolean(media && media.matches); },
@@ -485,26 +512,27 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			// PNG export is explicitly SDR: re-present the current scene through the
 			// present pipeline into a readback texture instead of reading the canvas.
 			snapshot: async () => {
-				if (disposed || lost) return staging;
+				if (disposed || lost) return canvas;
 				resize();
-				settings[2] = lastMatch ? 1 : 0;
-				settings[3] = 0;
-				device.queue.writeBuffer(settingsBuffer, 0, settings);
+				snapSettings.set(settings);
+				snapSettings[2] = lastMatch ? 1 : 0;
+				snapSettings[3] = 0;
+				device.queue.writeBuffer(settingsBuffer, 0, snapSettings);
+				const rowBytes = Math.ceil(width * 4 / 256) * 256;
 				const encoder = device.createCommandEncoder();
 				{
 					const pass = encoder.beginRenderPass({ colorAttachments: [{ view: readbackView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
 					pass.setPipeline(pipelines.present);
-					pass.setBindGroup(0, makeSnapshotGroup());
+					pass.setBindGroup(0, presentGroups[sceneIndex]);
 					pass.draw(3);
 					pass.end();
 				}
+				encoder.copyTextureToBuffer({ texture: readback, origin: { x: 0, y: 0, z: 0 } }, { buffer: readbackBuffer, bytesPerRow: rowBytes }, { width, height, depthOrArrayLayers: 1 });
 				device.queue.submit([encoder.finish()]);
-				const rowBytes = Math.ceil(width * 4 / 256) * 256;
-				device.queue.copyTextureToBuffer({ texture: readback, origin: { x: 0, y: 0, z: 0 } }, readbackBuffer, { size: { width, height, depthOrArrayLayers: 1 } });
 				await readbackBuffer.mapAsync(GPUMapMode.READ);
-				const mapped = readbackBuffer.getMapledRange();
+				const mapped = new Uint8Array(readbackBuffer.getMappedRange());
 				const data = new Uint8ClampedArray(width * height * 4);
-				for (let y = 0; y < height; y++) data.set(mapled.subarray(y * rowBytes, y * rowBytes + width * 4), y * width * 4);
+				for (let y = 0; y < height; y++) data.set(mapped.subarray(y * rowBytes, y * rowBytes + width * 4), y * width * 4);
 				readbackBuffer.unmap();
 				const out = document.createElement('canvas');
 				out.width = width;
