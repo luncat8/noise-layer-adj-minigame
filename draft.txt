@@ -64,6 +64,14 @@ checkbox to enable light source attached to deepest layer and moving with it
 
 i expect light come through alpha holes . if this is difficult - then no need be very physical - just make light not dim as deep layers and visible will work.
 
+next:
+improve dynamic light.
+button to turn scene light off
+btn to add few random light sources across layers.
+btn to toggle cursor-light.
+try do shadows
+
+
 ## phase 5: new mode hide text in layers
 
 in this mode text has better rendering:
