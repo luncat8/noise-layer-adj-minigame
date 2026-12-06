@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
-	'text-mask.js', 'renderer.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
+	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
 
@@ -173,6 +173,17 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	assert.equal(byId['scene-panel'].hidden, true);
 	assert.equal(byId['light-panel'].hidden, false);
 	assert.equal(g('sceneControls.world'), app.world);
+	const lightRefs = g('sceneControls.lightRefs');
+	assert.equal(lightRefs.status.hidden, true, 'Surface status stays hidden in Emission mode');
+	app.world.lighting.mode = 'surface';
+	app.world.lighting.quality = 'low';
+	g('refreshLighting()');
+	assert.equal(lightRefs.status.hidden, false);
+	assert.equal(lightRefs.status.textContent, 'Surface: CPU reference · 1/8 resolution · hard shadows');
+	app.renderer.render(app.world);
+	app.world.lighting.mode = 'emission';
+	g('refreshLighting()');
+	assert.equal(lightRefs.status.hidden, true);
 	app.toggleUi(false);
 	assert.equal(byId['light-panel'].hidden, true);
 	app.toggleUi(true);
