@@ -2,8 +2,9 @@
 // edit for: GPU uploads, uniform isolation, resize, fallback and disposal checks
 const test = require('node:test');
 const assert = require('node:assert/strict');
-Object.assign(globalThis, require('../world.js'), require('../lighting.js'));
-const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../renderer-wgpu-surface.js'));
+const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, wgpuCommon, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
+globalThis.wgpuCommon = wgpuCommon;
 
 function gpuHarness(opts = {}) {
 	let lose;
@@ -151,10 +152,16 @@ test('uploads linear premultiplied tiles with exact parent mip copies and distin
 	assert.equal(h.calls.uploads.length, 2);
 	a.dirty = true; r.render(world([a, b]));
 	assert.equal(h.calls.uploads.length, 3);
-	const removed = h.calls.copies[11].dst.texture;
-	r.render(world([a]));
-	assert.ok(removed.destroyed);
+	const array = h.calls.copies[0].dst.texture;
+	assert.deepEqual(array.size, [1024, 1024, MAX_LAYERS]);
+	assert.deepEqual(h.calls.copies.slice(0, 22).map((c) => c.dst.origin.z), [...Array(11).fill(0), ...Array(11).fill(1)]);
+	const freed = h.calls.copies[11].dst.origin.z;
+	const c = layer(3);
+	r.render(world([a, c]));
+	assert.equal(h.calls.copies.at(-1).dst.origin.z, freed, 'a removed layer releases its array slot for reuse');
+	assert.equal(array.destroyed, undefined, 'slots are recycled, the bounded array lives until dispose');
 	r.dispose();
+	assert.equal(array.destroyed, true);
 });
 
 test('cached layers retain independent animated transforms and shadow offsets across frames', async () => {
@@ -348,4 +355,76 @@ test('snapshot map failures and device loss release resources and allow retries'
 	r2.dispose(); release();
 	await assert.rejects(pending, /map failed|device lost/);
 	assert.ok(h2.calls.buffers.every(b => b.destroyed));
+});
+
+const surfaceDraws = (h) => h.calls.draws.filter((d) => d.pipeline?.fragment.module.code.includes('texture_2d_array'));
+
+test('Surface mode draws one lit compose into the image target and never writes emission', async () => {
+	const h = gpuHarness();
+	window.devicePixelRatio = 2;
+	const r = await createWgpuRenderer(h.canvas);
+	const front = layer(10), hidden = layer(20), back = layer(30);
+	hidden.visible = false;
+	front.material = { ...defaultMaterial(), roughness: 0.2, emissive: '#ffffff', emissiveStrength: 0.5 };
+	const scene = world([front, hidden, back]);
+	scene.lightShadow = 'projected';
+	scene.lighting = { ...defaultLighting(), mode: 'surface', background: true, deep: true, ambient: 0.1, depthScale: 2 };
+	scene.lights = [{ x: 0.25, y: 0.5, z: 0, i: 2, color: [1, 0.5, 0.25], radius: 0.1 }, { x: 0.75, y: 0.5, z: 9, i: 1 }];
+	try {
+		r.render(scene);
+		const draws = h.calls.draws.slice();
+		const sized = h.calls.textures.filter((t) => t.format === 'rgba16float' && t.size[0] === h.canvas.width && t.size[1] === h.canvas.height && !t.destroyed);
+		const emissionViews = sized.slice(2, 4);
+		const surface = surfaceDraws(h);
+		assert.equal(surface.length, 1);
+		for (const code of [wgpuShaders.emitStep, wgpuShaders.emitSource, wgpuShaders.emitAdd, wgpuShaders.compose]) {
+			assert.equal(draws.filter((d) => d.pipeline?.fragment.module.code === code).length, 0);
+		}
+		assert.equal(draws.filter((d) => d.pipeline?.fragment.entryPoint === 'punch').length, 0, 'no punches into any accumulator');
+		assert.equal(sized.length, 4);
+		assert.ok(draws.every((d) => !emissionViews.includes(d.view.texture)), 'emission targets are only cleared, never drawn into');
+		assert.equal(surface[0].view.texture, sized[0], 'Surface writes the image target');
+		assert.equal(surface[0].group.entries[0].resource.dimension, '2d-array');
+		const present = draws.at(-1);
+		assert.equal(present.group.entries[0].resource.texture, surface[0].view.texture);
+		assert.ok(emissionViews.includes(present.group.entries[1].resource.texture));
+		assert.equal(h.calls.writes.filter((w) => w.buffer.size === 32).at(-1).data[6], 1, 'Surface ignores the Emission dim factor');
+		const u = h.calls.writes.filter((w) => w.buffer.size === surfaceUniformBytes()).at(-1).data;
+		assert.equal(u[0], 20, 'min dimension in device pixels');
+		assert.equal(u[3], 2, 'hidden planes are not receivers');
+		assert.equal(u[7], 2);
+		assert.equal(u[11], 1);
+		assert.equal(u[12], 0, 'deepest visible plane carries the deep emitter');
+		const plane = (k) => u.slice(SURFACE_HEADER_FLOATS + k * SURFACE_PLANE_FLOATS, SURFACE_HEADER_FLOATS + (k + 1) * SURFACE_PLANE_FLOATS);
+		const [deep, top] = [plane(0), plane(1)];
+		assert.deepEqual([deep[0], deep[3], top[0], top[3]], [60, 5, 20, 1], 'deep-to-front order, dpr offsets, world z = (i + 0.5) * depthScale');
+		assert.deepEqual([deep[12], top[12]], [1, 0], 'array slots follow upload order');
+		assert.ok(Math.abs(top[5] - 0.2) < 1e-6 && top[8] === 0.5);
+		const src = u.slice(SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS);
+		assert.deepEqual(src.slice(0, 8), [0.75, 1, 6, 0.30000001192092896, 1, 0.8999999761581421, 0.699999988079071, 0], 'deep-first lights, depth clamped to the stack');
+		assert.deepEqual(src.slice(8, 15), [0.25, 1, 0, 0.10000000149011612, 2, 1, 0.5]);
+		const textures = h.calls.textures.length;
+		r.render(scene);
+		assert.equal(h.calls.textures.length, textures, 'no per-frame allocations');
+		scene.lighting.mode = 'emission';
+		const before = h.calls.draws.length;
+		r.render(scene);
+		assert.equal(surfaceDraws(h).length, 2, 'Emission frames skip the Surface pipeline');
+		assert.ok(h.calls.draws.slice(before).some((d) => d.pipeline?.fragment.module.code === wgpuShaders.emitStep));
+	} finally {
+		window.devicePixelRatio = 1;
+		r.dispose();
+	}
+	assert.ok(h.calls.textures.every((t) => t.destroyed));
+	assert.ok(h.calls.buffers.every((b) => b.destroyed));
+});
+
+test('Surface shader binds shared constants and bounded arrays', () => {
+	const code = wgpuSurfaceShader();
+	assert.match(code, new RegExp(`array<Plane, ${MAX_LAYERS}>`));
+	assert.match(code, new RegExp(`array<Source, ${MAX_LIGHTS + 1}>`));
+	assert.match(code, /const SCALE: f32 = 3\.14159/);
+	assert.match(code, /D \* F \* G \/ 4\.0/);
+	assert.doesNotMatch(code, /\bself\b/, 'WGSL reserves self');
+	assert.equal(surfaceUniformBytes(), (16 + MAX_LAYERS * 16 + (MAX_LIGHTS + 1) * 8) * 4);
 });
