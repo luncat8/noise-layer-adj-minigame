@@ -103,7 +103,7 @@ loads remain atomic; malformed light settings cannot partly replace a live world
 2. Implement CPU placement/occlusion, then GPU radiance and native HDR/SDR presentation.
 3. Add the demonstration preset and scene/CPU PNG round-trip coverage.
 
-GPU PNG export follows the [separate SDR snapshot contract](png-export.1-plan.md).
+GPU PNG export follows the [separate SDR snapshot contract](archive/png-export.1-plan.md).
 
 Tests: independent boolean combinations; missing/default and malformed scene fields;
 source reattachment; fixed-screen vs carrier transforms; alpha 0/0.5/1 transmission and
