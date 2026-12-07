@@ -55,10 +55,15 @@ Tone mapping/SDR encoding happens only at final presentation/export.
 
 ## Diffusion and reflected light
 
-- **Soft shadows:** approximate finite source area with 1/4/8 deterministic disk samples.
-  Average source visibility before shading; no temporal random flicker while paused.
-  Penumbra grows with source radius and receiver/caster separation. This models spatial
-  diffusion of a source, rather than blurring layer albedo or darkening unrelated sources.
+- **Soft shadows:** approximate finite source area with 1/4/8 deterministic disk samples
+  (quality low/medium/high). A fixed 8-point unit-disk pattern (centre, four corners at
+  ±0.5, four axis points at 0.35) is shared byte-for-byte by the CPU reference and the WGSL
+  shader; the first `SURFACE_DISK_SAMPLES[quality]` points are averaged. Source visibility
+  and distance falloff are averaged over the samples before one BRDF evaluation at the
+  centre; no temporal random flicker while paused. The Softness setting scales the sampled
+  disk radius (`radius × softness`), so 0 keeps the exact hard point model and the penumbra
+  grows with source radius and receiver/caster separation. This models spatial diffusion of
+  a source, rather than blurring layer albedo or darkening unrelated sources.
 - **Reflected highlight:** ship direct specular reflection with diffuse shading first;
   roughness broadens highlights and lowers their peak without adding energy.
 - **One-bounce diffuse reflection:** a later quality tier stores direct-only outgoing
@@ -109,10 +114,15 @@ HDR export remains independent. Add explicit bounds and round-trip tests before 
 
 1. **Reference and schema:** analytical diffuse/specular/segment functions, bounded settings,
    material defaults, versioned save/load, mode control; no existing emission output changes.
+   Delivered.
 2. **Direct Surface:** CPU reference plus WebGPU direct diffuse/specular and per-source
    hard visibility, including background/carrier source semantics. Keep mode opt-in.
+   Delivered.
 3. **Diffusion:** finite-source sampling, quality controls, performance evidence and
    CPU/GPU comparison fixtures. No indirect illumination required to ship this gate.
+   Delivered: deterministic 1/4/8 disk sampling on CPU and GPU, Softness-scaled disk
+   reach, quality-mapped sample counts, CPU/GPU parity fixtures, status labels and the
+   sampling benchmark. Hardware budget numbers remain pending a real-adapter run.
 4. **Reflected bounce:** reduced-resolution one-bounce pass, leak/energy tests and explicit
    unavailable state on the CPU reference until a bounded equivalent is implemented.
 
@@ -120,7 +130,10 @@ HDR export remains independent. Add explicit bounds and round-trip tests before 
 
 - Unit: inverse-square reference distance, zero/coplanar distance, Lambert angle response,
   roughness/Fresnel bounds, no energy gain, source/receiver endpoint exclusion, segment
-  intersections in both depth directions, fractional alpha transmission and tile wrapping.
+  intersections in both depth directions, fractional alpha transmission and tile wrapping,
+  deterministic disk offsets, quality-to-sample-count mapping, softness clamping,
+  softness-0 equality with the hard point model, monotone penumbra growth and
+  sample-count sensitivity.
 - Rendering: colored opaque plane becomes visibly brighter only where illuminated;
   switching albedo changes reflected color; specular responds to source motion/roughness;
   a caster blocks only its own source, not a second light or the receiver's emissive term.

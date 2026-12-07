@@ -407,7 +407,7 @@ function createRenderer(canvas) {
 		ctx.globalAlpha = 1;
 	};
 
-	const surfaceStatus = (quality) => 'CPU reference · 1/' + (SURFACE_CPU_STEP[quality] ?? SURFACE_CPU_STEP.medium) + ' resolution · hard shadows';
+	const surfaceStatus = (L) => 'CPU reference · 1/' + (SURFACE_CPU_STEP[L.quality] ?? SURFACE_CPU_STEP.medium) + ' resolution · ' + surfaceShadowLabel(L);
 	return { render, renderMatch, refreshMatch, wordMask, surfaceStatus, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
 }
 

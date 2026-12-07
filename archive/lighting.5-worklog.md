@@ -24,3 +24,17 @@
 - decisions: light scale π; radial emitter peak 4, strength 4R²/6; background light at z=(n+.5)·ds; carrier 2×2 nearest anchors, skips own plane; source sprite core 0.25·radius, occluded by coverage at its depth; Emission stays default; Surface never rewrites materials.
 - pitfalls: `self` reserved in WGSL; full-radius sprites hid specular highlights; mock harness needs Surface globals; sparticuz CJS has no `.default` (projected-shadows-browser.cjs launcher still broken, pre-existing).
 - next: gate 3 — finite-source sampling and soft shadows; split renderer-wgpu.js (726 lines); hardware-adapter benchmark.
+
+# Lighting.5 Gate 3 — diffusion (soft shadows)
+
+- changed: surface-lighting.js — SURFACE_DISK_SAMPLES {low 1, medium 4, high 8} and an 8-point deterministic unit-disk pattern; Surface frame gains sampleCount/softness from lighting quality/softness (clamped); shadeSource averages incident radiance over the disk samples before one BRDF at the centre; surfaceShadowLabel shared status helper.
+- changed: renderer-wgpu-surface.js — WGSL DISK const array mirrors the CPU offsets; shade() averages incident over the same samples; Frame header gains the sample pair (sampleCount, softness); packer writes the pair; header padded to 20 floats to match the WGSL struct layout.
+- changed: renderer-wgpu.js, renderer.js — surfaceStatus takes the lighting settings and reports hard/soft shadows with the sample count.
+- changed: main.js, ui/scene-controls.js — status callback passes the lighting object.
+- changed: tests — surface-frame.test.js (penumbra growth, quality sensitivity, determinism, wide-caster zero, softness-0 equality), surface-lighting.test.js (pattern bounds, frame mapping), webgpu.test.js (header size, sample uniform fields, shader pattern), surface-browser.cjs (CPU/GPU soft-penumbra parity at low/medium/high, hard-shadow and energy bounds).
+- changed: experiments/surface-bench.cjs — softness/quality sweep per config, one machine-format line per (soft, quality).
+- validation: node --check on all touched files; full suite 107/107; surface-browser worst rel err 2.77e-4 unchanged (softness 0 is bit-identical to the hard model); soft fixtures pass GPU/CPU parity (medium 0.1318, high 0.0659 at the penumbra pixel); webgpu-browser, webgpu-motion-browser, projected-shadows, png-browser all pass after moving them to the shared chromium launcher.
+- perf: SwiftShader 800x600 4 layers x 1 light hard 767 ms GPU; soft sweep and 1920x1080 numbers in experiments/logs. Hardware budget (16.7 ms/frame target) still pending a real-adapter run — no budgets set from software-rasterizer numbers.
+- decisions: sample offsets shared verbatim between JS and WGSL so CPU/GPU average the identical set; averaging happens before shading (one BRDF at the centre), matching the plan's "average source visibility before shading"; softness scales the disk radius, so 0 keeps the exact hard point model and existing scenes are unchanged.
+- pitfalls: a WGSL uniform struct pads its header to a 16-byte boundary before the plane array — the CPU packer must mirror the padded layout (header 20 floats, sample pair at 16/17) or the buffer is rejected as smaller than the minimum binding size; the projected-shadows launcher now uses the shared chromium-launch.cjs (sparticuz .default exists only on some package versions).
+- next: gate 4 — one-bounce diffuse reflection on the reduced-resolution CPU reference and WebGPU, with leak/energy tests and an explicit unavailable state.

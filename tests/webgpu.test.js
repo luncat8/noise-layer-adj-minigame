@@ -403,6 +403,8 @@ test('Surface mode draws one lit compose into the image target and never writes 
 		const src = u.slice(SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS);
 		assert.deepEqual(src.slice(0, 8), [0.75, 1, 6, 0.30000001192092896, 1, 0.8999999761581421, 0.699999988079071, 0], 'deep-first lights, depth clamped to the stack');
 		assert.deepEqual(src.slice(8, 15), [0.25, 1, 0, 0.10000000149011612, 2, 1, 0.5]);
+		assert.equal(u[16], 4, 'medium quality samples four source points');
+		assert.equal(u[17], 0, 'default softness keeps hard shadows');
 		const textures = h.calls.textures.length;
 		r.render(scene);
 		assert.equal(h.calls.textures.length, textures, 'no per-frame allocations');
@@ -425,6 +427,9 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, new RegExp(`array<Source, ${MAX_LIGHTS + 1}>`));
 	assert.match(code, /const SCALE: f32 = 3\.14159/);
 	assert.match(code, /D \* F \* G \/ 4\.0/);
+	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');
+	assert.match(code, /f\.sample\.x/, 'sample count drives the disk loop');
+	assert.match(code, /f\.sample\.y/, 'softness scales the disk reach');
 	assert.doesNotMatch(code, /\bself\b/, 'WGSL reserves self');
-	assert.equal(surfaceUniformBytes(), (16 + MAX_LAYERS * 16 + (MAX_LIGHTS + 1) * 8) * 4);
+	assert.equal(surfaceUniformBytes(), (20 + MAX_LAYERS * 16 + (MAX_LIGHTS + 1) * 8) * 4);
 });

@@ -191,6 +191,28 @@ test('ambient, coverage and premultiply helpers stay bounded', () => {
 	for (let i = 0; i < 3; i++) assert.ok(Math.abs(prem[i] - [0.125, 0.0625, 0.25][i]) < 1e-12);
 });
 
+test('disk sampling is deterministic, bounded and maps quality to sample counts', () => {
+	assert.deepEqual(surface.SURFACE_DISK_SAMPLES, { low: 1, medium: 4, high: 8 });
+	assert.equal(surface.SURFACE_DISK_OFFSETS.length, 8);
+	assert.deepEqual(surface.SURFACE_DISK_OFFSETS[0], [0, 0], 'first sample is the centre');
+	for (const [x, y] of surface.SURFACE_DISK_OFFSETS) assert.ok(Math.hypot(x, y) <= 1, 'offsets stay on the unit disk');
+});
+
+test('Surface frame maps quality and softness into bounded sampling settings', () => {
+	const frame = surface.createSurfaceFrame();
+	const scn = { layers: [], bg: '#000000', lighting: { ...world.defaultLighting(), mode: 'surface' } };
+	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
+	assert.equal(frame.sampleCount, 4, 'medium quality samples four points');
+	assert.equal(frame.softness, 0);
+	scn.lighting.quality = 'high'; scn.lighting.softness = 1.5;
+	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
+	assert.equal(frame.sampleCount, 8);
+	assert.equal(frame.softness, 1, 'softness clamps to 1');
+	scn.lighting.softness = -0.2;
+	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
+	assert.equal(frame.softness, 0, 'softness clamps to 0');
+});
+
 test('default material is dielectric, bounded and survives scene capture/prepare', () => {
 	const m = world.defaultMaterial();
 	assert.deepEqual(m, { roughness: 0.5, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0 });

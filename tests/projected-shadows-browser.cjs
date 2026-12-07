@@ -1,22 +1,12 @@
 // owns: real CPU/WebGPU projected-shadow geometry and source-isolation regressions
 // edit for: source-local masks, coverage, motion, resize and light-panel interaction checks
-const { chromium } = require('playwright-core');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { launch } = require('./chromium-launch.cjs');
 
 (async () => {
-	let executablePath = process.env.CHROMIUM_PATH;
-	let args = ['--no-sandbox', '--enable-unsafe-webgpu'];
-	if (!executablePath) {
-		const { default: bundled, inflate } = require('@sparticuz/chromium');
-		executablePath = await bundled.executablePath();
-		const bin = path.join(path.dirname(require.resolve('@sparticuz/chromium')), '../bin');
-		const libs = await inflate(path.join(bin, 'al2023.tar.br'));
-		process.env.LD_LIBRARY_PATH = path.join(libs, 'lib') + ':' + (process.env.LD_LIBRARY_PATH || '');
-		args = [...bundled.args.filter(a => a !== '--in-process-gpu'), ...args, '--enable-features=Vulkan', '--use-vulkan=swiftshader'];
-	}
-	const browser = await chromium.launch({ executablePath, args, headless: true });
+	const browser = await launch();
 	try {
 		const page = await browser.newPage({ deviceScaleFactor: Number(process.env.TEST_DPR || 1) });
 		const errors = [];

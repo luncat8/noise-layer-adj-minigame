@@ -1,13 +1,11 @@
 // owns: real WebGPU shader, float readback, match parity and fallback browser checks
 // edit for: GPU validation and numeric rendering regressions; optional Playwright/Chromium runner
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
 const { extractPNGScene } = require('../png.js');
+const { launch } = require('./chromium-launch.cjs');
 
 async function run() {
-	const bundled = process.env.CHROMIUM_PATH ? null : (await import('@sparticuz/chromium')).default;
-	const args = process.env.CHROMIUM_ARGS ? JSON.parse(process.env.CHROMIUM_ARGS) : [...(bundled ? bundled.args : ['--no-sandbox']), '--enable-unsafe-webgpu'];
-	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || await bundled.executablePath(), args, headless: true });
+	const browser = await launch();
 	try {
 		const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
 		const errors = [];

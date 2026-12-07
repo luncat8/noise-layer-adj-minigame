@@ -189,6 +189,13 @@ const SURFACE_CARRIER_RADIUS = 0.35;
 // The visible bulb is a core of the source disk: a full-radius sprite would cover the highlight beneath it.
 const SURFACE_SPRITE_RADIUS = 0.25;
 const SURFACE_CPU_STEP = { low: 8, medium: 4, high: 2 };
+// Finite-source diffusion: quality picks how many deterministic points sample the source disk.
+// Same offsets in the WGSL shader so CPU and GPU average the identical sample set.
+const SURFACE_DISK_SAMPLES = { low: 1, medium: 4, high: 8 };
+const SURFACE_DISK_OFFSETS = [
+	[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5],
+	[0.35, 0], [-0.35, 0], [0, 0.35],
+];
 // Remaining transmittance below which deeper receivers cannot change an SDR/HDR pixel.
 const SURFACE_OPAQUE = 1 / 4096;
 const SURFACE_SRGB_LUT = new Float32Array(256);
@@ -219,7 +226,7 @@ function createSurfaceFrame() {
 		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
-	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, planeCount: 0, planes, sourceCount: 0, sources };
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
 function texelOffset(u, v) {
@@ -254,6 +261,9 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	const m = w < h ? w : h;
 	const ds = L.depthScale ?? 1;
 	frame.w = w; frame.h = h; frame.minDim = m; frame.depthScale = ds; frame.ambient = L.ambient ?? 0;
+	frame.sampleCount = SURFACE_DISK_SAMPLES[L.quality] ?? SURFACE_DISK_SAMPLES.medium;
+	const so = L.softness ?? 0;
+	frame.softness = so < 0 ? 0 : so > 1 ? 1 : so;
 	if (frame.bgHex !== world.bg) { hexToLinear(world.bg, frame.bg); frame.bgHex = world.bg; }
 	frame.background = Boolean(L.background);
 	frame.bgX = w / 2 / m; frame.bgY = h / 2 / m; frame.bgZ = (n + 0.5) * ds;
@@ -285,16 +295,28 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 }
 
 // One source at the current receiver surfaceP; a back source only reaches two-sided sheets.
+// Incident radiance is averaged over deterministic source-disk samples before one BRDF
+// evaluation at the centre: finite-source diffusion of visibility and falloff, not a blur
+// of layer albedo. Softness 0 collapses every sample to the centre, the hard point model.
 function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out) {
 	const P = surfaceP;
 	const dx = sx - P.x, dy = sy - P.y, dz = sz - P.z;
 	const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 	const inv = 1 / Math.max(dist, 1e-6);
 	if (dz >= 0 && !(mat.transmission > 0)) return;
-	surfaceS.x = sx; surfaceS.y = sy; surfaceS.z = sz;
-	const k = SURFACE_LIGHT_SCALE * distanceFalloff(dist, radius) * segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha);
-	if (k <= 0) return;
-	surfaceIncident[0] = r * k; surfaceIncident[1] = g * k; surfaceIncident[2] = b * k;
+	const reach = radius * frame.softness;
+	let kr = 0, kg = 0, kb = 0;
+	for (let i = 0; i < frame.sampleCount; i++) {
+		const o = SURFACE_DISK_OFFSETS[i];
+		surfaceS.x = sx + o[0] * reach; surfaceS.y = sy + o[1] * reach; surfaceS.z = sz;
+		const edx = surfaceS.x - P.x, edy = surfaceS.y - P.y;
+		const edist = Math.sqrt(edx * edx + edy * edy + dz * dz);
+		const k = SURFACE_LIGHT_SCALE * distanceFalloff(edist, radius) * segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha);
+		kr += r * k; kg += g * k; kb += b * k;
+	}
+	if (kr <= 0 && kg <= 0 && kb <= 0) return;
+	const n = frame.sampleCount;
+	surfaceIncident[0] = kr / n; surfaceIncident[1] = kg / n; surfaceIncident[2] = kb / n;
 	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp);
 	out[0] += surfaceTmp[0]; out[1] += surfaceTmp[1]; out[2] += surfaceTmp[2];
 }
@@ -398,8 +420,15 @@ function shadeSurfaceImage(frame, sw, sh, step, bytes) {
 	return bytes;
 }
 
+// Shared Surface status label: shadow diffusion depends on quality and softness together.
+function surfaceShadowLabel(L) {
+	const n = SURFACE_DISK_SAMPLES[L.quality] ?? SURFACE_DISK_SAMPLES.medium;
+	return (L.softness ?? 0) > 0 ? 'soft shadows (' + n + ' samples)' : 'hard shadows';
+}
+
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
+	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, surfaceShadowLabel,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,
 	srgbToLinear, linearToSrgb, hexToLinear, fresnelSchlick, ggxDistribution, smithG1, smithG,

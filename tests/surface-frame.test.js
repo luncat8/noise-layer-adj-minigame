@@ -176,8 +176,45 @@ test('CPU renderer Surface path draws a reduced-resolution image and never build
 	assert.deepEqual([image.width, image.height], [Math.ceil(40 / SURFACE_CPU_STEP.low), Math.ceil(24 / SURFACE_CPU_STEP.low)]);
 	assert.ok(!ops.includes('destination-out') && !ops.includes('lighter'), 'no emission punch or additive accumulation');
 	assert.equal(created.length, 2 * 2 + 1, 'two tile canvases per layer plus the Surface image');
-	assert.equal(r.surfaceStatus('low'), 'CPU reference · 1/8 resolution · hard shadows');
+	assert.equal(r.surfaceStatus(s.lighting), 'CPU reference · 1/8 resolution · hard shadows');
 	s.lighting.mode = 'emission';
 	r.render(s);
 	assert.ok(ops.includes('destination-out'), 'Emission keeps its own accumulator');
+});
+
+test('finite-source sampling diffuses shadows: penumbra widens with softness, hard stays exact at 0', () => {
+	// Opaque right half: the probe sits behind the hole, the caster blocks the direct ray.
+	const rightHalf = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = u >= 0.5 ? a : 0; });
+	const back = plane(solid(200, 120, 60));
+	const front = plane(rightHalf(230, 230, 230));
+	const s = scene([front, back], { softness: 0, quality: 'high' }, [light({ x: 0.625, radius: 0.3 })]);
+	const hard = sample(s, 48.5, 64.5);
+	assert.equal(hard[0], 0, 'the direct ray is fully blocked at the penumbra point');
+	s.lighting.softness = 0.5;
+	const mid = sample(s, 48.5, 64.5);
+	s.lighting.softness = 1;
+	const soft = sample(s, 48.5, 64.5);
+	assert.ok(mid[0] > hard[0] && soft[0] > mid[0], 'penumbra widens monotonically with softness');
+	// Same frame settings reproduce the same sample: no temporal flicker while paused.
+	const again = sample(s, 48.5, 64.5);
+	close(again, soft, 1e-12, 'sampling is deterministic');
+	// More source samples resolve more of the disk: quality lifts the penumbra at fixed softness.
+	s.lighting.quality = 'low';
+	const sparse = sample(s, 48.5, 64.5);
+	s.lighting.quality = 'medium';
+	const dense = sample(s, 48.5, 64.5);
+	assert.ok(dense[0] > sparse[0] && soft[0] > dense[0], 'sample count follows quality');
+	// The open side stays brighter than the diffused penumbra: diffusion never adds energy.
+	const open = sample(s, 20.5, 64.5);
+	assert.ok(soft[0] < open[0], 'diffused penumbra stays below the unshadowed value');
+	// A caster band wider than the source reach keeps every sampled ray blocked.
+	const band = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = u >= 0.33 && u < 0.75 ? a : 0; });
+	front.pix = band(230, 230, 230);
+	const covered = sample(s, 40.5, 64.5);
+	assert.ok(Math.max(...covered) < 1e-9, 'a caster wider than the source reach keeps the shadow at zero');
+	// Softness 0 collapses every quality to the hard point model.
+	s.lighting.softness = 0; s.lighting.quality = 'low';
+	const hardLow = sample(s, 48.5, 64.5);
+	s.lighting.quality = 'high';
+	assert.deepEqual(hardLow, sample(s, 48.5, 64.5), 'softness 0 collapses sampling to the centre');
 });

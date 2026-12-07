@@ -142,6 +142,23 @@ const { launch } = require('./chromium-launch.cjs');
 			scene.lights = [light];
 			out.shallow = await check('depth approaching a plane', 64, 64);
 			scene.lighting.depthScale = 1;
+			// Soft-shadow diffusion: CPU reference and GPU shade the same disk samples.
+			scene.lighting.background = false; scene.lighting.deep = false;
+			back.pix = solid(200, 120, 60); back.dirty = true;
+			scene.lighting.softness = 0;
+			scene.lights = [{ x: 0.625, y: 0.5, z: 0, i: 1, color: [1, 1, 1], radius: 0.3 }];
+			const hardPenumbra = await check('hard shadow at the penumbra point', 44, 64);
+			scene.lighting.softness = 1;
+			for (const [q, key] of [['low', 'softLow'], ['medium', 'softMedium'], ['high', 'softHigh']]) {
+				scene.lighting.quality = q;
+				out[key] = await check('soft penumbra ' + q, 44, 64);
+			}
+			if (hardPenumbra[0] !== 0) throw Error('the direct ray must be blocked at the penumbra point');
+			if (!(out.softMedium[0] > hardPenumbra[0] && out.softHigh[0] > hardPenumbra[0])) throw Error('diffusion must lift the hard shadow');
+			front.visible = false;
+			const softOpen = await check('soft unshadowed same receiver', 44, 64);
+			front.visible = true;
+			if (!(out.softHigh[0] < softOpen[0])) throw Error('diffused penumbra must stay below the unshadowed value');
 			scene.lighting.background = true; scene.lighting.deep = true;
 			gpu.render(scene);
 			const emission = live().slice(2, 4);

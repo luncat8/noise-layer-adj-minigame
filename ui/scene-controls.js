@@ -162,7 +162,7 @@ function syncSurfaceStatus() {
 	const r = sceneControls.lightRefs;
 	const L = sceneControls.world.lighting;
 	r.status.hidden = L.mode !== "surface";
-	r.status.textContent = r.status.hidden ? "" : "Surface: " + sceneControls.surfaceStatus(L.quality);
+	r.status.textContent = r.status.hidden ? "" : "Surface: " + sceneControls.surfaceStatus(L);
 }
 
 function refreshLighting() {

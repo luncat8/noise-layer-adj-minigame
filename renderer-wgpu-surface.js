@@ -1,9 +1,10 @@
-// owns: WebGPU Surface pipeline — receiver coverage/albedo, segment trace and lit compose shader, frame uniform packing
-// edit for: Surface GPU shading, its uniform layout and layer-array sampling
+// owns: WebGPU Surface pass — pipeline, uniform packing and the one lit-compose draw\n// edit for: Surface GPU shading, its uniform layout, layer-array sampling and resource lifecycle
 
 const SURFACE_PLANE_FLOATS = 16;
 const SURFACE_SOURCE_FLOATS = 8;
-const SURFACE_HEADER_FLOATS = 16;
+// The WGSL Frame struct pads the header to a 16-byte boundary before the plane array, so the
+// CPU packer mirrors that layout: sample pair at 16/17, two padding floats, planes at 20.
+const SURFACE_HEADER_FLOATS = 20;
 
 // Built at pipeline creation so shared constants come from their owners at runtime.
 function wgpuSurfaceShader() {
@@ -21,12 +22,16 @@ const SPRITE_R: f32 = ${SURFACE_SPRITE_RADIUS};
 const OPAQUE: f32 = ${SURFACE_OPAQUE};
 const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
+// Deterministic source-disk offsets; the first quality-dependent count is averaged in shade().
+const DISK: array<vec2f, 8> = array<vec2f, 8>(
+	vec2f(0.0, 0.0), vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5),
+	vec2f(0.35, 0.0), vec2f(-0.35, 0.0), vec2f(0.0, 0.35));
 // geo: ox, oy, period (device px), z (world) | mat: opacity, roughness, metallic, transmission
 // emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v
 struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f };
 struct Source { pos: vec4f, rgb: vec4f };
 struct Frame {
-	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f,
+	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f, sample: vec2f,
 	planes: array<Plane, ${MAX_LAYERS}>,
 	sources: array<Source, ${MAX_LIGHTS + 1}>,
 };
@@ -72,13 +77,24 @@ fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
 	return albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident + D * F * G / 4.0 * incident;
 }
 
+// Finite-source diffusion: incident radiance is averaged over deterministic disk samples of
+// the source before one BRDF evaluation at the centre. Softness 0 collapses every sample to
+// the centre, the hard point model, exactly as the CPU reference does.
 fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f) -> vec3f {
 	let d = S - P;
 	let dist = length(d);
 	if (d.z >= 0.0 && mat.w <= 0.0) { return vec3f(0.0); }
 	let r = max(radius, MIN_RADIUS);
-	let incident = rgb * (SCALE / (dist * dist + r * r) * visibility(P, S));
-	return brdf(albedo, mat, d / max(dist, 1e-6), incident);
+	let reach = radius * f.sample.y;
+	let n = i32(f.sample.x);
+	var incident = vec3f(0.0);
+	for (var i = 0i; i < n; i++) {
+		let o = DISK[i];
+		let Ss = S + vec3f(o.x * reach, o.y * reach, 0.0);
+		let ds = length(Ss - P);
+		incident += rgb * (SCALE / (ds * ds + r * r) * visibility(P, Ss));
+	}
+	return brdf(albedo, mat, d / max(dist, 1e-6), incident / f32(max(n, 1)));
 }
 
 fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32) -> vec3f {
@@ -154,6 +170,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 		data[4] = frame.bg[0]; data[5] = frame.bg[1]; data[6] = frame.bg[2]; data[7] = frame.sourceCount;
 		data[8] = frame.bgX; data[9] = frame.bgY; data[10] = frame.bgZ; data[11] = frame.background ? 1 : 0;
 		data[12] = frame.carrier; data[13] = frame.carrierCov;
+		data[16] = frame.sampleCount; data[17] = frame.softness;
 		for (let k = 0; k < frame.planeCount; k++) {
 			const pl = frame.planes[k], o = SURFACE_HEADER_FLOATS + k * SURFACE_PLANE_FLOATS;
 			data[o] = pl.ox * dpr; data[o + 1] = pl.oy * dpr; data[o + 2] = pl.period * dpr; data[o + 3] = pl.z;
@@ -172,4 +189,27 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 	return { pack, frame };
 }
 
-if (typeof module !== 'undefined') module.exports = { wgpuSurfaceShader, surfaceUniformBytes, createWgpuSurfacePacker, SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS };
+// Owns the Surface pipeline, its uniform buffer binding and the per-frame draw. Shared helpers
+// (bind-group builder, full-screen draw, uniform buffer) come from the renderer that hosts it.
+async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, layerArrayView, sampler, slotOf, lodOf }) {
+	const shader = device.createShaderModule({ code: wgpuSurfaceShader() });
+	const pipeline = await device.createRenderPipelineAsync({
+		layout: 'auto',
+		vertex: { module: shader, entryPoint: 'vertex' },
+		fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
+		primitive: { topology: 'triangle-list' },
+	});
+	const group = makeGroup(pipeline, [
+		{ binding: 0, resource: layerArrayView },
+		{ binding: 1, resource: sampler }, { binding: 2, resource: { buffer: surfaceBuffer } },
+	]);
+	const packer = createWgpuSurfacePacker(slotOf, lodOf);
+	return {
+		render(encoder, targetView, world, cssW, cssH, dpr, lights, lightCount) {
+			device.queue.writeBuffer(surfaceBuffer, 0, packer.pack(world, cssW, cssH, dpr, lights, lightCount));
+			draw(encoder, targetView, pipeline, group);
+		},
+	};
+}
+
+if (typeof module !== 'undefined') module.exports = { wgpuSurfaceShader, surfaceUniformBytes, createWgpuSurfacePacker, createWgpuSurfacePass, SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS };

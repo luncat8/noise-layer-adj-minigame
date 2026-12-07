@@ -180,7 +180,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let pointTarget = null, pointView = null, pointGroup = null;
-	let layerStage, mipStage, layerArray, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer;
+		let layerStage, mipStage, layerArray, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
 	const freeSlots = [];
@@ -271,6 +271,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const emitSourceLayout = device.createBindGroupLayout({ entries: [
 			{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 32 } },
 		] });
+		const makeGroup = (pipeline, entries) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
+		const makeTexture = (w, h, texFormat, usage, count = 1) => device.createTexture({ size: [w, h], format: texFormat, usage, mipLevelCount: count });
+		const makeBuffer = (size) => own(device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+		const textureUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
 		const pipelines = await scoped(async () => {
 			const result = {};
 			let emitShader;
@@ -289,13 +293,6 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 					primitive: { topology: 'triangle-list' },
 				});
 			}
-			const surfaceShader = device.createShaderModule({ code: wgpuSurfaceShader() });
-			result.surface = await device.createRenderPipelineAsync({
-				layout: 'auto',
-				vertex: { module: surfaceShader, entryPoint: 'vertex' },
-				fragment: { module: surfaceShader, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
-				primitive: { topology: 'triangle-list' },
-			});
 			result.emitPunch = await device.createRenderPipelineAsync({
 				layout: device.createPipelineLayout({ bindGroupLayouts: [emitLayout] }),
 				vertex: { module: emitShader, entryPoint: 'vertex' },
@@ -307,10 +304,6 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			});
 			return result;
 		});
-		const makeGroup = (pipeline, entries) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
-		const makeTexture = (w, h, texFormat, usage, count = 1) => device.createTexture({ size: [w, h], format: texFormat, usage, mipLevelCount: count });
-		const makeBuffer = (size) => own(device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-		const textureUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
 		await scoped(() => {
 			settingsBuffer = makeBuffer(32);
 			composeBuffer = makeBuffer(composeData.byteLength);
@@ -326,12 +319,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
 		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer, size: 32 } }]);
-		const surfaceGroup = makeGroup(pipelines.surface, [
-			{ binding: 0, resource: layerArray.createView({ dimension: '2d-array' }) },
-			{ binding: 1, resource: sampler }, { binding: 2, resource: { buffer: surfaceBuffer } },
-		]);
 		const lodOf = (period) => Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
-		const surfacePacker = createWgpuSurfacePacker((l) => layers.get(l).slot, lodOf);
 		const mipViews = [];
 		for (let level = 0; level < mipLevels; level++) mipViews.push(mipStage.createView({ baseMipLevel: level, mipLevelCount: 1 }));
 		media = typeof window.matchMedia === 'function' ? window.matchMedia('(dynamic-range: high)') : null;
@@ -366,6 +354,11 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			attachment.clearValue[2] = b;
 			encoder.beginRenderPass(passDescriptor).end();
 		};
+		surfacePass = await scoped(() => createWgpuSurfacePass({
+			device, makeGroup, surfaceBuffer, draw,
+			layerArrayView: layerArray.createView({ dimension: '2d-array' }),
+			sampler, slotOf: (l) => layers.get(l).slot, lodOf,
+		}));
 		const rebuildLayerGroups = (entry) => {
 			entry.groups = targetViews.map((view) => makeGroup(pipelines.compose, [
 				{ binding: 0, resource: view }, { binding: 1, resource: entry.view },
@@ -507,8 +500,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		// Surface writes only the image target; the cleared emission targets present as zero.
 		const renderSurface = (encoder, world, dpr) => {
 			lightCount = gatherLights(world, scratchLights);
-			device.queue.writeBuffer(surfaceBuffer, 0, surfacePacker.pack(world, width / dpr, height / dpr, dpr, scratchLights, lightCount));
-			draw(encoder, targetViews[0], pipelines.surface, surfaceGroup);
+			surfacePass.render(encoder, targetViews[0], world, width / dpr, height / dpr, dpr, scratchLights, lightCount);
 			settings[6] = 1.0;
 			present(encoder, 0, false);
 		};
@@ -715,7 +707,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			get displayHint() { return Boolean(media?.matches); },
 			get headroom() { return headroom; },
 			get canSnapshot() { return true; },
-			surfaceStatus: () => 'WebGPU · full resolution · hard shadows',
+			surfaceStatus: (L) => 'WebGPU · full resolution · ' + surfaceShadowLabel(L),
 		};
 	} catch (_) {
 		dispose();

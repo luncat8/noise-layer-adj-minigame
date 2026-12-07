@@ -5,16 +5,11 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { chromium } = require('playwright-core');
 const { extractPNGScene, embedPNGScene, pngChunks, pngChecksum } = require('../png.js');
+const { launch } = require('./chromium-launch.cjs');
 
 async function run() {
-	const bundled = process.env.CHROMIUM_PATH ? null : (await import('@sparticuz/chromium')).default;
-	const browser = await chromium.launch({
-		executablePath: process.env.CHROMIUM_PATH || await bundled.executablePath(),
-		args: bundled ? bundled.args.filter((arg) => arg !== '--disable-web-security') : ['--no-sandbox'],
-		headless: true,
-	});
+	const browser = await launch();
 	const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'drift-'));
 	try {
 		const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });

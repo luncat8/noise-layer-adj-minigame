@@ -2,12 +2,10 @@
 // edit for: independent layer motion, paused edits, wrap, DPR and renderer comparisons
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const { chromium } = require('playwright-core');
+const { launch } = require('./chromium-launch.cjs');
 
 async function run() {
-	const bundled = process.env.CHROMIUM_PATH ? null : (await import('@sparticuz/chromium')).default;
-	const args = process.env.CHROMIUM_ARGS ? JSON.parse(process.env.CHROMIUM_ARGS) : [...(bundled ? bundled.args : ['--no-sandbox']), '--enable-unsafe-webgpu'];
-	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || await bundled.executablePath(), args, headless: true });
+	const browser = await launch();
 	try {
 		const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: Number(process.env.TEST_DPR || 1) });
 		if (process.env.RENDERER_PATH) {

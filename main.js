@@ -73,7 +73,7 @@ function wireAndStart(renderer, fallback) {
 		select: (i) => app.selectLayer(i),
 		close: () => app.toggleEditor(false),
 	});
-	initSceneControls({ scene: $("scene-panel"), light: $("light-panel") }, () => app.toggleControls(app.controls), (quality) => app.renderer.surfaceStatus(quality));
+	initSceneControls({ scene: $("scene-panel"), light: $("light-panel") }, () => app.toggleControls(app.controls), (L) => app.renderer.surfaceStatus(L));
 	initCompass($("compass-box"), {
 		select: (i) => app.selectLayer(i),
 	});
