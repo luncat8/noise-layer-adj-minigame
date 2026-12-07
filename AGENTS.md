@@ -158,7 +158,7 @@ plateau with a hot first pixel at narrow widths, power falloff to the set width 
 strong source-facing lobe, mirrored through CPU and WebGPU; evidence is in
 `archive/lighting.11-worklog.md`. A shadow-filling
 bounce that can lift fully occluded receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not
-implemented. Next is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
+implemented. Geometry.1 (`geometry.1-plan.md`) solid layers: the alpha SDF is cached per layer and the CPU reference shades solid bevel receivers (thickness, edge profile, edgeWidth material fields, not yet persisted or in the UI); WebGPU mirror and shadows are pending. Next is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
 Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page
 remain deferred.
 
@@ -181,8 +181,8 @@ if something is not clear or you have better idea than draft - ask user with few
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
 - lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection, emission transmission and bounded lighting settings; see lighting.3-plan.md, lighting.4-plan.md, lighting.5-plan.md. edit for source geometry, occlusion, dynamic lights, lighting settings.
 - light-presets.js — owns light-preset overrides, scene-light snapshots, cursor restoration and cross-scene light settings. edit for preset selection and persistent lighting behavior.
-- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, material-side alpha-edge backlit rim independent of transmission, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
-- surface-geometry.js — owns DOM-free wrapped signed-distance transforms and solid edge-profile math; see geometry.1-plan.md. edit for contour distance and bevel profiles.
+- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF for a general receiver normal, radiance and coverage helpers, finite-source disk sampling, material-side alpha-edge backlit rim independent of transmission, solid bevel receiver placement, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model and solid receiver shading.
+- surface-geometry.js — owns DOM-free wrapped signed-distance transforms, the per-layer alpha SDF cache (`layer.sdf`, cleared by every `pix` writer), bilinear SDF sampling and solid bevel surface (depth + normal); see geometry.1-plan.md. edit for contour distance, bevel profiles and SDF cache invalidation.
 - surface-bounce.js — owns reduced-resolution direct-diffuse buffers, bounded one-bounce gather, visibility/cosine weights and coverage-weighted upsampling. edit for bounce resolution, samples and filtering.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
