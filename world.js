@@ -108,6 +108,7 @@ const PALETTES = [
 // touches canvases: the renderer uploads pix when it sees dirty.
 function regen(l) {
 	l.pix = generate(l.gen);
+	l.sdf = null;
 	l.lightAnchor = null;
 	l.painted = false;
 	l.dirty = true;
