@@ -1,5 +1,5 @@
-// owns: DOM-free signed-distance transforms and solid edge-profile math
-// edit for: contour distances, bevel depth profiles, and geometry normals
+// owns: DOM-free signed-distance transforms, the per-layer SDF cache and solid edge-profile math
+// edit for: contour distances, bevel depth profiles, geometry normals, and SDF cache invalidation
 
 const SURFACE_EDGE_PROFILES = Object.freeze({ flat: 0, chamfer: 1, rounded: 2 });
 
@@ -142,8 +142,57 @@ function surfaceGeometryProfile(edge, u, thickness, bevelWidth, nx, ny, out) {
 	return true;
 }
 
+function surfaceWrapTexel(i, size) {
+	const m = i % size;
+	return m < 0 ? m + size : m;
+}
+
+// Bilinear wrapped sample at continuous texel coordinates; texel centres sit at half-integers.
+function surfaceSdfSample(sdf, size, fx, fy) {
+	const gx = fx - 0.5, gy = fy - 0.5;
+	const x0 = Math.floor(gx), y0 = Math.floor(gy);
+	const tx = gx - x0, ty = gy - y0;
+	const xa = surfaceWrapTexel(x0, size), xb = surfaceWrapTexel(x0 + 1, size);
+	const ya = surfaceWrapTexel(y0, size) * size, yb = surfaceWrapTexel(y0 + 1, size) * size;
+	const top = sdf[ya + xa] + (sdf[ya + xb] - sdf[ya + xa]) * tx;
+	const bottom = sdf[yb + xa] + (sdf[yb + xb] - sdf[yb + xa]) * tx;
+	return top + (bottom - top) * ty;
+}
+
+// Solid surface at one covered texel: depth below the front face (world z) and the normal facing the viewer.
+// The SDF is positive in material, so the outward normal is -grad(sdf) for outer contours and hole walls alike.
+// Flat edges, zero bevel width and the interior all keep the front face (depth 0, N = (0,0,-1)).
+function surfaceSolidSurface(sdf, size, fx, fy, texelCss, minDim, mat, out) {
+	out.depth = 0; out.nx = 0; out.ny = 0; out.nz = -1;
+	if (mat.profile === 'flat' || !(mat.edgeWidth > 0) || !(mat.thickness > 0)) return out;
+	const s = surfaceSdfSample(sdf, size, fx, fy) * texelCss;
+	if (!(s < mat.edgeWidth)) return out;
+	const gx = surfaceSdfSample(sdf, size, fx + 1, fy) - surfaceSdfSample(sdf, size, fx - 1, fy);
+	const gy = surfaceSdfSample(sdf, size, fx, fy + 1) - surfaceSdfSample(sdf, size, fx, fy - 1);
+	const gl = Math.hypot(gx, gy);
+	if (!(gl > 1e-8)) return out;
+	const u = s < 0 ? 0 : s / mat.edgeWidth;
+	surfaceGeometryProfile(mat.profile, u, mat.thickness, mat.edgeWidth / minDim, -gx / gl, -gy / gl, out);
+	return out;
+}
+
+// Alpha-0.5 Euclidean signed distance of a layer's tile, computed once and cached on the layer.
+// Every writer of layer.pix clears layer.sdf. The generator's own level-set field shares the zero contour
+// but not the metric (its magnitude is off by tens of texels near holes), so bevel widths never use it.
+function surfaceLayerSdf(l) {
+	if (l.sdf) return l.sdf;
+	const n = TILE * TILE;
+	const alpha = new Uint8Array(n);
+	for (let i = 0; i < n; i++) alpha[i] = l.pix[i * 4 + 3];
+	l.sdf = surfaceSignedDistance(alpha, TILE, TILE, new Float32Array(n), 64);
+	return l.sdf;
+}
+
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_EDGE_PROFILES,
 	surfaceSignedDistance,
-	surfaceGeometryProfile
+	surfaceGeometryProfile,
+	surfaceSdfSample,
+	surfaceSolidSurface,
+	surfaceLayerSdf
 };
