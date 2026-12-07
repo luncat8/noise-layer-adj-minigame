@@ -49,9 +49,9 @@ At the contour, retain the alpha coverage ramp from the original tile so the sil
 
 ## SDF lifecycle
 
-- Procedural tiles: `noise.js` already computes contour distance while producing alpha. `generateWithSDF()` exposes that field in tile texels without changing any RGBA byte, seeded output, or existing `generate()` callers. Current generator distances are positive in material; the square-hole path negates its hole-positive shape distance.
-- Painted/imported tiles: derive an alpha-0.5 signed distance field on upload/dirty change using a wrapped (toroidal) transform because the texture repeats seamlessly. Store pixel-center distance corrected by half a texel, positive inside material and negative outside. The same convention is used by CPU/GPU sampling.
-- Cache the field with the tile texture; rebuild it when alpha changes (paint, import, generator changes, texture replacement). Layer scale/period and position/angle do not invalidate the tile-space field; convert texels to CSS/world distance at sampling time with the layer's current scale.
+- Every tile, procedural or painted/imported, uses one field: the wrapped alpha-0.5 Euclidean transform described above, computed on first solid use and cached on the layer. The generator's internal level-set value shares the zero contour but is not a metric (its magnitude can differ from the Euclidean distance by tens of texels near holes), so bevel widths never read it. Thin-sheet layers never compute the field.
+- Pixel writers (generator regeneration, paint commits, scene import, test or smoke writers) clear the cached field with the pixels, so the next solid frame rebuilds it from alpha.
+- Cache the field on the layer; rebuild it when alpha changes (paint, import, generator changes, texture replacement). Layer scale/period and position/angle do not invalidate the tile-space field; convert texels to CSS/world distance at sampling time with the layer's current scale.
 - Clamp to `±64` source texels, enough for the 24 CSS px maximum bevel and bounded local queries across the layer-scale range. Do not box-filter signed distances into ordinary mip levels: averaging moves the zero contour. First implementation samples SDF at LOD 0 with wrapped coordinates; if aliasing/cost requires mip support later, it must be a distance-aware representation validated not to move the zero contour beyond 0.5 source texel.
 
 ## Lighting and shadows
