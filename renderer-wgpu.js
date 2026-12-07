@@ -180,7 +180,9 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let pointTarget = null, pointView = null, pointGroup = null;
-		let layerStage, mipStage, layerArray, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass;
+		let layerStage, mipStage, layerArray, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass;
+	let bounceTargets = null, bounceViews = null, bounceWidth = 0, bounceHeight = 0;
+	let bounceAvailable = true;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
 	const layers = new Map();
 	const freeSlots = [];
@@ -203,12 +205,19 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		matchLower = matchUpper = matchGroup = lowerBytes = upperBytes = null;
 		matchSize = 0;
 	};
+	const releaseBounce = () => {
+		if (bounceTargets) bounceTargets.forEach((t) => t.destroy());
+		if (surfacePass) surfacePass.setBounceView(null);
+		bounceTargets = bounceViews = null;
+		bounceWidth = bounceHeight = 0;
+	};
 	const dispose = () => {
 		if (disposed) return;
 		disposed = true;
 		if (media && mediaChange) media.removeEventListener('change', mediaChange);
 		layers.clear();
 		clearMatch();
+		releaseBounce();
 		targets.forEach((t) => t.destroy());
 		emitTargets.forEach((t) => t.destroy());
 		if (pointTarget) pointTarget.destroy();
@@ -229,6 +238,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const adapter = await navigator.gpu.requestAdapter();
 		if (!adapter) return null;
 		device = await adapter.requestDevice();
+		bounceAvailable = device.limits.maxTextureArrayLayers >= MAX_LAYERS + 1 && device.limits.maxSampledTexturesPerShaderStage >= 2;
 		const fail = (info) => {
 			if (disposed || lost) return;
 			lost = true;
@@ -359,6 +369,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			layerArrayView: layerArray.createView({ dimension: '2d-array' }),
 			sampler, slotOf: (l) => layers.get(l).slot, lodOf,
 		}));
+		bouncePass = await scoped(() => createWgpuBouncePass({
+			device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw,
+			layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler,
+		}));
 		const rebuildLayerGroups = (entry) => {
 			entry.groups = targetViews.map((view) => makeGroup(pipelines.compose, [
 				{ binding: 0, resource: view }, { binding: 1, resource: entry.view },
@@ -378,6 +392,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			height = canvas.height = ph;
 			targets.forEach((t) => t.destroy());
 			emitTargets.forEach((t) => t.destroy());
+			releaseBounce();
 			if (pointTarget) pointTarget.destroy();
 			pointTarget = pointView = pointGroup = null;
 			targets = [makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING), makeTexture(pw, ph, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING)];
@@ -497,10 +512,38 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			}
 			draw(encoder, emitViews[readE], pipelines.emitAdd, pointGroup);
 		};
+		const ensureBounce = () => {
+			if (!bounceAvailable) return false;
+			const bw = Math.max(1, Math.ceil(width / SURFACE_BOUNCE_STEP));
+			const bh = Math.max(1, Math.ceil(height / SURFACE_BOUNCE_STEP));
+			if (bounceTargets && bw === bounceWidth && bh === bounceHeight) return true;
+			releaseBounce();
+			try {
+				const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+				bounceTargets = [0, 1].map(() => device.createTexture({ size: [bw, bh, MAX_LAYERS + 1], format: 'rgba16float', usage }));
+				bounceViews = bounceTargets.map((t) => t.createView({ dimension: '2d-array' }));
+				const directViews = [], gatherViews = [];
+				for (let i = 0; i <= MAX_LAYERS; i++) {
+					directViews.push(bounceTargets[0].createView({ baseArrayLayer: i, arrayLayerCount: 1 }));
+					gatherViews.push(bounceTargets[1].createView({ baseArrayLayer: i, arrayLayerCount: 1 }));
+				}
+				bouncePass.setViews(directViews, gatherViews, bounceViews[0]);
+				surfacePass.setBounceView(bounceViews[1]);
+				bounceWidth = bw; bounceHeight = bh;
+				return true;
+			} catch (_) {
+				bounceAvailable = false;
+				releaseBounce();
+				return false;
+			}
+		};
 		// Surface writes only the image target; the cleared emission targets present as zero.
 		const renderSurface = (encoder, world, dpr) => {
 			lightCount = gatherLights(world, scratchLights);
-			surfacePass.render(encoder, targetViews[0], world, width / dpr, height / dpr, dpr, scratchLights, lightCount);
+			const bounceCount = surfacePass.update(world, width / dpr, height / dpr, dpr, scratchLights, lightCount);
+			if (!bounceCount) releaseBounce();
+			else if (ensureBounce()) bouncePass.render(encoder, bounceCount);
+			surfacePass.render(encoder, targetViews[0]);
 			settings[6] = 1.0;
 			present(encoder, 0, false);
 		};
@@ -707,7 +750,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			get displayHint() { return Boolean(media?.matches); },
 			get headroom() { return headroom; },
 			get canSnapshot() { return true; },
-			surfaceStatus: (L) => 'WebGPU · full resolution · ' + surfaceShadowLabel(L),
+			surfaceStatus: (L) => 'WebGPU · full resolution · ' + surfaceShadowLabel(L) + ' · ' + surfaceBounceLabel(L, bounceAvailable),
 		};
 	} catch (_) {
 		dispose();

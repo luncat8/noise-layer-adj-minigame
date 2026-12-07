@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const SCRIPTS = [
-	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
-	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
+	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
+	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
 
@@ -179,7 +179,7 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 	app.world.lighting.quality = 'low';
 	g('refreshLighting()');
 	assert.equal(lightRefs.status.hidden, false);
-	assert.equal(lightRefs.status.textContent, 'Surface: CPU reference · 1/8 resolution · hard shadows');
+	assert.equal(lightRefs.status.textContent, 'Surface: CPU reference · 1/8 resolution · hard shadows · bounce off');
 	app.renderer.render(app.world);
 	app.world.lighting.mode = 'emission';
 	g('refreshLighting()');

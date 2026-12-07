@@ -1,0 +1,10 @@
+env adapter=google/swiftshader vendor=google architecture=swiftshader description= dpr=1 viewport=1280x720 cores=2 memory=4 ua=Mozilla/5.0_(X11;_Linux_x86_64)_AppleWebKit/537.36_(KHTML,_like_Gecko)_HeadlessChrome/158.0.8127.0_Safari/537.36
+check name=bounce_direct pass=1 max_rel_err=0.000034
+check name=bounce_coloured pass=1 max_rel_err=0.003267
+check name=bounce_energy_and_colour pass=1
+check name=hole_direct pass=1 max_rel_err=0.003267
+check name=hole_bounce pass=1 max_rel_err=0.003267
+check name=bounce_silhouette pass=1
+check name=gpu_errors pass=1 count=0 worst_rel_err=0.003267
+result pass=7 fail=0 wall_ms=2421.2
+result page_errors=0 pass=1

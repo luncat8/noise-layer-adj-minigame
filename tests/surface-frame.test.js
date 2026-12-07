@@ -2,7 +2,7 @@
 // edit for: lighting.5 gate 2 direct Surface numeric fixtures
 const test = require('node:test');
 const assert = require('node:assert/strict');
-Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../text-mask.js'));
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../text-mask.js'));
 const { createRenderer } = require('../renderer.js');
 
 const SIZE = 128;
@@ -176,7 +176,7 @@ test('CPU renderer Surface path draws a reduced-resolution image and never build
 	assert.deepEqual([image.width, image.height], [Math.ceil(40 / SURFACE_CPU_STEP.low), Math.ceil(24 / SURFACE_CPU_STEP.low)]);
 	assert.ok(!ops.includes('destination-out') && !ops.includes('lighter'), 'no emission punch or additive accumulation');
 	assert.equal(created.length, 2 * 2 + 1, 'two tile canvases per layer plus the Surface image');
-	assert.equal(r.surfaceStatus(s.lighting), 'CPU reference · 1/8 resolution · hard shadows');
+	assert.equal(r.surfaceStatus(s.lighting), 'CPU reference · 1/8 resolution · hard shadows · bounce off');
 	s.lighting.mode = 'emission';
 	r.render(s);
 	assert.ok(ops.includes('destination-out'), 'Emission keeps its own accumulator');

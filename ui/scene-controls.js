@@ -60,7 +60,7 @@ function lightingGroup() {
 	modeRow.append(mode.el);
 	grp.body.append(modeRow);
 	const status = elt("p", "compass-note");
-	status.title = "Active Surface renderer, its lighting resolution and shadow sampling.";
+	status.title = "Active Surface renderer, lighting resolution, shadow sampling and one-bounce availability.";
 	grp.body.append(status);
 	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => (w().lighting.ambient = v) });
 	ambient.el.title = "Low uniform light in Surface mode; covered surfaces stay black when it and all sources are off.";
@@ -85,8 +85,8 @@ function lightingGroup() {
 	});
 	qualityRow.append(quality.el);
 	grp.body.append(qualityRow);
-	const indirect = makeSlider({ label: "Bounce", value: w().lighting.indirect ?? 0, onInput: (v) => (w().lighting.indirect = v) });
-	indirect.el.title = "One-bounce reflected light strength. 0 is direct light only.";
+	const indirect = makeSlider({ label: "Bounce", value: w().lighting.indirect ?? 0, onInput: (v) => { w().lighting.indirect = v; syncSurfaceStatus(); } });
+	indirect.el.title = "One-bounce diffuse reflected light at reduced resolution. 0 is direct light only; energy is capped by the receiver's direct diffuse light.";
 	grp.body.append(indirect.el);
 	const add = (label, key, title) => {
 		const c = makeCheck({

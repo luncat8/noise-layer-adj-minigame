@@ -1,15 +1,15 @@
-// owns: WebGPU Surface pass — pipeline, uniform packing and the one lit-compose draw\n// edit for: Surface GPU shading, its uniform layout, layer-array sampling and resource lifecycle
+// owns: WebGPU Surface pipelines, shared WGSL lighting, uniform packing and lit compose
+// edit for: Surface GPU shading, bounce binding, uniform layout and resource lifecycle
 
 const SURFACE_PLANE_FLOATS = 16;
 const SURFACE_SOURCE_FLOATS = 8;
-// The WGSL Frame struct pads the header to a 16-byte boundary before the plane array, so the
-// CPU packer mirrors that layout: sample pair at 16/17, two padding floats, planes at 20.
+// The WGSL Frame struct pads the header to a 16-byte boundary before the plane array. The
+// sample pair lives at 16/17 and the bounce count/strength pair at 18/19; planes start at 20.
 const SURFACE_HEADER_FLOATS = 20;
 
-// Built at pipeline creation so shared constants come from their owners at runtime.
-function wgpuSurfaceShader() {
+function wgpuSurfaceLightingShader() {
 	const v3 = (a) => `vec3f(${a.join(', ')})`;
-	return wgpuCommon + `
+	return `
 const PI = 3.14159265;
 const SCALE: f32 = ${SURFACE_LIGHT_SCALE};
 const PEAK: f32 = ${SURFACE_EMITTER_PEAK};
@@ -22,7 +22,7 @@ const SPRITE_R: f32 = ${SURFACE_SPRITE_RADIUS};
 const OPAQUE: f32 = ${SURFACE_OPAQUE};
 const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
-// Deterministic source-disk offsets; the first quality-dependent count is averaged in shade().
+const BOUNCE_STEP: f32 = ${SURFACE_BOUNCE_STEP};
 const DISK: array<vec2f, 8> = array<vec2f, 8>(
 	vec2f(0.0, 0.0), vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5),
 	vec2f(0.35, 0.0), vec2f(-0.35, 0.0), vec2f(0.0, 0.35));
@@ -31,10 +31,11 @@ const DISK: array<vec2f, 8> = array<vec2f, 8>(
 struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f };
 struct Source { pos: vec4f, rgb: vec4f };
 struct Frame {
-	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f, sample: vec2f,
+	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f, sample: vec2f, bounce: vec2f,
 	planes: array<Plane, ${MAX_LAYERS}>,
 	sources: array<Source, ${MAX_LIGHTS + 1}>,
 };
+struct LightResult { total: vec3f, diffuse: vec3f };
 @group(0) @binding(0) var layers: texture_2d_array<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> f: Frame;
@@ -60,9 +61,20 @@ fn visibility(P: vec3f, S: vec3f) -> f32 {
 	return t;
 }
 
-fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
+fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
 	let NdotL = -L.z;
 	if (NdotL <= 0.0) { return albedo / PI * -NdotL * incident * clamp(mat.w, 0.0, 1.0); }
+	let h = vec3f(L.xy, L.z - 1.0);
+	let NdotH = clamp(-h.z / max(length(h), 1e-6), 0.0, 1.0);
+	let metal = clamp(mat.z, 0.0, 1.0);
+	let f0 = mix(vec3f(F0), albedo, metal);
+	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - NdotH, 5.0);
+	return albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident;
+}
+
+fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
+	let NdotL = -L.z;
+	if (NdotL <= 0.0) { return diffuseBRDF(albedo, mat, L, incident); }
 	let h = vec3f(L.xy, L.z - 1.0);
 	let NdotH = -h.z / max(length(h), 1e-6);
 	let r = clamp(mat.y, MIN_ROUGH, 1.0);
@@ -74,36 +86,44 @@ fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
 	let metal = clamp(mat.z, 0.0, 1.0);
 	let f0 = mix(vec3f(F0), albedo, metal);
 	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - clamp(NdotH, 0.0, 1.0), 5.0);
-	return albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident + D * F * G / 4.0 * incident;
+	return diffuseBRDF(albedo, mat, L, incident) + D * F * G / 4.0 * incident;
 }
 
-// Finite-source diffusion: incident radiance is averaged over deterministic disk samples of
-// the source before one BRDF evaluation at the centre. Softness 0 collapses every sample to
-// the centre, the hard point model, exactly as the CPU reference does.
-fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f) -> vec3f {
+// Finite-source diffusion averages incident radiance before one BRDF evaluation at the centre.
+fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f) -> vec3f {
 	let d = S - P;
-	let dist = length(d);
 	if (d.z >= 0.0 && mat.w <= 0.0) { return vec3f(0.0); }
 	let r = max(radius, MIN_RADIUS);
 	let reach = radius * f.sample.y;
 	let n = i32(f.sample.x);
-	var incident = vec3f(0.0);
+	var sum = vec3f(0.0);
 	for (var i = 0i; i < n; i++) {
 		let o = DISK[i];
 		let Ss = S + vec3f(o.x * reach, o.y * reach, 0.0);
 		let ds = length(Ss - P);
-		incident += rgb * (SCALE / (ds * ds + r * r) * visibility(P, Ss));
+		sum += rgb * (SCALE / (ds * ds + r * r) * visibility(P, Ss));
 	}
-	return brdf(albedo, mat, d / max(dist, 1e-6), incident / f32(max(n, 1)));
+	return sum / f32(max(n, 1));
 }
 
-fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32) -> vec3f {
-	var sum = vec3f(0.0);
+fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f) -> LightResult {
+	let d = S - P;
+	let direct = incident(P, S, radius, rgb, mat);
+	let L = d / max(length(d), 1e-6);
+	return LightResult(brdf(albedo, mat, L, direct), diffuseBRDF(albedo, mat, L, direct));
+}
+
+fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32) -> LightResult {
+	var sum = LightResult(vec3f(0.0), vec3f(0.0));
 	for (var s = 0u; s < u32(f.bg.w); s++) {
 		let src = f.sources[s];
-		sum += shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat);
+		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat);
+		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
-	if (f.bgLight.w > 0.5) { sum += shade(P, f.bgLight.xyz, BG_R, BG_RGB * strength(BG_R), albedo, mat); }
+	if (f.bgLight.w > 0.5) {
+		let shaded = shade(P, f.bgLight.xyz, BG_R, BG_RGB * strength(BG_R), albedo, mat);
+		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
+	}
 	let ci = i32(f.carrier.x);
 	if (ci < 0 || ci == own) { return sum; }
 	let pl = f.planes[ci];
@@ -113,7 +133,8 @@ fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32) -> vec3f {
 	let rgb = CARRIER_RGB * (strength(re) * f.carrier.y);
 	for (var k = 0u; k < 4u; k++) {
 		let cell = base + vec2f(f32(k & 1u), f32(k >> 1u)) + pl.extra.zw;
-		sum += shade(P, vec3f((pl.geo.xy + cell * period) / f.view.x, pl.geo.w), re, rgb, albedo, mat);
+		let shaded = shade(P, vec3f((pl.geo.xy + cell * period) / f.view.x, pl.geo.w), re, rgb, albedo, mat);
+		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	return sum;
 }
@@ -122,6 +143,20 @@ fn sprite(s: u32, xy: vec2f) -> vec3f {
 	let src = f.sources[s];
 	return src.rgb.rgb * PEAK * profile(distance(xy, src.pos.xy) / (max(src.pos.w, MIN_RADIUS) * SPRITE_R));
 }
+`;
+}
+
+function wgpuSurfaceShader(withBounce = false) {
+	return wgpuCommon + wgpuSurfaceLightingShader() + (withBounce ? '\n@group(0) @binding(3) var bounce: texture_2d_array<f32>;\n' : '') + `
+${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: vec3f) -> vec3f {
+	if (f.bounce.y <= 0.0) { return vec3f(0.0); }
+	let dims = vec2f(textureDimensions(bounce));
+	let uv = clamp(P.xy * f.view.x / (BOUNCE_STEP * dims), vec2f(0.5) / dims, vec2f(1.0) - vec2f(0.5) / dims);
+	let bounceSample = textureSampleLevel(bounce, samp, uv, own, 0);
+	if (bounceSample.a <= 0.0) { return vec3f(0.0); }
+	let incoming = bounceSample.rgb;
+	return min(albedo / PI * incoming * f.bounce.y, directDiffuse);
+}` : ''}
 
 @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
 	let ambient = f.view.z;
@@ -137,19 +172,23 @@ fn sprite(s: u32, xy: vec2f) -> vec3f {
 		if (cov <= 0.0) { continue; }
 		let albedo = texel.rgb / max(texel.a, 1e-4);
 		P.z = pl.geo.w;
-		var rad = albedo * ambient + pl.emit.rgb + lights(P, albedo, pl.mat, k);
+		let lit = lights(P, albedo, pl.mat, k);
+		var rad = albedo * ambient + pl.emit.rgb + lit.total;
 		if (pl.extra.y > 0.5) {
 			let delta = fract((p.xy - pl.geo.xy) / pl.geo.z - pl.extra.zw + vec2f(0.5)) - vec2f(0.5);
 			rad += CARRIER_RGB * PEAK * profile(length(delta) / CARRIER_R);
 		}
+		${withBounce ? 'rad += reflected(P, k, albedo, lit.diffuse);' : ''}
 		c += rad * (T * cov);
 		T *= 1.0 - cov;
 	}
 	if (T <= OPAQUE) { return vec4f(c, 1.0); }
 	while (s >= 0) { c += T * sprite(u32(s), P.xy); s--; }
 	P.z = f.bgLight.z;
-	var bgRad = f.bg.rgb * ambient + lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), -1);
+	let lit = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), i32(f.view.w));
+	var bgRad = f.bg.rgb * ambient + lit.total;
 	if (f.bgLight.w > 0.5) { bgRad += BG_RGB * PEAK * profile(distance(P.xy, f.bgLight.xy) / BG_R); }
+	${withBounce ? 'bgRad += reflected(P, i32(f.view.w), f.bg.rgb, lit.diffuse);' : ''}
 	return vec4f(c + bgRad * T, 1.0);
 }
 `;
@@ -159,7 +198,6 @@ function surfaceUniformBytes() {
 	return (SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS + (MAX_LIGHTS + 1) * SURFACE_SOURCE_FLOATS) * 4;
 }
 
-// Packs the shared Surface frame for one draw. slotOf maps a layer to its array slot; lodOf to its mip.
 function createWgpuSurfacePacker(slotOf, lodOf) {
 	const frame = createSurfaceFrame();
 	const data = new Float32Array(surfaceUniformBytes() / 4);
@@ -171,6 +209,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 		data[8] = frame.bgX; data[9] = frame.bgY; data[10] = frame.bgZ; data[11] = frame.background ? 1 : 0;
 		data[12] = frame.carrier; data[13] = frame.carrierCov;
 		data[16] = frame.sampleCount; data[17] = frame.softness;
+		data[18] = frame.planeCount + 1; data[19] = frame.indirect;
 		for (let k = 0; k < frame.planeCount; k++) {
 			const pl = frame.planes[k], o = SURFACE_HEADER_FLOATS + k * SURFACE_PLANE_FLOATS;
 			data[o] = pl.ox * dpr; data[o + 1] = pl.oy * dpr; data[o + 2] = pl.period * dpr; data[o + 3] = pl.z;
@@ -189,27 +228,42 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 	return { pack, frame };
 }
 
-// Owns the Surface pipeline, its uniform buffer binding and the per-frame draw. Shared helpers
-// (bind-group builder, full-screen draw, uniform buffer) come from the renderer that hosts it.
 async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, layerArrayView, sampler, slotOf, lodOf }) {
-	const shader = device.createShaderModule({ code: wgpuSurfaceShader() });
-	const pipeline = await device.createRenderPipelineAsync({
-		layout: 'auto',
-		vertex: { module: shader, entryPoint: 'vertex' },
-		fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
-		primitive: { topology: 'triangle-list' },
-	});
+	const makePipeline = async (code) => {
+		const shader = device.createShaderModule({ code });
+		return device.createRenderPipelineAsync({
+			layout: 'auto', vertex: { module: shader, entryPoint: 'vertex' },
+			fragment: { module: shader, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
+			primitive: { topology: 'triangle-list' },
+		});
+	};
+	const [pipeline, bouncePipeline] = await Promise.all([makePipeline(wgpuSurfaceShader()), makePipeline(wgpuSurfaceShader(true))]);
 	const group = makeGroup(pipeline, [
 		{ binding: 0, resource: layerArrayView },
 		{ binding: 1, resource: sampler }, { binding: 2, resource: { buffer: surfaceBuffer } },
 	]);
 	const packer = createWgpuSurfacePacker(slotOf, lodOf);
+	let bounceGroup = null, bounceView = null;
 	return {
-		render(encoder, targetView, world, cssW, cssH, dpr, lights, lightCount) {
+		update(world, cssW, cssH, dpr, lights, lightCount) {
 			device.queue.writeBuffer(surfaceBuffer, 0, packer.pack(world, cssW, cssH, dpr, lights, lightCount));
-			draw(encoder, targetView, pipeline, group);
+			return packer.frame.indirect > 0 ? packer.frame.planeCount + 1 : 0;
+		},
+		setBounceView(view) {
+			if (view === bounceView) return;
+			bounceView = view;
+			bounceGroup = view ? makeGroup(bouncePipeline, [
+				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
+				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: view },
+			]) : null;
+		},
+		render(encoder, targetView) {
+			draw(encoder, targetView, packer.frame.indirect > 0 && bounceGroup ? bouncePipeline : pipeline, packer.frame.indirect > 0 && bounceGroup ? bounceGroup : group);
 		},
 	};
 }
 
-if (typeof module !== 'undefined') module.exports = { wgpuSurfaceShader, surfaceUniformBytes, createWgpuSurfacePacker, createWgpuSurfacePass, SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS };
+if (typeof module !== 'undefined') module.exports = {
+	wgpuSurfaceShader, wgpuSurfaceLightingShader, surfaceUniformBytes, createWgpuSurfacePacker, createWgpuSurfacePass,
+	SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS,
+};

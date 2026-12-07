@@ -2,7 +2,7 @@
 // edit for: GPU uploads, uniform isolation, resize, fallback and disposal checks
 const test = require('node:test');
 const assert = require('node:assert/strict');
-Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../renderer-wgpu-surface.js'));
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'));
 const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, wgpuCommon, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
 globalThis.wgpuCommon = wgpuCommon;
 
@@ -16,7 +16,7 @@ function gpuHarness(opts = {}) {
 		getCurrentTexture() { return { createView: () => ({}) }; },
 	};
 	const device = {
-		limits: { minUniformBufferOffsetAlignment: 256 },
+		limits: { minUniformBufferOffsetAlignment: 256, maxTextureArrayLayers: 256, maxSampledTexturesPerShaderStage: 16, ...opts.limits },
 		lost: new Promise((resolve) => { lose = resolve; }),
 		addEventListener(_name, fn) { calls.onError = fn; },
 		pushErrorScope() {}, popErrorScope: async () => opts.validationFail ? Error('validation') : null,
@@ -405,6 +405,8 @@ test('Surface mode draws one lit compose into the image target and never writes 
 		assert.deepEqual(src.slice(8, 15), [0.25, 1, 0, 0.10000000149011612, 2, 1, 0.5]);
 		assert.equal(u[16], 4, 'medium quality samples four source points');
 		assert.equal(u[17], 0, 'default softness keeps hard shadows');
+		assert.equal(u[18], 3, 'bounce buffer count includes the background');
+		assert.equal(u[19], 0, 'default indirect strength keeps bounce off');
 		const textures = h.calls.textures.length;
 		r.render(scene);
 		assert.equal(h.calls.textures.length, textures, 'no per-frame allocations');
@@ -421,6 +423,62 @@ test('Surface mode draws one lit compose into the image target and never writes 
 	assert.ok(h.calls.buffers.every((b) => b.destroyed));
 });
 
+test('Surface bounce allocates reduced arrays once, draws all direct passes before gather and frees when off', async () => {
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas);
+	const scene = world([layer(10), layer(20)]);
+	scene.lighting = { ...defaultLighting(), mode: 'surface', indirect: 1 };
+	const small = () => h.calls.textures.filter((t) => t.format === 'rgba16float' && t.size[0] === 3 && t.size[1] === 5);
+	try {
+		r.render(scene);
+		assert.equal(small().length, 2);
+		assert.ok(small().every((t) => t.size[2] === MAX_LAYERS + 1));
+		const draws = h.calls.draws.filter((d) => d.pipeline?.fragment.module.code.includes('struct Target'));
+		assert.equal(draws.length, 6, 'two planes plus background, direct then gather');
+		assert.deepEqual(draws.map((d) => d.offset), [0, 256, 512, 0, 256, 512]);
+		assert.ok(draws.slice(0, 3).every((d) => !d.pipeline.fragment.module.code.includes('directBounce')));
+		assert.ok(draws.slice(3).every((d) => d.pipeline.fragment.module.code.includes('directBounce')));
+		const compose = surfaceDraws(h).at(-1);
+		assert.equal(compose.group.entries.length, 4, 'bounce compose binds the gathered array');
+		assert.equal(compose.group.entries[3].resource.dimension, '2d-array');
+		const uniform = h.calls.writes.filter((w) => w.buffer.size === surfaceUniformBytes()).at(-1).data;
+		assert.deepEqual([uniform[18], uniform[19]], [3, 1]);
+		const count = h.calls.textures.length;
+		r.render(scene);
+		assert.equal(h.calls.textures.length, count, 'no per-frame bounce allocations');
+		scene.lighting.indirect = 0;
+		r.render(scene);
+		assert.ok(small().every((t) => t.destroyed), 'disabled bounce releases optional targets');
+		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 3, 'direct compose has no bounce binding');
+		scene.lighting.indirect = 1;
+		r.render(scene);
+		assert.ok(small().some((t) => !t.destroyed), 're-enabling recreates the tier');
+		h.canvas.clientWidth = 20;
+		r.render(scene);
+		assert.ok(small().every((t) => t.destroyed), 'resize releases the old reduced targets');
+		assert.equal(h.calls.textures.filter((t) => t.size[0] === 5 && t.size[1] === 5 && !t.destroyed).length, 2);
+	} finally {
+		r.dispose();
+	}
+	assert.ok(h.calls.textures.every((t) => t.destroyed));
+	assert.ok(h.calls.buffers.every((b) => b.destroyed));
+});
+
+test('Surface reports bounce unavailable on devices below the array limit', async () => {
+	const h = gpuHarness({ limits: { maxTextureArrayLayers: MAX_LAYERS } });
+	const r = await createWgpuRenderer(h.canvas);
+	const scene = world([layer()]);
+	scene.lighting = { ...defaultLighting(), mode: 'surface', indirect: 1 };
+	try {
+		r.render(scene);
+		assert.equal(h.calls.textures.filter((t) => t.size[2] === MAX_LAYERS + 1).length, 0);
+		assert.match(r.surfaceStatus(scene.lighting), /bounce unavailable/);
+		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 3, 'unavailable bounce uses the direct pipeline');
+	} finally {
+		r.dispose();
+	}
+});
+
 test('Surface shader binds shared constants and bounded arrays', () => {
 	const code = wgpuSurfaceShader();
 	assert.match(code, new RegExp(`array<Plane, ${MAX_LAYERS}>`));
@@ -431,5 +489,14 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, /f\.sample\.x/, 'sample count drives the disk loop');
 	assert.match(code, /f\.sample\.y/, 'softness scales the disk reach');
 	assert.doesNotMatch(code, /\bself\b/, 'WGSL reserves self');
+	const bounceCode = wgpuSurfaceShader(true);
+	assert.match(bounceCode, /var bounce: texture_2d_array<f32>/);
+	assert.match(bounceCode, /f\.bounce\.y/, 'indirect strength drives the compose');
+	assert.match(bounceCode, /min\(albedo \/ PI \* incoming \* f\.bounce\.y, directDiffuse\)/, 'indirect energy is capped');
+	const gatherCode = wgpuSurfaceBounceShader('gather');
+	assert.match(gatherCode, /var directBounce: texture_2d_array<f32>/);
+	assert.match(gatherCode, /textureLoad\(directBounce/, 'gather reads direct-only buffers');
+	assert.match(gatherCode, /visibility\(P, Q\)/, 'bounce segments are occluded');
+	assert.doesNotMatch(gatherCode, /\btarget\b/, 'WGSL reserves target');
 	assert.equal(surfaceUniformBytes(), (20 + MAX_LAYERS * 16 + (MAX_LIGHTS + 1) * 8) * 4);
 });

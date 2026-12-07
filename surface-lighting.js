@@ -159,6 +159,25 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 	return out;
 }
 
+// Direct diffuse only: bounce sources never include specular, emissive or ambient light.
+function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, out) {
+	const NdotL = -lz;
+	const inv = 1 / Math.max(1e-6, Math.hypot(lx, ly, lz - 1));
+	const NdotH = -(lz - 1) * inv;
+	const m = metallic < 0 ? 0 : metallic > 1 ? 1 : metallic;
+	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
+	if (NdotL <= 0) {
+		for (let i = 0; i < 3; i++) out[i] = albedo[i] / Math.PI * -NdotL * incident[i] * tr;
+		return out;
+	}
+	for (let i = 0; i < 3; i++) {
+		const F0 = SURFACE_F0_DIELECTRIC + (albedo[i] - SURFACE_F0_DIELECTRIC) * m;
+		const F = fresnelSchlick(F0, NdotH);
+		out[i] = albedo[i] / Math.PI * NdotL * incident[i] * (1 - F) * (1 - m);
+	}
+	return out;
+}
+
 function ambientTerm(albedo, ambient, out) {
 	out[0] = albedo[0] * ambient;
 	out[1] = albedo[1] * ambient;
@@ -209,6 +228,9 @@ const surfaceAlbedo = [0, 0, 0];
 const surfaceSum = [0, 0, 0];
 const surfaceIncident = [0, 0, 0];
 const surfaceTmp = [0, 0, 0];
+const surfaceDiffuseTmp = [0, 0, 0];
+const surfaceDirectDiffuse = [0, 0, 0];
+const surfaceIndirect = [0, 0, 0];
 const surfacePixel = [0, 0, 0];
 
 function radialProfile(d) {
@@ -226,7 +248,7 @@ function createSurfaceFrame() {
 		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
-	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, planeCount: 0, planes, sourceCount: 0, sources };
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
 function texelOffset(u, v) {
@@ -264,6 +286,8 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	frame.sampleCount = SURFACE_DISK_SAMPLES[L.quality] ?? SURFACE_DISK_SAMPLES.medium;
 	const so = L.softness ?? 0;
 	frame.softness = so < 0 ? 0 : so > 1 ? 1 : so;
+	const indirect = L.indirect ?? 0;
+	frame.indirect = indirect < 0 ? 0 : indirect > 1 ? 1 : indirect;
 	if (frame.bgHex !== world.bg) { hexToLinear(world.bg, frame.bg); frame.bgHex = world.bg; }
 	frame.background = Boolean(L.background);
 	frame.bgX = w / 2 / m; frame.bgY = h / 2 / m; frame.bgZ = (n + 0.5) * ds;
@@ -298,7 +322,7 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 // Incident radiance is averaged over deterministic source-disk samples before one BRDF
 // evaluation at the centre: finite-source diffusion of visibility and falloff, not a blur
 // of layer albedo. Softness 0 collapses every sample to the centre, the hard point model.
-function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out) {
+function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out, diffuseOut) {
 	const P = surfaceP;
 	const dx = sx - P.x, dy = sy - P.y, dz = sz - P.z;
 	const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -319,10 +343,14 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out) {
 	surfaceIncident[0] = kr / n; surfaceIncident[1] = kg / n; surfaceIncident[2] = kb / n;
 	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp);
 	out[0] += surfaceTmp[0]; out[1] += surfaceTmp[1]; out[2] += surfaceTmp[2];
+	if (diffuseOut) {
+		surfaceDiffuse(albedo, mat.metallic, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceDiffuseTmp);
+		diffuseOut[0] += surfaceDiffuseTmp[0]; diffuseOut[1] += surfaceDiffuseTmp[1]; diffuseOut[2] += surfaceDiffuseTmp[2];
+	}
 }
 
 // The carrier is a coverage-masked area source sampled at the 2x2 nearest tile anchors; it never lights itself.
-function shadeCarrier(frame, albedo, mat, out) {
+function shadeCarrier(frame, albedo, mat, out, diffuseOut) {
 	const pl = frame.planes[frame.carrier];
 	const m = frame.minDim, period = pl.period;
 	const bx = Math.floor((surfaceP.x * m - pl.ox) / period - pl.ax);
@@ -333,21 +361,22 @@ function shadeCarrier(frame, albedo, mat, out) {
 	for (let j = 0; j < 4; j++) {
 		const ax = (pl.ox + (bx + (j & 1) + pl.ax) * period) / m;
 		const ay = (pl.oy + (by + (j >> 1) + pl.ay) * period) / m;
-		shadeSource(frame, ax, ay, pl.z, re, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out);
+		shadeSource(frame, ax, ay, pl.z, re, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out, diffuseOut);
 	}
 }
 
-function surfaceLightSum(frame, albedo, mat, self, out) {
+function surfaceLightSum(frame, albedo, mat, self, out, diffuseOut) {
 	out[0] = out[1] = out[2] = 0;
+	if (diffuseOut) diffuseOut[0] = diffuseOut[1] = diffuseOut[2] = 0;
 	for (let s = 0; s < frame.sourceCount; s++) {
 		const src = frame.sources[s];
-		shadeSource(frame, src.x, src.y, src.z, src.radius, src.rgb[0], src.rgb[1], src.rgb[2], albedo, mat, out);
+		shadeSource(frame, src.x, src.y, src.z, src.radius, src.rgb[0], src.rgb[1], src.rgb[2], albedo, mat, out, diffuseOut);
 	}
 	if (frame.background) {
 		const k = emitterStrength(SURFACE_BACKGROUND_RADIUS), rgb = SURFACE_BACKGROUND_RGB;
-		shadeSource(frame, frame.bgX, frame.bgY, frame.bgZ, SURFACE_BACKGROUND_RADIUS, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out);
+		shadeSource(frame, frame.bgX, frame.bgY, frame.bgZ, SURFACE_BACKGROUND_RADIUS, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out, diffuseOut);
 	}
-	if (frame.carrier >= 0 && frame.carrier !== self) shadeCarrier(frame, albedo, mat, out);
+	if (frame.carrier >= 0 && frame.carrier !== self) shadeCarrier(frame, albedo, mat, out, diffuseOut);
 	return out;
 }
 
@@ -376,39 +405,64 @@ function sampleAlbedo(pl, x, y, out) {
 	return pix[o + 3] / 255 * pl.opacity;
 }
 
+function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
+	const pl = frame.planes[k], P = surfaceP;
+	P.x = x / frame.minDim; P.y = y / frame.minDim; P.z = pl.z;
+	const cov = sampleAlbedo(pl, x, y, surfaceAlbedo);
+	if (cov <= 0) {
+		out[0] = out[1] = out[2] = 0;
+		if (diffuseOut) diffuseOut[0] = diffuseOut[1] = diffuseOut[2] = 0;
+		return 0;
+	}
+	surfaceLightSum(frame, surfaceAlbedo, pl, k, out, diffuseOut);
+	return cov;
+}
+
+function shadeSurfaceBackground(frame, out, diffuseOut) {
+	const P = surfaceP;
+	P.z = frame.bgZ;
+	surfaceLightSum(frame, frame.bg, SURFACE_BACKGROUND_MATERIAL, -1, out, diffuseOut);
+}
+
 // CPU reference for one CSS-pixel sample: lit receivers composed front to back by coverage, so
 // receivers under opaque texels are never shaded; sprites enter at their depth, the background last.
-function shadeSurfaceSample(frame, x, y, out) {
+function shadeSurfaceSample(frame, x, y, out, bounce) {
 	const P = surfaceP, amb = frame.ambient;
+	const useBounce = bounce && frame.indirect > 0;
 	P.x = x / frame.minDim; P.y = y / frame.minDim;
 	out[0] = out[1] = out[2] = 0;
 	let t = 1, s = frame.sourceCount - 1;
 	for (let k = frame.planeCount - 1; k >= 0 && t > SURFACE_OPAQUE; k--) {
 		const pl = frame.planes[k];
 		for (; s >= 0 && frame.sources[s].z <= pl.z; s--) addSprite(frame.sources[s], t, out);
-		const cov = sampleAlbedo(pl, x, y, surfaceAlbedo);
+		const cov = shadeSurfaceReceiver(frame, x, y, k, surfaceSum, useBounce ? surfaceDirectDiffuse : null);
 		if (cov <= 0) continue;
-		P.z = pl.z;
-		surfaceLightSum(frame, surfaceAlbedo, pl, k, surfaceSum);
+		if (useBounce) surfaceBounceGather(frame, bounce, x, y, k, surfaceIndirect);
 		const cg = k === frame.carrier ? carrierGlow(pl, x, y) : 0;
 		const w = t * cov;
-		for (let c = 0; c < 3; c++) out[c] += (surfaceAlbedo[c] * amb + pl.emissive[c] + SURFACE_CARRIER_RGB[c] * cg + surfaceSum[c]) * w;
+		for (let c = 0; c < 3; c++) {
+			const indirect = useBounce ? Math.min(surfaceAlbedo[c] / Math.PI * surfaceIndirect[c] * frame.indirect, surfaceDirectDiffuse[c]) : 0;
+			out[c] += (surfaceAlbedo[c] * amb + pl.emissive[c] + SURFACE_CARRIER_RGB[c] * cg + surfaceSum[c] + indirect) * w;
+		}
 		t *= 1 - cov;
 	}
 	if (t <= SURFACE_OPAQUE) return out;
 	for (; s >= 0; s--) addSprite(frame.sources[s], t, out);
-	P.z = frame.bgZ;
-	surfaceLightSum(frame, frame.bg, SURFACE_BACKGROUND_MATERIAL, -1, surfaceSum);
+	shadeSurfaceBackground(frame, surfaceSum, useBounce ? surfaceDirectDiffuse : null);
+	if (useBounce) surfaceBounceGather(frame, bounce, x, y, frame.planeCount, surfaceIndirect);
 	const glow = frame.background ? SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(P.x - frame.bgX, P.y - frame.bgY) / SURFACE_BACKGROUND_RADIUS) : 0;
-	for (let c = 0; c < 3; c++) out[c] += (frame.bg[c] * amb + surfaceSum[c] + SURFACE_BACKGROUND_RGB[c] * glow) * t;
+	for (let c = 0; c < 3; c++) {
+		const indirect = useBounce ? Math.min(frame.bg[c] / Math.PI * surfaceIndirect[c] * frame.indirect, surfaceDirectDiffuse[c]) : 0;
+		out[c] += (frame.bg[c] * amb + surfaceSum[c] + SURFACE_BACKGROUND_RGB[c] * glow + indirect) * t;
+	}
 	return out;
 }
 
 // Reduced-resolution CPU image: one sample per step x step CSS cell, SDR shoulder then sRGB bytes.
-function shadeSurfaceImage(frame, sw, sh, step, bytes) {
+function shadeSurfaceImage(frame, sw, sh, step, bytes, bounce) {
 	const px = surfacePixel;
 	for (let cy = 0; cy < sh; cy++) for (let cx = 0; cx < sw; cx++) {
-		shadeSurfaceSample(frame, (cx + 0.5) * step, (cy + 0.5) * step, px);
+		shadeSurfaceSample(frame, (cx + 0.5) * step, (cy + 0.5) * step, px, bounce);
 		const peak = Math.max(px[0], px[1], px[2]);
 		const k = 1 / Math.sqrt(1 + peak * peak);
 		const o = (cy * sw + cx) * 4;
@@ -432,8 +486,9 @@ if (typeof module !== 'undefined') module.exports = {
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,
 	srgbToLinear, linearToSrgb, hexToLinear, fresnelSchlick, ggxDistribution, smithG1, smithG,
-	specularBRDF, surfaceRadiance, ambientTerm, coverageOf, premultiplyCoverage,
+	specularBRDF, surfaceRadiance, surfaceDiffuse, ambientTerm, coverageOf, premultiplyCoverage,
 	SURFACE_LIGHT_SCALE, SURFACE_EMITTER_PEAK, SURFACE_BACKGROUND_RGB, SURFACE_BACKGROUND_RADIUS,
 	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_OPAQUE, radialProfile, emitterStrength,
-	createSurfaceFrame, buildSurfaceFrame, shadeSurfaceSample, shadeSurfaceImage
+	createSurfaceFrame, buildSurfaceFrame, shadeSurfaceReceiver, shadeSurfaceBackground, shadeSurfaceSample, shadeSurfaceImage,
+	surfaceAlpha, surfaceShadowLabel
 };

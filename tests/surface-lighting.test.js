@@ -162,6 +162,13 @@ test('surfaceRadiance returns diffuse plus specular plus emissive, zero behind t
 	assert.ok(out[0] >= 0);
 });
 
+test('surfaceDiffuse isolates diffuse bounce energy from specular and metallic terms', () => {
+	const out = surface.surfaceDiffuse([0.5, 0.25, 0.125], 0, 0, 0, 0, -1, [2, 2, 2], [0, 0, 0]);
+	assert.ok(out[0] > 0 && out[0] > out[1] && out[1] > out[2]);
+	assert.deepEqual(surface.surfaceDiffuse([0.5, 0.25, 0.125], 1, 0, 0, 0, -1, [2, 2, 2], [0, 0, 0]), [0, 0, 0]);
+	assert.ok(surface.surfaceDiffuse([0.5, 0.25, 0.125], 0, 0.5, 0, 0, 1, [2, 2, 2], [0, 0, 0])[0] > 0, 'thin-sheet backlight remains diffuse');
+});
+
 test('specular carries the rendering-equation cosine: hemisphere response never gains energy', () => {
 	const out = [0, 0, 0];
 	for (const metallic of [0, 1]) for (const roughness of [0.08, 0.2, 0.5, 1]) {
@@ -204,13 +211,17 @@ test('Surface frame maps quality and softness into bounded sampling settings', (
 	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
 	assert.equal(frame.sampleCount, 4, 'medium quality samples four points');
 	assert.equal(frame.softness, 0);
+	assert.equal(frame.indirect, 0);
+	scn.lighting.indirect = 1.5;
 	scn.lighting.quality = 'high'; scn.lighting.softness = 1.5;
 	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
 	assert.equal(frame.sampleCount, 8);
 	assert.equal(frame.softness, 1, 'softness clamps to 1');
-	scn.lighting.softness = -0.2;
+	assert.equal(frame.indirect, 1, 'bounce strength clamps to 1');
+	scn.lighting.softness = -0.2; scn.lighting.indirect = -0.2;
 	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
 	assert.equal(frame.softness, 0, 'softness clamps to 0');
+	assert.equal(frame.indirect, 0, 'bounce strength clamps to 0');
 });
 
 test('default material is dielectric, bounded and survives scene capture/prepare', () => {

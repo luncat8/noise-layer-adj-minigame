@@ -66,13 +66,15 @@ Tone mapping/SDR encoding happens only at final presentation/export.
   a source, rather than blurring layer albedo or darkening unrelated sources.
 - **Reflected highlight:** ship direct specular reflection with diffuse shading first;
   roughness broadens highlights and lowers their peak without adding energy.
-- **One-bounce diffuse reflection:** a later quality tier stores direct-only outgoing
-  diffuse radiance per visible receiver in reduced-resolution buffers. Gather a bounded
-  set of points on other planes with distance, cosine and segment-visibility weights.
-  Use direct-only buffers (never the previous frame's bounce); cap the indirect energy
-  budget to the incident diffuse energy. Exclude the same plane and empty texels.
-  Upsample using coverage/plane-aware filtering to avoid bright leaks through silhouettes.
-  Disable this tier on unsupported or budget-limited devices, with an explicit UI label.
+- **One-bounce diffuse reflection:** store direct-only outgoing diffuse radiance per
+  visible receiver and the background in `rgba16float` plane buffers at 1/4 resolution.
+  Gather eight deterministic disk points on every other plane with inverse-square,
+  both-cosine and segment-visibility weights. The same plane and empty texels contribute
+  nothing; buffers never contain a previous frame's bounce. Coverage-premultiplied bilinear
+  upsampling weights by interpolated coverage to avoid silhouette leaks. The receiving
+  surface's added indirect radiance is capped per channel by its direct diffuse radiance.
+  CPU and WebGPU share the layout and sample pattern. Optional targets exist only while
+  Bounce is enabled; unsupported devices keep direct shading and report `bounce unavailable`.
 - Mirror reflections, inter-layer refraction, volumetric scattering, normal maps and
   recursive bounces are outside the first implementation.
 
@@ -90,10 +92,13 @@ Tone mapping/SDR encoding happens only at final presentation/export.
 - Allocate per-plane targets, light buffers and sample patterns at setup/resize/config
   change, not each frame. Reuse upload caches; bound work by MAX_LAYERS, MAX_LIGHTS and
   the selected source samples. Optional indirect buffers exist only while enabled.
-- Benchmark 800×600 and 1920×1080, 4/8 layers, 1/8 lights, stationary and moving tiles.
-  Initial target: direct Surface <= 16.7 ms/frame at 800×600 on the measured reference
-  adapter; report adapter, DPR, CPU/GPU times and quality. Reduce lighting resolution or
-  source samples explicitly when over budget, not physical distance or coverage rules.
+- Benchmark 800×600 and 1920×1080, 4/6 layers (6 is MAX_LAYERS), 1/8 lights, stationary
+  and moving tiles, with bounce off/on. Initial target: direct Surface <= 16.7 ms/frame at
+  800×600 on the measured reference adapter; report adapter, DPR, CPU/GPU times and quality.
+  `run_surface-smoke.py` serves the COI/COEP page `surface-smoke.html`, which measures real
+  browser hardware and automatically saves machine-format logs and screenshots under
+  `experiments/logs/`. Reduce lighting resolution or source samples explicitly when over
+  budget, not physical distance or coverage rules.
 
 ## Controls and persistence
 
@@ -123,8 +128,10 @@ HDR export remains independent. Add explicit bounds and round-trip tests before 
    Delivered: deterministic 1/4/8 disk sampling on CPU and GPU, Softness-scaled disk
    reach, quality-mapped sample counts, CPU/GPU parity fixtures, status labels and the
    sampling benchmark. Hardware budget numbers remain pending a real-adapter run.
-4. **Reflected bounce:** reduced-resolution one-bounce pass, leak/energy tests and explicit
-   unavailable state on the CPU reference until a bounded equivalent is implemented.
+4. **Reflected bounce:** reduced-resolution direct-diffuse and gather passes on CPU and
+   WebGPU, coverage-aware upsampling, per-channel energy cap, leak/visibility tests and an
+   explicit unavailable state on devices below the required texture-array limit.
+   Delivered; real-adapter budget evidence uses `run_surface-smoke.py`.
 
 ## Validation and manual pass
 
@@ -132,11 +139,14 @@ HDR export remains independent. Add explicit bounds and round-trip tests before 
   roughness/Fresnel bounds, no energy gain, source/receiver endpoint exclusion, segment
   intersections in both depth directions, fractional alpha transmission and tile wrapping,
   deterministic disk offsets, quality-to-sample-count mapping, softness clamping,
-  softness-0 equality with the hard point model, monotone penumbra growth and
-  sample-count sensitivity.
+  softness-0 equality with the hard point model, monotone penumbra growth,
+  sample-count sensitivity, direct-only bounce buffers, same-plane exclusion, empty-texel
+  rejection, segment occlusion, coverage-weighted premultiplied upsampling and the
+  indirect energy cap.
 - Rendering: colored opaque plane becomes visibly brighter only where illuminated;
   switching albedo changes reflected color; specular responds to source motion/roughness;
-  a caster blocks only its own source, not a second light or the receiver's emissive term.
+  a caster blocks only its own source, not a second light or the receiver's emissive term;
+  bounce on/off changes a cavity receiver without leaking through transparent texels.
 - Numeric fixtures: two separated receivers, off-center source, opaque and half-alpha
   caster, behind-source caster, hidden plane, transparent receiver, two lights, all lights
   off and depth approaching a plane. Read back linear GPU targets against CPU references

@@ -20,6 +20,7 @@ function createRenderer(canvas) {
 	let lightCount = 0;
 	let lightSprite = null, lightSpriteCss = 0, lightSpriteDpr = 0;
 	const surfaceFrame = createSurfaceFrame();
+	const surfaceBounce = createSurfaceBounce();
 	let surfaceCanvas = null, surfaceCtx = null, surfaceImage = null;
 	const upload = (l, entry) => {
 		if (!entry) {
@@ -156,7 +157,10 @@ function createRenderer(canvas) {
 			surfaceImage = new ImageData(sw, sh);
 		}
 		buildSurfaceFrame(world, w, h, scratchLights, lightCount, surfaceFrame);
-		shadeSurfaceImage(surfaceFrame, sw, sh, step, surfaceImage.data);
+		const useBounce = (world.lighting.indirect ?? 0) > 0;
+		resizeSurfaceBounce(surfaceBounce, useBounce ? w : 0, useBounce ? h : 0);
+		if (useBounce) buildSurfaceBounce(surfaceFrame, surfaceBounce);
+		shadeSurfaceImage(surfaceFrame, sw, sh, step, surfaceImage.data, useBounce ? surfaceBounce : null);
 		surfaceCtx.putImageData(surfaceImage, 0, 0);
 		ctx.globalCompositeOperation = 'source-over';
 		ctx.imageSmoothingEnabled = true;
@@ -407,7 +411,7 @@ function createRenderer(canvas) {
 		ctx.globalAlpha = 1;
 	};
 
-	const surfaceStatus = (L) => 'CPU reference · 1/' + (SURFACE_CPU_STEP[L.quality] ?? SURFACE_CPU_STEP.medium) + ' resolution · ' + surfaceShadowLabel(L);
+	const surfaceStatus = (L) => 'CPU reference · 1/' + (SURFACE_CPU_STEP[L.quality] ?? SURFACE_CPU_STEP.medium) + ' resolution · ' + surfaceShadowLabel(L) + ' · ' + surfaceBounceLabel(L);
 	return { render, renderMatch, refreshMatch, wordMask, surfaceStatus, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
 }
 

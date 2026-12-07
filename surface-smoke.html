@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- surface-smoke.html — real-browser Surface parity, hardware benchmark and evidence capture -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surface · Real-Browser Smoke &amp; Benchmark</title>
+<style>
+body { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0d1118; color: #cdd6e4; margin: 16px; }
+h1 { font-size: 16px; margin: 0 0 4px; color: #e6eefc; }
+p.sub { color: #9fb0c0; max-width: 100ch; margin: 0 0 10px; }
+.ctl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+button, a.btn { background: #1d6fe0; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; font: 600 12px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; cursor: pointer; text-decoration: none; display: inline-block; }
+button:disabled { background: #34414f; color: #8b9bb0; cursor: default; }
+button.sec, a.btn.sec { background: #243041; }
+#status { margin: 8px 0; padding: 6px 10px; border: 1px solid #3a4a61; border-radius: 6px; background: #131c29; color: #ffd479; font-weight: 600; }
+#summary-banner { margin: 8px 0; padding: 8px 12px; border-radius: 6px; border: 1px solid #263043; background: #111824; font-weight: 600; }
+#summary-banner.pass { border-color: #2c6e49; color: #7fd6a4; }
+#summary-banner.fail { border-color: #8c2f39; color: #f08080; }
+#filmstrip { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.thumb-card { background: #0b0e15; border: 1px solid #263043; border-radius: 6px; padding: 6px; width: 256px; }
+.thumb-card img { display: block; width: 256px; height: 160px; object-fit: contain; background: #020308; border-radius: 3px; image-rendering: auto; }
+.thumb-title { font-weight: 600; font-size: 11px; color: #dce6f7; margin-top: 4px; }
+pre#out { white-space: pre-wrap; word-break: break-word; background: #0b0e15; border: 1px solid #263043; border-radius: 6px; padding: 10px; max-height: 55vh; overflow: auto; margin: 10px 0; }
+code { background: #151d28; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Surface · Real-Browser Smoke &amp; Benchmark</h1>
+<p class="sub">
+	Runs the shipping CPU and WebGPU Surface renderers in this browser. Checks compare linear GPU
+	readback with the CPU reference, verify bounce colour/energy/silhouettes, and save screenshots.
+	The benchmark measures 800×600 and 1920×1080, 4/6 layers, 1/8 lights, stationary/moving tiles,
+	and bounce off/on at medium quality with soft shadows, plus a low/medium/high quality and
+	hard/soft sampling sweep. Logs include adapter, DPR and CPU/GPU submit-to-completion timings.
+	Append <code>?quick=1</code> for a two-config benchmark smoke.
+</p>
+<div class="ctl">
+	<button id="run-all" type="button">Run all</button>
+	<button id="run-checks" type="button">Checks + screenshots</button>
+	<button id="run-benchmark" type="button">Hardware benchmark</button>
+	<button id="copy" class="sec" type="button">Copy log</button>
+	<button id="save" class="sec" type="button">Save log</button>
+	<button id="send" class="sec" type="button" hidden>Save evidence</button>
+	<a class="btn sec" href="index.html">← Back to Noise / Field</a>
+</div>
+<div id="status" hidden></div>
+<div id="summary-banner">Ready · use <code>python3 run_surface-smoke.py</code> for automatic log and screenshot saving.</div>
+<div id="filmstrip"></div>
+<pre id="out">booting…</pre>
+
+<script src="noise.js"></script>
+<script src="world.js"></script>
+<script src="lighting.js"></script>
+<script src="surface-lighting.js"></script>
+<script src="surface-bounce.js"></script>
+<script src="text-mask.js"></script>
+<script src="renderer.js"></script>
+<script src="renderer-wgpu-surface.js"></script>
+<script src="renderer-wgpu-bounce.js"></script>
+<script src="renderer-wgpu.js"></script>
+<script src="surface-smoke.js"></script>
+<script>surfaceSmoke.init();</script>
+</body>
+</html>
