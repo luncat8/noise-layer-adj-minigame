@@ -146,3 +146,11 @@ surface light
 depth scale = 0.1 how it works, it it proper implemented, or light model good for it? now big values looks dim
 }
 - items = redefine scene
+
+## geometry
+
+my idea - create smooth geometry of holes or islands and do by them: separate mode or engine to convert all to 3d shapes with some thickness.
+
+possible to select flat | "<" triangle | or sooth rounded borders between front and back surfaces.
+
+think what files we can share, write new plan for this.
