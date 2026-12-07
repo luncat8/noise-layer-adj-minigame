@@ -57,7 +57,7 @@ function lightingGroup() {
 			{ value: "surface", label: "surface" },
 		],
 		get: () => w().lighting.mode ?? "emission",
-		onChange: (v) => { setLighting("mode", v); mode.refresh(); syncSurfaceStatus(); refreshLightDock(); },
+		onChange: (v) => { setLighting("mode", v); mode.refresh(); syncSurfaceStatus(); refreshLightDock(); if (typeof syncMaterial === "function") syncMaterial(); },
 	});
 	modeRow.append(mode.el);
 	grp.body.append(modeRow);

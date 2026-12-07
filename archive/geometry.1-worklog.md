@@ -38,3 +38,19 @@ validation: `solid-cost.cjs` (`steps=6`, 400², step 4, 10k samples, vs thin rim
 decisions: used core filterable `r16float` holding raw signed source texels (`±64`) directly instead of optional `r16snorm`, giving higher precision near the zero contour without staging texture or extensions. Kept `surface-bounce.js` gather visibility thin-only per plan while feeding solid direct diffuse into bounce.
 pitfalls: `surface-lighting.js` is now 768 lines (split candidate before further growth); `d0ccca9` bugs logged in `findings-pitfalls-skills.md`.
 next: `geometry.1` Stage 6 (v6 scene persistence + migration, per-layer Thickness/edge/edgeWidth UI with Rim disable/restore, solid presets) — or check `draft.txt` `## real geometry` perspective mode if prioritizing 3D next.
+
+## Stage 6: v6 scene persistence, solid UX and presets (plan geometry.1)
+plan id: geometry.1 (Stage 6: schema v6, UI controls, HUD toggle, solid presets)
+review: Stages 4–5 checked clean; `index.html` file-map header updated to include `surface-geometry` and `surface-bounce`; `prepareSceneLayer` sets `sdf: null` explicitly.
+changed: `world.js` — feature: added `MAX_THICKNESS`/`MAX_EDGE_WIDTH`/`DEFAULT_EDGE_WIDTH`/`EDGE_PROFILES` and extended `defaultMaterial()` with `{ thickness: 0, edge: "flat", edgeWidth: 8 }`.
+changed: `scene.js` — feature: bumped `SCENE_VERSION` 5→6 (accepts v3–v5), persisted and bounded solid material fields, defaulted missing legacy fields to thin flat sheets.
+changed: `presets.js` — feature: generalized `buildMaterialWorld`, added 4 solid presets (`solid-rounded-ceramic`, `solid-chamfer-slate`, `solid-cursor-relief`, `solid-flat-slabs`) in a dedicated `Solid` optgroup.
+changed: `ui/ui.js`, `style.css` — feature: added `makeSlider().setDisabled`, per-option `makeSeg` tooltips, `.row.is-disabled` styling, `40px` `.row-val` width and taller `.light-dock` scroll cap.
+changed: `ui/panel.js`, `ui/scene-controls.js` — feature: added per-layer Thickness, Edge (`Flat | < | Rounded`) and Bevel controls, Flat sharp/shadow-only note, disabled Backlight & Rim while solid without mutating saved values.
+changed: `ui/light-dock.js` — feature: mirrored Thickness/Edge/Bevel for visible layers only (unanimous highlight for mixed edges, no overwrite on scene load), disabled Rim/Backlight when all visible layers are solid.
+changed: `index.html`, `app.js`, `main.js` — feature: added top-panel `#btn-solid` toggle (`app.toggleSolid` with `WeakMap` restore for per-layer geometry and auto-switched Surface lighting + spotlight on unlit scenes).
+changed: `tests/scene.test.js`, `tests/surface-lighting.test.js`, `tests/light-presets.test.js`, `tests/boot.test.js` — coverage for v6 round-trip, v3–v5 migration, bounds, solid presets, disable/restore, visible-only dock and HUD toggle.
+validation: `node --check` 9/9 pass; full `node --test tests/*.test.js` 160/160 pass (0 fail); `experiments/surface-identity.cjs` unchanged (`14a2539f…`); 280×200 CPU render previews checked all 4 solid presets.
+decisions: clicking `#btn-solid` on an unlit Emission scene auto-enables Surface + a warm front spotlight so solids read immediately, restoring Emission on toggle-off; Keep-on-scene-change leaves solid geometry per-scene.
+pitfalls: `ui/panel.js` is now 609 lines (split candidate); binary alpha-0.5 EDT shows mild 1-texel normal ripples on curved `rounded` diagonals near `u→0`.
+next: draft `geometry.2-plan.md` for standalone WebGPU real-geometry / perspective-camera mode (manual browser DPR 1/2 check remains for `geometry.1`).

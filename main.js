@@ -35,6 +35,10 @@ function wireAndStart(renderer, fallback) {
 	$("btn-scene").addEventListener("click", () => app.toggleControls("scene"));
 	$("btn-light").addEventListener("click", () => app.toggleControls("light"));
 	$("btn-quick-light").addEventListener("click", () => app.toggleQuickLight());
+	$("btn-solid").addEventListener("click", () => {
+		if (isWorldSolid(app.world)) { app.toggleSolid(false); return; }
+		app.runBusy("Building solids…", () => app.toggleSolid(true));
+	});
 	$("mode-play").addEventListener("click", () => app.setMode("playground"));
 	$("mode-match").addEventListener("click", () => app.setMode("match"));
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));

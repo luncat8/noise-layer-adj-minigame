@@ -277,9 +277,9 @@ test('rimShape is an additive directional term, zero at rim or edge 0, with a st
 
 test('default material is dielectric, bounded and survives scene capture/prepare', () => {
 	const m = world.defaultMaterial();
-	assert.deepEqual(m, { roughness: 0.5, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0, rim: 0 });
+	assert.deepEqual(m, { roughness: 0.5, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0, rim: 0, thickness: 0, edge: 'flat', edgeWidth: 8 });
 	const w = world.newScene();
-	w.layers[0].material = { roughness: 0.2, metallic: 0.5, emissive: '#ff8040', emissiveStrength: 1.5, transmission: 0.25, rim: 0.4 };
+	w.layers[0].material = { roughness: 0.2, metallic: 0.5, emissive: '#ff8040', emissiveStrength: 1.5, transmission: 0.25, rim: 0.4, thickness: 0.45, edge: 'rounded', edgeWidth: 12 };
 	const captured = scene.captureWorldScene(w);
 	assert.deepEqual(captured.layers[0].material, w.layers[0].material);
 	// Untouched layers serialize the defaults explicitly.
@@ -289,13 +289,16 @@ test('default material is dielectric, bounded and survives scene capture/prepare
 	assert.equal(prepared.layers[0].roughness, undefined);
 	assert.equal(prepared.layers[0].material.roughness, 0.2);
 	assert.equal(prepared.layers[1].material.metallic, 0);
+	assert.equal(prepared.layers[1].material.thickness, 0);
+	assert.equal(prepared.layers[1].material.edge, 'flat');
+	assert.equal(prepared.layers[1].material.edgeWidth, 8);
 });
 
 test('scene layer validation bounds materials and rejects malformed values', () => {
 	const w = world.newScene();
 	const captured = scene.captureWorldScene(w);
 	const base = JSON.parse(JSON.stringify(captured));
-	const good = { roughness: 0.08, metallic: 1, emissive: '#1A2B3C', emissiveStrength: 4, transmission: 1, rim: 0.6 };
+	const good = { roughness: 0.08, metallic: 1, emissive: '#1A2B3C', emissiveStrength: 4, transmission: 1, rim: 0.6, thickness: 0.8, edge: 'chamfer', edgeWidth: 24 };
 	base.layers[0].material = good;
 	const prepared = scene.prepareWorldScene(base);
 	assert.deepEqual(prepared.layers[0].material, { ...good, emissive: '#1a2b3c' });
@@ -310,15 +313,25 @@ test('scene layer validation bounds materials and rejects malformed values', () 
 		{ rim: 1.2 },
 		{ rim: -0.1 },
 		{ roughness: 'soft' },
+		{ thickness: -0.01 },
+		{ thickness: 0.81 },
+		{ thickness: Number.NaN },
+		{ thickness: Number.POSITIVE_INFINITY },
+		{ thickness: 'thick' },
+		{ edgeWidth: -1 },
+		{ edgeWidth: 24.5 },
+		{ edgeWidth: Number.NaN },
+		{ edge: 'bevel' },
+		{ edge: 1 },
 	];
 	for (const bad of bads) {
 		const data = JSON.parse(JSON.stringify(base));
 		data.layers[0].material = bad;
-		assert.throws(() => scene.prepareWorldScene(data), /scene/i);
+		assert.throws(() => scene.prepareWorldScene(data), /scene|Unsupported/i);
 	}
 });
 
-test('v5 scenes persist lighting settings, lights and materials; v3 and v4 scenes stay compatible', () => {
+test('v6 scenes persist lighting settings, lights and solid materials; v3, v4 and v5 scenes stay compatible', () => {
 	const w = world.newScene();
 	w.lighting.mode = 'surface';
 	w.lighting.ambient = 0.3;
@@ -328,21 +341,21 @@ test('v5 scenes persist lighting settings, lights and materials; v3 and v4 scene
 	w.lighting.indirect = 0.2;
 	w.lighting.rimWidth = 7.5;
 	lighting.spawnLight(w, 0.25, 0.75, 1.5, 0.6, [1, 0.5, 0.25], 0.5);
-	w.layers[1].material = { roughness: 0.15, metallic: 0.3, emissive: '#0080ff', emissiveStrength: 0.8, transmission: 0.1, rim: 0.7 };
+	w.layers[1].material = { roughness: 0.15, metallic: 0.3, emissive: '#0080ff', emissiveStrength: 0.8, transmission: 0.1, rim: 0.7, thickness: 0.5, edge: 'chamfer', edgeWidth: 10 };
 	const captured = scene.captureWorldScene(w);
 	assert.deepEqual(captured.lighting, w.lighting);
 	assert.deepEqual(captured.lights, [{ x: 0.25, y: 0.75, z: 1.5, i: 0.6, color: [1, 0.5, 0.25], radius: 0.5 }]);
 	assert.deepEqual(captured.layers[1].material, w.layers[1].material);
-	const prepared = scene.prepareScene(scene.captureScene({ mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } }));
+	const fullCaptured = scene.captureScene({ mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
+	assert.equal(fullCaptured.version, 6);
+	const prepared = scene.prepareScene(fullCaptured);
 	assert.deepEqual(prepared.world.lighting, w.lighting);
 	assert.deepEqual(prepared.world.lights, captured.lights);
 	assert.deepEqual(prepared.world.layers[1].material, w.layers[1].material);
 
 	// A v3 scene without the new fields loads with emission mode and default dielectric materials.
-	const legacyScene = scene.captureScene({ mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
-	const legacy = JSON.parse(JSON.stringify(legacyScene));
+	const legacy = JSON.parse(JSON.stringify(fullCaptured));
 	legacy.version = 3;
-	// Drop the new fields entirely, as a v3 file would.
 	delete legacy.world.lights;
 	delete legacy.world.layers[1].material;
 	for (const key of ['mode', 'ambient', 'depthScale', 'softness', 'quality', 'indirect', 'rimWidth']) delete legacy.world.lighting[key];
@@ -353,12 +366,28 @@ test('v5 scenes persist lighting settings, lights and materials; v3 and v4 scene
 	assert.deepEqual(legacyPrepared.world.lights, []);
 	assert.deepEqual(legacyPrepared.world.layers[1].material, world.defaultMaterial());
 
-	// A v4 scene has materials without rim and loads with rim 0.
-	const v4 = JSON.parse(JSON.stringify(legacyScene));
+	// A v4 scene has materials without rim or solid geometry fields.
+	const v4 = JSON.parse(JSON.stringify(fullCaptured));
 	v4.version = 4;
-	delete v4.world.layers[1].material.rim;
+	for (const key of ['rim', 'thickness', 'edge', 'edgeWidth']) delete v4.world.layers[1].material[key];
 	const v4Prepared = scene.prepareScene(v4);
 	assert.equal(v4Prepared.world.layers[1].material.rim, 0);
+	assert.equal(v4Prepared.world.layers[1].material.thickness, 0);
+	assert.equal(v4Prepared.world.layers[1].material.edge, 'flat');
+	assert.equal(v4Prepared.world.layers[1].material.edgeWidth, 8);
+
+	// A v5 scene keeps rim and defaults missing solid geometry fields to thin flat sheets.
+	const v5 = JSON.parse(JSON.stringify(fullCaptured));
+	v5.version = 5;
+	for (const key of ['thickness', 'edge', 'edgeWidth']) delete v5.world.layers[1].material[key];
+	const v5Prepared = scene.prepareScene(v5);
+	assert.equal(v5Prepared.world.layers[1].material.rim, 0.7);
+	assert.equal(v5Prepared.world.layers[1].material.thickness, 0);
+	assert.equal(v5Prepared.world.layers[1].material.edge, 'flat');
+	assert.equal(v5Prepared.world.layers[1].material.edgeWidth, 8);
+
+	// Reject unknown future versions atomically.
+	assert.throws(() => scene.prepareScene({ ...fullCaptured, version: 7 }), /version/);
 
 	// Selecting surface mode never rewrites material fields.
 	const before = JSON.stringify(prepared.world.layers[1].material);

@@ -1,4 +1,4 @@
-// owns: v4 scene schema (v3 compat), lossless painted tile persistence, PNG round-trip and preset regressions
+// owns: v6 scene schema (v3-v5 compat), lossless painted tile persistence, PNG round-trip and preset regressions
 // edit for: schema rules, paint codec bounds, preset determinism and untouched-mode preservation
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -70,7 +70,7 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 	const m = makeMatchState(256, 'speed');
 	const controls = { dial: 'polar', assist: 'distance', fine: true, autoPrecision: true, adaptiveTime: false };
 	const captured = scene.captureScene({ mode: 'playground', paused: true, world: w, match: m, controls });
-	assert.equal(captured.version, 5);
+	assert.equal(captured.version, 6);
 	assert.equal(captured.world.layers[0].paint, null);
 	assert.equal(typeof captured.world.layers[1].paint, 'number');
 	assert.equal(typeof captured.world.layers[2].paint, 'number');
@@ -128,7 +128,7 @@ test('prepareScene rejects v1 scenes, bad bounds, duplicate ids, inconsistent ma
 });
 
 test('all built-in presets build deterministically, preserve pause and untouched mode, and reject unknown ids', () => {
-	assert.ok(presets.BUILTIN_PRESETS.length >= 20);
+	assert.ok(presets.BUILTIN_PRESETS.length >= 24);
 	const w = world.newScene();
 	w.layers[0].painted = true;
 	w.layers[0].pix[0] = 77;

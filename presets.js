@@ -151,6 +151,62 @@ const BUILTIN_PRESETS = [
 		]
 	},
 	{
+		id: 'solid-rounded-ceramic', name: 'Solid · rounded ceramic', mode: 'playground', seed: 61907, stack: 'solid', pal: 3, bg: '#080c10', depth: 0,
+		description: 'Three thick rounded-bevel ceramic plates with glossy organic holes under warm and cool surface lights.',
+		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.14, softness: 0.25, quality: 'medium', indirect: 0.2 },
+		lights: [
+			{ x: 0.32, y: 0.34, z: 0, i: 0.85, color: [1, 0.82, 0.62], radius: 0.32 },
+			{ x: 0.74, y: 0.66, z: 1.3, i: 0.75, color: [0.42, 0.82, 1], radius: 0.32 }
+		],
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'cells', amount: 0.56, hsize: 0.72, slope: 2.1, a: '#efe5d4', b: '#c9b89f' }, angle: 0.35, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.24, metallic: 0.08, thickness: 0.42, edge: 'rounded', edgeWidth: 12 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1.1, slope: 1.9, a: '#d27c54', b: '#7b3c27' }, angle: 2.05, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.3, metallic: 0.12, thickness: 0.48, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'dots', amount: 0.4, hsize: 0.72, slope: 2.2, a: '#4a8f96', b: '#183b44' }, angle: -0.95, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.36, metallic: 0.14, thickness: 0.54, edge: 'rounded', edgeWidth: 10 } }
+		]
+	},
+	{
+		id: 'solid-chamfer-slate', name: 'Solid · chamfered slate', mode: 'playground', seed: 53129, stack: 'solid', pal: 7, bg: '#06070a', depth: 0,
+		description: 'Crisp chamfered (<) cutouts in metallic slate, brass and deep indigo casting depth-aware shadows.',
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.12, softness: 0.2, quality: 'medium' },
+		lights: [
+			{ x: 0.28, y: 0.38, z: 0, i: 0.9, color: [1, 0.72, 0.42], radius: 0.3 },
+			{ x: 0.72, y: 0.58, z: 1.2, i: 0.7, color: [0.52, 0.76, 1], radius: 0.32 }
+		],
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'squares', amount: 0.55, hsize: 4 / 6, slope: 1.8, a: '#b5bec9', b: '#5c6673' }, angle: 0.18, speed: 6, scale: 0.95, opacity: 1, material: { roughness: 0.32, metallic: 0.35, thickness: 0.38, edge: 'chamfer', edgeWidth: 10 } },
+			{ gen: { holes: 'cells', amount: 0.5, hsize: 0.7, slope: 2, dist: 'ridged', a: '#d8b475', b: '#73572a' }, angle: 1.72, speed: 4, scale: 1.2, opacity: 1, material: { roughness: 0.28, metallic: 0.55, thickness: 0.46, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'squares', amount: 0.42, hsize: 5 / 6, slope: 1.6, a: '#5d6b8a', b: '#232a3d' }, angle: -1.1, speed: 3, scale: 1.45, opacity: 1, material: { roughness: 0.38, metallic: 0.25, thickness: 0.55, edge: 'chamfer', edgeWidth: 8 } }
+		]
+	},
+	{
+		id: 'solid-cursor-relief', name: 'Solid · gilded cursor', mode: 'playground', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0,
+		description: 'Move the pointer over metallic rounded and chamfered reliefs; scroll wheel sinks the light between slabs.',
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.18, quality: 'medium' },
+		cursor: { on: true, z: 0.15, i: 1.15, radius: 0.26, color: [1, 0.88, 0.66] },
+		layers: [
+			{ gen: { holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.42, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.48, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.55, edge: 'rounded', edgeWidth: 10 } }
+		]
+	},
+	{
+		id: 'solid-flat-slabs', name: 'Solid · flat slabs', mode: 'playground', seed: 39443, stack: 'solid', pal: 6, bg: '#090706', depth: 0,
+		description: 'Thick sharp-edged slabs (shadow-only vertical walls top-down) blocking front and mid-stack lights.',
+		lighting: { mode: 'surface', ambient: 0.09, depthScale: 0.18, softness: 0.2, quality: 'medium' },
+		lights: [
+			{ x: 0.34, y: 0.32, z: 0, i: 0.72, color: [1, 0.84, 0.66], radius: 0.32 },
+			{ x: 0.68, y: 0.62, z: 1.35, i: 0.95, color: [1, 0.54, 0.28], radius: 0.28 }
+		],
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'squares', amount: 0.56, hsize: 5 / 6, slope: 1.9, a: '#e2cba5', b: '#8f724d' }, angle: 0.12, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.55, metallic: 0.05, thickness: 0.6, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1, slope: 1.7, a: '#ad7a52', b: '#543522' }, angle: 2.2, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.6, metallic: 0.05, thickness: 0.65, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'dots', amount: 0.36, hsize: 0.7, slope: 2, a: '#6b5344', b: '#2b1e16' }, angle: -0.9, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.68, metallic: 0, thickness: 0.7, edge: 'flat', edgeWidth: 8 } }
+		]
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -225,13 +281,14 @@ function buildGlowWorld(recipe) {
 	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: [] };
 }
 
-function buildRimWorld(recipe) {
+function buildMaterialWorld(recipe) {
 	const pal = recipe.pal ?? 1;
+	const defaultEdge = recipe.stack === 'solid' ? 0 : 7;
 	const layers = recipe.layers.map((spec, i) => {
 		const rand = rng(recipe.seed + i * 7919);
 		const gen = {
 			seed: recipe.seed + i * 7919, mode: 'duo', slope: 1.6, smooth: 0.18,
-			dist: 'gauss', contrast: 1.1, hslope: 0.8, edge: 7, rim: 0,
+			dist: 'gauss', contrast: 1.1, hslope: 0.8, edge: defaultEdge, rim: 0,
 			...spec.gen
 		};
 		const layer = presetLayer(i, gen, spec.angle, spec.speed, spec.scale, spec.opacity, 'normal', rand() * SPAN, rand() * SPAN, spec.angle + 2);
@@ -240,13 +297,13 @@ function buildRimWorld(recipe) {
 	});
 	return {
 		pal, name: recipe.name, bg: recipe.bg, ink: PALETTES[pal].ink,
-		fade: 0, shadow: 0, tol: 8, rate: 1, layers,
+		fade: recipe.depth ?? 0, shadow: 0, tol: 8, rate: 1, layers,
 		lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: []
 	};
 }
 
 function buildPresetWorld(recipe) {
-	if (recipe.stack === 'rim') return buildRimWorld(recipe);
+	if (recipe.stack === 'rim' || recipe.stack === 'solid') return buildMaterialWorld(recipe);
 	if (recipe.stack === 'glow') return buildGlowWorld(recipe);
 	const r = rng(recipe.seed);
 	const brown = recipe.distribution === 'brown';
@@ -318,11 +375,16 @@ function loadBuiltinPreset(id) {
 }
 
 function initPresets(select, onStatus) {
-	for (const mode of ['playground', 'match']) {
+	const groups = [
+		{ label: 'Playground', match: (r) => r.mode === 'playground' && r.stack !== 'solid' },
+		{ label: 'Solid', match: (r) => r.mode === 'playground' && r.stack === 'solid' },
+		{ label: 'Match', match: (r) => r.mode === 'match' }
+	];
+	for (const spec of groups) {
 		const group = document.createElement('optgroup');
-		group.label = mode === 'playground' ? 'Playground' : 'Match';
+		group.label = spec.label;
 		for (const recipe of BUILTIN_PRESETS) {
-			if (recipe.mode !== mode) continue;
+			if (!spec.match(recipe)) continue;
 			const opt = document.createElement('option');
 			opt.value = recipe.id;
 			opt.textContent = recipe.name;

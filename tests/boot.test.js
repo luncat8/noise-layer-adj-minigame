@@ -391,3 +391,102 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	g('app.toggleQuickLight()');
 	assert.equal(byId['light-dock'].hidden, false);
 });
+
+test('solid material controls disable and restore rim/backlight, label flat, mirror visible layers and toggle from HUD', () => {
+	const { sandbox, byId } = boot();
+	const g = code => vm.runInContext(code, sandbox);
+	const input = (slider, value) => { slider.input.value = String(value); slider.input.listeners.input(); };
+	let renders = 0;
+	g('app.renderer').render = () => { renders++; };
+
+	// Preset selector lists a dedicated Solid optgroup and every preset option.
+	const optgroups = byId['preset-select'].children.map(n => n.label);
+	assert.deepEqual(optgroups, ['Playground', 'Solid', 'Match']);
+	const optionCount = byId['preset-select'].children.reduce((n, grp) => n + grp.children.length, 0);
+	assert.equal(optionCount, g('BUILTIN_PRESETS.length'));
+
+	// Per-layer Editor controls: save rim/backlight, disable while solid, restore at thickness 0.
+	g('app.toggleEditor(true)');
+	const mat = g('panel.matRefs');
+	input(mat.rim, 0.75);
+	input(mat.transmission, 0.4);
+	assert.equal(mat.rim.input.disabled, false);
+	assert.equal(mat.transmission.input.disabled, false);
+	assert.equal(mat.edgeWidth.input.disabled, true, 'bevel disabled at thickness 0');
+	assert.match(mat.edgeNote.textContent, /sharp.*shadow-only/i);
+	assert.equal(mat.thinNote.hidden, true);
+	assert.equal(byId['btn-solid'].classList.contains('on'), false);
+
+	input(mat.thickness, 0.5);
+	assert.equal(mat.rim.input.disabled, true);
+	assert.equal(mat.transmission.input.disabled, true);
+	assert.equal(mat.thinNote.hidden, false);
+	assert.equal(mat.edgeWidth.input.disabled, true, 'bevel stays disabled for Flat');
+	assert.equal(g('app.world.layers[0].material.rim'), 0.75, 'saved rim retained while solid');
+	assert.equal(g('app.world.layers[0].material.transmission'), 0.4, 'saved backlight retained while solid');
+	assert.equal(byId['btn-solid'].classList.contains('on'), true);
+
+	// Switch to Chamfer (<) and Rounded; bevel unlocks and updates width.
+	assert.deepEqual(Array.from(mat.edgeSeg.el.children, b => b.textContent), ['Flat', '<', 'Rounded']);
+	mat.edgeSeg.el.children[1].listeners.click();
+	assert.equal(g('app.world.layers[0].material.edge'), 'chamfer');
+	assert.equal(mat.edgeWidth.input.disabled, false);
+	input(mat.edgeWidth, 14);
+	assert.equal(g('app.world.layers[0].material.edgeWidth'), 14);
+
+	// Returning thickness to 0 re-enables Rim/Backlight with their exact saved values.
+	input(mat.thickness, 0);
+	assert.equal(mat.rim.input.disabled, false);
+	assert.equal(mat.transmission.input.disabled, false);
+	assert.equal(+mat.rim.input.value, 0.75);
+	assert.equal(+mat.transmission.input.value, 0.4);
+	assert.equal(mat.edgeWidth.input.disabled, true);
+	assert.equal(byId['btn-solid'].classList.contains('on'), false);
+
+	// Top-panel Solid toggle enables Surface lighting + spotlight on unlit emission scenes and restores on off.
+	assert.equal(g('app.world.lighting.mode'), 'emission');
+	g('app.toggleSolid(true)');
+	assert.equal(renders, 1);
+	assert.equal(g('app.world.lighting.mode'), 'surface');
+	assert.ok(g('app.world.lights.length') > 0);
+	assert.ok(g('app.world.layers.every(l => l.material.thickness > 0)'));
+	assert.equal(g('app.world.layers[0].material.rim'), 0.75);
+	assert.equal(byId['btn-solid'].classList.contains('on'), true);
+	g('app.toggleSolid(false)');
+	assert.equal(renders, 2);
+	assert.equal(g('app.world.lighting.mode'), 'emission');
+	assert.equal(g('app.world.lights.length'), 0);
+	assert.ok(g('app.world.layers.every(l => l.material.thickness === 0)'));
+	assert.equal(g('app.world.layers[0].material.rim'), 0.75);
+	assert.equal(byId['btn-solid'].classList.contains('on'), false);
+
+	// Light dock mirrors visible layers only and never overwrites per-layer recipes on load.
+	g("loadBuiltinPreset('solid-cursor-relief')");
+	const dock = g('lightDockState.refs');
+	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.edge)')), JSON.stringify(['rounded', 'chamfer', 'rounded']));
+	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.thickness)')), JSON.stringify([0.42, 0.48, 0.55]));
+	assert.ok(dock.edge.el.children.every(b => !b.classList.contains('on')), 'mixed edge profiles leave no false highlight');
+	assert.equal(dock.rim.input.disabled, true);
+	assert.equal(dock.backlight.input.disabled, true);
+	assert.equal(byId['btn-solid'].classList.contains('on'), true);
+
+	g('app.world.layers[1].visible = false');
+	input(dock.thickness, 0.35);
+	dock.edge.el.children[1].listeners.click();
+	input(dock.edgeWidth, 16);
+	assert.equal(g('app.world.layers[0].material.thickness'), 0.35);
+	assert.equal(g('app.world.layers[2].material.thickness'), 0.35);
+	assert.equal(g('app.world.layers[0].material.edge'), 'chamfer');
+	assert.equal(g('app.world.layers[2].material.edgeWidth'), 16);
+	assert.equal(g('app.world.layers[1].material.thickness'), 0.48, 'hidden layer stays untouched');
+	assert.equal(g('app.world.layers[1].material.edgeWidth'), 9, 'hidden layer bevel stays untouched');
+
+	// Solid toggle remembers custom flat slab settings across off -> on and hides in match mode.
+	g("loadBuiltinPreset('solid-flat-slabs')");
+	g('app.toggleSolid(false)');
+	assert.ok(g('app.world.layers.every(l => l.material.thickness === 0)'));
+	g('app.toggleSolid(true)');
+	assert.equal(JSON.stringify(g('app.world.layers.map(l => [l.material.thickness, l.material.edge])')), JSON.stringify([[0.6, 'flat'], [0.65, 'flat'], [0.7, 'flat']]));
+	g("app.setMode('match')");
+	assert.equal(byId['btn-solid'].hidden, true);
+});

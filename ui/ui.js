@@ -26,8 +26,12 @@ function makeSlider(o) {
 		fmt();
 		o.onInput(+input.value);
 	});
+	const setDisabled = (off) => {
+		input.disabled = Boolean(off);
+		wrap.classList.toggle("is-disabled", Boolean(off));
+	};
 	wrap.append(input, val);
-	return { el: wrap, input, fmt };
+	return { el: wrap, input, fmt, setDisabled };
 }
 
 function makeRange(o) {
@@ -72,6 +76,7 @@ function makeSeg(o) {
 		const txt = typeof opt === "object" ? opt.label : opt;
 		const b = elt("button", null, txt);
 		b.type = "button";
+		if (typeof opt === "object" && opt.title) b.title = opt.title;
 		b.addEventListener("click", () => o.onChange(val));
 		box.append(b);
 		btns.set(val, b);

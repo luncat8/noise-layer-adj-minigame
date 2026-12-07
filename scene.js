@@ -1,7 +1,7 @@
-// owns: versioned v5 scene schema, lossless tile paint codec, validation and atomic preparation
+// owns: versioned v6 scene schema (accepts v3-v5), lossless tile paint codec, validation and atomic preparation
 // edit for: serialized scene fields, bounds checks, tile encoding
 const SCENE_FORMAT = 'noise-field/scene';
-const SCENE_VERSION = 5;
+const SCENE_VERSION = 6;
 const GEN_MODES = ['grey', 'rgb', 'duo'];
 const GEN_DISTS = ['gauss', 'uniform', 'bimodal', 'ridged', 'terrace'];
 const GEN_HOLES = ['none', 'blobs', 'veins', 'bands', 'cells', 'dots', 'squares', 'tone'];
@@ -218,7 +218,17 @@ function captureSceneLayer(l, paint = encodeLayerPaint(l)) {
 		lightAnchor: lightAnchorFor(l.pix, TILE, l.lightAnchor),
 		angle: l.angle, speed: l.speed, scale: l.scale, secret: l.secret,
 		opacity: l.opacity, blend: l.blend, visible: l.visible, ox: l.ox, oy: l.oy,
-		material: { roughness: m.roughness, metallic: m.metallic, emissive: m.emissive, emissiveStrength: m.emissiveStrength, transmission: m.transmission, rim: m.rim ?? 0 },
+		material: {
+			roughness: m.roughness,
+			metallic: m.metallic,
+			emissive: m.emissive,
+			emissiveStrength: m.emissiveStrength,
+			transmission: m.transmission,
+			rim: m.rim ?? 0,
+			thickness: m.thickness ?? 0,
+			edge: m.edge ?? 'flat',
+			edgeWidth: m.edgeWidth ?? DEFAULT_EDGE_WIDTH
+		},
 		paint
 	};
 }
@@ -248,7 +258,10 @@ function prepareSceneLayer(data, seenIds, textures) {
 			emissive: data.material.emissive === undefined ? base.emissive : sceneHex(data.material.emissive),
 			emissiveStrength: data.material.emissiveStrength === undefined ? base.emissiveStrength : sceneNumber(data.material.emissiveStrength, 0, 4),
 			transmission: data.material.transmission === undefined ? base.transmission : sceneNumber(data.material.transmission, 0, 1),
-			rim: data.material.rim === undefined ? base.rim : sceneNumber(data.material.rim, 0, 1)
+			rim: data.material.rim === undefined ? base.rim : sceneNumber(data.material.rim, 0, 1),
+			thickness: data.material.thickness === undefined ? base.thickness : sceneNumber(data.material.thickness, 0, MAX_THICKNESS),
+			edge: data.material.edge === undefined ? base.edge : sceneChoice(data.material.edge, EDGE_PROFILES),
+			edgeWidth: data.material.edgeWidth === undefined ? base.edgeWidth : sceneNumber(data.material.edgeWidth, 0, MAX_EDGE_WIDTH)
 		};
 	}
 	return {
@@ -265,7 +278,7 @@ function prepareSceneLayer(data, seenIds, textures) {
 		oy: (((sceneNumber(data.oy, -period * 4, period * 4) % period) + period) % period),
 		ex: 1, ey: 1, coh: 0, phase: 0,
 		material,
-		pix: decoded.pix, painted: decoded.painted, dirty: true,
+		pix: decoded.pix, sdf: null, painted: decoded.painted, dirty: true,
 		lightAnchor: lightAnchorFor(decoded.pix, TILE, anchor)
 	};
 }
@@ -408,7 +421,7 @@ function captureScene(source) {
 // Validates and allocates everything in pure JS without mutating live state.
 function prepareScene(data) {
 	sceneObject(data);
-	if (data.format !== SCENE_FORMAT || (data.version !== 3 && data.version !== 4 && data.version !== SCENE_VERSION)) {
+	if (data.format !== SCENE_FORMAT || (data.version !== 3 && data.version !== 4 && data.version !== 5 && data.version !== SCENE_VERSION)) {
 		throw Error('Unsupported Noise Field scene version.');
 	}
 	const mode = sceneChoice(data.mode, ['playground', 'match']);

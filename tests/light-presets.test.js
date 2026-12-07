@@ -91,3 +91,31 @@ test('rim scenes isolate background and cursor light and persist their layered m
 	assert.equal(cursorLight.on, false);
 	Object.assign(cursorLight, prior);
 });
+
+test('solid presets cover rounded, chamfer, cursor and flat profiles and round-trip through v6', () => {
+	const ids = ['solid-rounded-ceramic', 'solid-chamfer-slate', 'solid-cursor-relief', 'solid-flat-slabs'];
+	const prior = { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, radius: cursorLight.radius, color: cursorLight.color };
+	for (const id of ids) {
+		const recipe = scenePresets.BUILTIN_PRESETS.find(p => p.id === id);
+		assert.ok(recipe, id);
+		const built = scenePresets.buildPresetWorld(recipe);
+		const prepared = prepareWorldScene(built);
+		assert.equal(built.lighting.mode, 'surface');
+		assert.equal(built.layers.length, 3);
+		assert.ok(built.layers.every(l => l.material.thickness > 0 && l.material.thickness <= MAX_THICKNESS));
+		assert.ok(built.layers.every(l => l.gen.edge === 0));
+		assert.deepEqual(prepared.layers.map(l => l.material), built.layers.map(l => l.material));
+		assert.deepEqual(captureWorldScene(prepared).layers.map(l => l.material), built.layers.map(l => l.material));
+	}
+	assert.ok(scenePresets.buildPresetWorld(scenePresets.BUILTIN_PRESETS.find(p => p.id === 'solid-rounded-ceramic')).layers.every(l => l.material.edge === 'rounded'));
+	assert.ok(scenePresets.buildPresetWorld(scenePresets.BUILTIN_PRESETS.find(p => p.id === 'solid-chamfer-slate')).layers.every(l => l.material.edge === 'chamfer'));
+	assert.ok(scenePresets.buildPresetWorld(scenePresets.BUILTIN_PRESETS.find(p => p.id === 'solid-flat-slabs')).layers.every(l => l.material.edge === 'flat'));
+	const cursorRecipe = scenePresets.BUILTIN_PRESETS.find(p => p.id === 'solid-cursor-relief');
+	assert.deepEqual(scenePresets.buildPresetWorld(cursorRecipe).layers.map(l => l.material.edge), ['rounded', 'chamfer', 'rounded']);
+	scenePresets.applyPresetCursor(cursorRecipe);
+	assert.equal(cursorLight.on, true);
+	assert.equal(cursorLight.z, 0.15);
+	scenePresets.applyPresetCursor(scenePresets.BUILTIN_PRESETS.find(p => p.id === 'solid-chamfer-slate'));
+	assert.equal(cursorLight.on, false);
+	Object.assign(cursorLight, prior);
+});

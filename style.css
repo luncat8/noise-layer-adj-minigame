@@ -141,7 +141,7 @@ summary::-webkit-details-marker { display: none; }
 	top: 68px;
 	bottom: auto;
 	width: 272px;
-	max-height: min(58vh, 420px);
+	max-height: min(64vh, 520px);
 }
 .quick-light-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
 .quick-light-body .row-label { width: 92px; }
@@ -196,8 +196,9 @@ summary::-webkit-details-marker { display: none; }
 .gap { height: 4px; }
 
 .row { display: flex; align-items: center; gap: 8px; height: 24px; }
+.row.is-disabled { opacity: 0.45; }
 .row-label { flex: none; width: 72px; color: rgba(255, 255, 255, 0.5); }
-.row-val { flex: none; width: 32px; text-align: right; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.4); }
+.row-val { flex: none; width: 40px; text-align: right; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.4); }
 .tool-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .check-row {
 	display: flex;
@@ -288,6 +289,7 @@ input[type="range"] {
 	background: transparent;
 	cursor: pointer;
 }
+input[type="range"]:disabled { cursor: default; }
 input[type="range"]::-webkit-slider-runnable-track { height: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
 input[type="range"]::-webkit-slider-thumb {
 	-webkit-appearance: none;

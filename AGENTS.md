@@ -158,7 +158,7 @@ plateau with a hot first pixel at narrow widths, power falloff to the set width 
 strong source-facing lobe, mirrored through CPU and WebGPU; evidence is in
 `archive/lighting.11-worklog.md`. A shadow-filling
 bounce that can lift fully occluded receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not
-implemented. Geometry.1 (`geometry.1-plan.md`) solid layers: the alpha SDF cache, CPU reference bevel shading, WebGPU `r16float` SDF mirror/WGSL bevel BRDF, and bounded height-aware solid occlusion + concave hole self-shadowing (`SURFACE_SHADOW_STEPS = 6`) are implemented and parity-verified (evidence in `archive/geometry.1-worklog.md`); Stage 6 (v6 scene persistence, Thickness/edge/edgeWidth UI with Rim disable/restore, and solid presets) is pending. Next is `geometry.1` Stage 6 or `text-layers.4-plan.md` (phase 4 complementary solid-layer text with Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page remain deferred.
+implemented. Geometry.1 (`geometry.1-plan.md`) solid layers are implemented end to end (Stages 1–6; evidence in `archive/geometry.1-worklog.md`): alpha SDF cache, CPU reference bevel shading, WebGPU `r16float` SDF mirror/WGSL bevel BRDF, bounded height-aware solid occlusion + concave hole self-shadowing (`SURFACE_SHADOW_STEPS = 6`), v6 scene persistence (`v3`–`v5` compat), per-layer Editor controls (Thickness, Edge `Flat | < | Rounded`, Bevel, disabled/restored Backlight & Rim, Flat sharp/shadow-only note), Quick-light visible-layer mirroring, top-bar `#btn-solid` toggle, and 4 solid presets under the `Solid` optgroup; manual DPR 1/2 visual checks remain. Next is drafting the WebGPU real-geometry / perspective-camera plan (`draft.txt` `## real geometry`) or `text-layers.4-plan.md` (phase 4 complementary solid-layer text with Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page remain deferred.
 
 Validate runtime changes with `node --test tests/*.test.js`; subject plans own their manual passes. Documentation-only changes require link/consistency checks rather than runtime reruns.
 
@@ -184,8 +184,8 @@ if something is not clear or you have better idea than draft - ask user with few
 - surface-bounce.js — owns reduced-resolution direct-diffuse buffers, bounded one-bounce gather, visibility/cosine weights and coverage-weighted upsampling. edit for bounce resolution, samples and filtering.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
-- scene.js — owns v5 scene schema (accepts v3 and v4), shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
-- presets.js — owns built-in playground/match recipes, rim layer/material scenes, preset cursor defaults and preset picker. edit for presets.
+- scene.js — owns v6 scene schema (accepts v3–v5), shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
+- presets.js — owns built-in playground/solid/match recipes, rim and solid layer/material scenes, preset cursor defaults and preset picker. edit for presets.
 - renderer.js — owns the CPU reference renderer: playground compositing, reduced-resolution Surface reference, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
 - renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips in a bounded layer texture array, core filterable `r16float` per-layer SDF array with lazy `syncSdf` upload, encoded-space match, HDR/SDR presentation, SDR snapshots and device resources. edit for GPU rendering and lifecycle.
 - renderer-wgpu-surface.js — owns shared WGSL Surface lighting (rim shape, solid bevel receivers, general-normal BRDF, height-aware solid shadow march), `r16float` SDF packing, uniform packing and direct/bounce lit-compose pipelines; mirrors surface-lighting.js. edit for GPU Surface shading.
@@ -201,9 +201,9 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui/text-layer-controls.js — planned layer-text direction/phase controls and Manual/Auto variant settings.
 - ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.
 - ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
-- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator controls, material group including backlight and rim. edit for editor UX.
+- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator controls, material group including backlight, rim and solid thickness/edge/bevel controls. edit for editor UX.
 - ui/scene-controls.js — owns standalone Scene and Light panels, scene settings and light tools. edit for scene/light controls and panel lifecycle.
-- ui/light-dock.js — owns the responsive quick-light dock and all-layer rim/backlight controls. edit for easy lighting access and dock lifecycle.
+- ui/light-dock.js — owns the responsive quick-light dock, all-layer rim/backlight controls and visible-layer solid thickness/edge/bevel controls. edit for easy lighting access and dock lifecycle.
 - ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
 - ui/scene-file.js — owns CPU/GPU PNG scene export, raster texture import and image decode checks. edit for file I/O UI.
 - style.css — owns visual design and responsive layout. edit for styling.

@@ -165,6 +165,8 @@ function buildRows() {
 			e.stopPropagation();
 			l.visible = !l.visible;
 			vis.textContent = l.visible ? "●" : "○";
+			if (typeof refreshLightDock === "function") refreshLightDock();
+			if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
 		});
 
 		const op = makeRange({ min: 0, max: 1, step: 0.01, value: l.opacity, onInput: (v) => (l.opacity = v) });
@@ -211,6 +213,8 @@ function buildRows() {
 		panel.rowRefs.push({ el: row });
 	}
 	refreshLightRange(panel.world.layers.length);
+	if (typeof refreshLightDock === "function") refreshLightDock();
+	if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
 }
 
 function brushGroup() {
@@ -388,12 +392,21 @@ function refreshHoles() {
 	panel.slopeRow.el.hidden = off || (g.holes !== "blobs" && g.holes !== "veins" && g.holes !== "bands");
 }
 
+const PANEL_BACKLIGHT_TITLE = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
+const PANEL_RIM_TITLE = "Rim: adds a bounded backlit highlight to the covered side of alpha edges, strongest facing the source. Independent of transmission; needs a source behind the layer.";
+const PANEL_THIN_DISABLED_TITLE = "Disabled while solid (Thickness > 0). The saved value is kept and restored when Thickness returns to 0.";
+
 function materialGroup() {
 	const grp = makeGroup("Material");
 	const m = () => panelMaterial();
 	const remember = () => {
 		if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(panel.world);
 		if (typeof refreshLightDock === "function") refreshLightDock();
+	};
+	const notifySolid = () => {
+		syncMaterial();
+		if (typeof refreshLightDock === "function") refreshLightDock();
+		if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
 	};
 	const roughness = makeSlider({ label: "Roughness", min: 0.08, value: m().roughness, onInput: (v) => (m().roughness = v) });
 	roughness.el.title = "Highlight width: low roughness gives tight specular highlights, high roughness spreads diffuse scattering.";
@@ -410,24 +423,72 @@ function materialGroup() {
 	const emitStrength = makeSlider({ label: "Glow", min: 0, max: 4, step: 0.05, value: m().emissiveStrength, onInput: (v) => (m().emissiveStrength = v) });
 	grp.body.append(emitStrength.el);
 	const transmission = makeSlider({ label: "Backlight", value: m().transmission, onInput: (v) => { m().transmission = v; remember(); } });
-	transmission.el.title = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
 	grp.body.append(transmission.el);
 	const rimSlider = makeSlider({ label: "Rim", value: m().rim ?? 0, onInput: (v) => { m().rim = v; remember(); } });
-	rimSlider.el.title = "Rim: adds a bounded backlit highlight to the covered side of alpha edges, strongest facing the source. Independent of transmission; needs a source behind the layer.";
 	grp.body.append(rimSlider.el);
-	panel.matRefs = { roughness, metallic, sw, emitStrength, transmission, rim: rimSlider };
+	const thinNote = elt("p", "compass-note", "Backlight and Rim are thin-sheet only; disabled while solid and restored at thickness 0.");
+	grp.body.append(thinNote, elt("div", "gap"));
+
+	const thickness = makeSlider({ label: "Thickness", min: 0, max: MAX_THICKNESS, step: 0.01, value: m().thickness ?? 0, onInput: (v) => { m().thickness = v; notifySolid(); } });
+	thickness.el.title = "Solid depth normalized to layer spacing (0 = thin sheet). Solid bevels and slab shadows render in Surface mode.";
+	grp.body.append(thickness.el);
+	const edgeRow = elt("label", "row");
+	edgeRow.title = "Solid contour edge profile: Flat is sharp and shadow-only top-down; < is a straight chamfer bevel; Rounded is a quarter-ellipse bevel.";
+	edgeRow.append(elt("span", "row-label", "Edge"));
+	const edgeSeg = makeSeg({
+		options: [
+			{ value: "flat", label: "Flat", title: "Sharp vertical wall (shadow-only at this top-down view)" },
+			{ value: "chamfer", label: "<", title: "Chamfer: straight bevel from contour to front face" },
+			{ value: "rounded", label: "Rounded", title: "Rounded: elliptic quarter-round bevel" },
+		],
+		get: () => m().edge ?? "flat",
+		onChange: (v) => { m().edge = v; notifySolid(); },
+	});
+	edgeRow.append(edgeSeg.el);
+	grp.body.append(edgeRow);
+	const edgeWidth = makeSlider({
+		label: "Bevel", min: 0, max: MAX_EDGE_WIDTH, step: 0.5, value: m().edgeWidth ?? DEFAULT_EDGE_WIDTH,
+		show: (v) => v.toFixed(1) + " px",
+		onInput: (v) => { m().edgeWidth = v; notifySolid(); },
+	});
+	edgeWidth.el.title = "In-plane bevel width in CSS pixels (0–24). Disabled for Flat or zero thickness.";
+	grp.body.append(edgeWidth.el);
+	const edgeNote = elt("p", "compass-note");
+	grp.body.append(edgeNote);
+
+	panel.matRefs = { roughness, metallic, sw, emitStrength, transmission, rim: rimSlider, thinNote, thickness, edgeSeg, edgeWidth, edgeNote };
+	syncMaterial();
 	return grp.el;
 }
 
 function syncMaterial() {
 	const r = panel.matRefs;
-	if (!r) return;
+	if (!r || !panel.world) return;
 	const m = panelMaterial();
+	const thick = m.thickness ?? 0;
+	const edge = m.edge ?? "flat";
+	const solid = thick > 0;
 	r.sw.value = m.emissive;
-	for (const [s, v] of [[r.roughness, m.roughness], [r.metallic, m.metallic], [r.emitStrength, m.emissiveStrength], [r.transmission, m.transmission], [r.rim, m.rim ?? 0]]) {
+	for (const [s, v] of [
+		[r.roughness, m.roughness], [r.metallic, m.metallic], [r.emitStrength, m.emissiveStrength],
+		[r.transmission, m.transmission], [r.rim, m.rim ?? 0],
+		[r.thickness, thick], [r.edgeWidth, m.edgeWidth ?? DEFAULT_EDGE_WIDTH],
+	]) {
 		s.input.value = v;
 		s.fmt();
 	}
+	r.edgeSeg.refresh();
+	r.transmission.setDisabled(solid);
+	r.transmission.el.title = solid ? PANEL_THIN_DISABLED_TITLE : PANEL_BACKLIGHT_TITLE;
+	r.rim.setDisabled(solid);
+	r.rim.el.title = solid ? PANEL_THIN_DISABLED_TITLE : PANEL_RIM_TITLE;
+	r.thinNote.hidden = !solid;
+	r.edgeWidth.setDisabled(!solid || edge === "flat");
+	const notes = [];
+	if (edge === "flat") notes.push("Flat is a sharp, shadow-only edge at this top-down view.");
+	if (solid && panel.world.lighting?.mode !== "surface") notes.push("Switch Light mode to Surface to shade solid thickness and bevels.");
+	r.edgeNote.textContent = notes.join(" ");
+	r.edgeNote.hidden = !notes.length;
 }
 
 // Coalesce tile regeneration to one per frame while a slider is being dragged.
@@ -545,4 +606,4 @@ function bindPaint() {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { initPanelHost, openPanel, closePanel, panelSelect };
+	module.exports = { initPanelHost, openPanel, closePanel, panelSelect, syncMaterial };

@@ -17,6 +17,13 @@ const app = {
 };
 
 const selLayer = () => Math.min(app.sel, app.world.layers.length - 1);
+const solidLayerMemory = new WeakMap();
+const solidWorldMemory = new WeakMap();
+const DEFAULT_SOLID_THICKNESS = 0.45;
+
+function isWorldSolid(world) {
+	return Boolean(world && world.layers.some((l) => l.visible && (l.material?.thickness ?? 0) > 0));
+}
 
 app.setStatus = function (msg, isError) {
 	const el = $("hud-status");
@@ -100,6 +107,80 @@ app.toggleQuickLight = function () {
 	app.syncUi();
 };
 
+app.syncSolidButton = function () {
+	const b = $("btn-solid");
+	if (!b) return;
+	const match = app.mode === "match";
+	const on = !match && isWorldSolid(app.world);
+	b.hidden = match;
+	b.classList.toggle("on", on);
+	b.setAttribute("aria-pressed", String(on));
+};
+
+app.toggleSolid = function (force) {
+	const w = app.world;
+	if (!w || app.mode !== "playground") return false;
+	const visible = w.layers.filter((l) => l.visible);
+	const enable = force === undefined ? !isWorldSolid(w) : Boolean(force);
+	if (enable) {
+		if (!visible.length) {
+			app.setStatus("No visible layers to turn solid.", true);
+			return false;
+		}
+		for (const l of visible) {
+			const m = l.material || (l.material = defaultMaterial());
+			if ((m.thickness ?? 0) > 0) continue;
+			const saved = solidLayerMemory.get(l);
+			if (saved && saved.thickness > 0) {
+				m.thickness = saved.thickness;
+				m.edge = saved.edge;
+				m.edgeWidth = saved.edgeWidth;
+			} else {
+				m.thickness = DEFAULT_SOLID_THICKNESS;
+				if ((m.edge ?? "flat") === "flat") m.edge = "rounded";
+				if (!(m.edgeWidth > 0)) m.edgeWidth = DEFAULT_EDGE_WIDTH;
+			}
+		}
+		const hadSurface = w.lighting.mode === "surface";
+		const dark = !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
+		if (!hadSurface || dark) {
+			solidWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
+			w.lighting.mode = "surface";
+			if (dark) {
+				w.lighting.ambient = 0.12;
+				w.lighting.depthScale = 0.12;
+				w.lighting.softness = 0.25;
+				spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
+			}
+			rememberKeptLightSettings(w);
+		}
+		resetLightOff();
+		app.syncUi();
+		if (typeof syncMaterial === "function") syncMaterial();
+		app.renderNow();
+		app.setStatus("Solid layers on. Tune Thickness and Edge in Editor or Quick light.", false);
+		return true;
+	}
+	for (const l of visible) {
+		const m = l.material || (l.material = defaultMaterial());
+		if (!((m.thickness ?? 0) > 0)) continue;
+		solidLayerMemory.set(l, { thickness: m.thickness, edge: m.edge ?? "flat", edgeWidth: m.edgeWidth ?? DEFAULT_EDGE_WIDTH });
+		m.thickness = 0;
+	}
+	const prev = solidWorldMemory.get(w);
+	if (prev && lightPresetState.selected === "scene" && !lightKeepState.enabled) {
+		w.lighting = prepareLighting(prev.lighting);
+		w.lights = prepareLights(prev.lights);
+		cursorLight.on = prev.cursorOn;
+		solidWorldMemory.delete(w);
+	}
+	resetLightOff();
+	app.syncUi();
+	if (typeof syncMaterial === "function") syncMaterial();
+	app.renderNow();
+	return false;
+};
+
 app.togglePause = function (force) {
 	app.paused = force === undefined ? !app.paused : Boolean(force);
 	app.syncPause();
@@ -148,6 +229,7 @@ app.syncUi = function () {
 	quickLight.setAttribute("aria-expanded", String(app.ui && !match && lightDockState.open));
 	syncLightDock(app.world, app.ui && !match);
 	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
+	app.syncSolidButton();
 	$("light-preset-select").hidden = match;
 	$("btn-realign").hidden = !match;
 	$("btn-new").textContent = match ? "Generate" : "New scene";
@@ -267,4 +349,4 @@ app.startLoop = function (renderer) {
 	app.anim = requestAnimationFrame(frame);
 };
 
-if (typeof module !== "undefined") module.exports = { app };
+if (typeof module !== "undefined") module.exports = { app, isWorldSolid };
