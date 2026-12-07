@@ -224,28 +224,51 @@ test('Surface frame maps quality and softness into bounded sampling settings', (
 	assert.equal(frame.indirect, 0, 'bounce strength clamps to 0');
 });
 
-test('rimShape is directional and neutral at zero, with a strong bounded HDR edge boost', () => {
-	assert.equal(surface.rimShape(0, 1), 1, 'rim 0 keeps the flat model');
-	assert.equal(surface.rimShape(1, 0), 1, 'no coverage edge keeps the flat model');
-	assert.equal(surface.rimShape(1, 1), 5, 'full rim lifts the edge to the 5x bound');
-	assert.equal(surface.rimShape(2, 2), 5, 'rim and edge clamp above 1');
-	assert.equal(surface.rimShape(-1, 0.5), 1, 'negative rim clamps to 0');
-	assert.equal(surface.rimShape(1, 1, -1, 0, 1, 0), 5, 'source-facing contour gets the full rim');
-	assert.equal(surface.rimShape(1, 1, 1, 0, 1, 0), 1 + 4 * (1 - surface.SURFACE_RIM_DIRECTIONAL), 'far contour keeps a bounded residual rim');
-	assert.equal(surface.rimShape(1, 1, 0, 0, 1, 0), 5, 'symmetric coverage has no directional bias');
-	assert.equal(surface.SURFACE_RIM_OFFSETS.length, 8, 'radial probe has eight ring taps');
-	for (const [x, y] of surface.SURFACE_RIM_OFFSETS) assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-12, 'ring taps stay on a unit circle');
+test('rimProfile keeps narrow rims constant-bright, heats the first pixel, and fades to the set width', () => {
+	const p = surface.rimProfile;
+	assert.equal(p(0.5, 0), 0, 'zero width disables the rim');
+	assert.equal(p(-1, 4), 0, 'negative distance is not a covered sample');
+	assert.ok(p(0.5, 1) > 1.25, 'the first narrow-rim pixel carries the hot core');
+	assert.ok(Math.abs(p(0.5, 1) - p(0.5, 24)) < 1e-12, 'the first pixel is equally hot at every width');
+	assert.ok(p(0.5, 2) > p(1.5, 2) * 1.15, 'narrow band still peaks at its first pixel');
+	assert.ok(Math.abs(p(1, 2) - p(2, 24) * (1 + surface.SURFACE_RIM_CORE * Math.exp(-1 / surface.SURFACE_RIM_CORE_PX)) / (1 + surface.SURFACE_RIM_CORE * Math.exp(-2 / surface.SURFACE_RIM_CORE_PX))) < 1e-12, 'plateau shape is width-independent inside 2px');
+	let prev = Infinity;
+	for (const d of [0.5, 1, 2, 3, 5, 8, 12, 20, 24, 25]) {
+		const v = p(d, 24);
+		assert.ok(v <= prev, `wide profile decreases monotonically at ${d}px`);
+		prev = v;
+	}
+	assert.equal(p(24.5, 24), 0, 'wide profile ends at the set width plus its half-pixel tail');
+	assert.ok(p(6, 24) > p(18, 24) * 3, 'mid-band pixels are far dimmer than the border pixels');
+	assert.ok(p(3.5, 4) < p(0.5, 4) * 0.2, 'a 4px rim is mostly spent by its last pixel');
+});
+
+test('rimShape is an additive directional term, zero at rim or edge 0, with a strong HDR boost', () => {
+	const B = surface.SURFACE_RIM_BOOST;
+	assert.equal(surface.rimShape(0, 1), 0, 'rim 0 adds nothing');
+	assert.equal(surface.rimShape(1, 0), 0, 'no coverage edge adds nothing');
+	assert.equal(surface.rimShape(1, 1), B, 'full rim without direction reaches the boost');
+	assert.equal(surface.rimShape(2, 2), B * 2, 'rim clamps at 1 and edge at its 2x core bound');
+	assert.equal(surface.rimShape(-1, 0.5), 0, 'negative rim clamps to 0');
+	assert.equal(surface.rimShape(1, 1, 1, 0, 1, 0), B, 'source-facing contour gets the full rim');
+	assert.equal(surface.rimShape(1, 1, -1, 0, 1, 0), B * surface.SURFACE_RIM_FACING_FLOOR, 'far contour keeps only the silhouette floor');
+	assert.equal(surface.rimShape(1, 1, 0, 1, 1, 0), B * surface.SURFACE_RIM_FACING_FLOOR, 'a contour normal across the light gets no lobe');
+	assert.equal(surface.rimShape(1, 1, 0, 0, 1, 0), B, 'no measured normal means no directional bias');
+	assert.ok(surface.rimShape(1, 1, 1, 0, 1, 0) > surface.rimShape(1, 1, -1, 0, 1, 0) * 10, 'facing spans more than a decade');
 	const out = [0, 0, 0];
 	const incident = [1, 1, 1];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, 1, incident, out, 1, 1);
-	assert.ok(Math.abs(out[0] - 5 / Math.PI) < 1e-12, 'full rim can lift linear radiance above incident for HDR presentation');
+	assert.ok(Math.abs(out[0] - (1 + B) / Math.PI) < 1e-12, 'rim adds to flat transmission in linear HDR radiance');
 	assert.ok(out[0] > 1, 'the first strong edge can exceed the incident radiance in HDR');
 	const opaqueRim = [0, 0, 0];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 0, 0, 0, 1, incident, opaqueRim, 1, 1);
-	assert.ok(Math.abs(opaqueRim[0] - 4 / Math.PI) < 1e-12, 'strong rim remains independently visible with transmission disabled');
+	assert.ok(Math.abs(opaqueRim[0] - B / Math.PI) < 1e-12, 'strong rim remains independently visible with transmission disabled');
+	const darkRim = [0, 0, 0];
+	surface.surfaceRadiance([0, 0, 0], 0.5, 0, [0, 0, 0], 0, 0, 0, 1, incident, darkRim, 1, 1);
+	assert.ok(Math.abs(darkRim[0] - surface.SURFACE_RIM_TINT * B / Math.PI) < 1e-12, 'a black sheet still catches a tinted glass edge');
 	const bounceRim = [0, 0, 0];
 	surface.surfaceDiffuse([1, 1, 1], 0, 0, 0, 0, 1, incident, bounceRim, 1, 1);
-	assert.ok(Math.abs(bounceRim[0] - 4 / Math.PI) < 1e-12, 'direct-diffuse bounce includes the same strong edge term');
+	assert.ok(Math.abs(bounceRim[0] - B / Math.PI) < 1e-12, 'direct-diffuse bounce includes the same strong edge term');
 	const front = [0, 0, 0];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, front, 0, 0);
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, out, 1, 1);

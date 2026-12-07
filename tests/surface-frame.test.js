@@ -118,9 +118,12 @@ test('backlit rim is a material-side edge highlight independent of flat transmis
 	const rimEdge = sample(s, 48.5, 64.5);
 	assert.ok(rimEdge[0] > flatEdge[0] * 1.1, 'a coverage edge catches the rim');
 	const pl = frame.planes[0], dx = 0.5 - 48.5 / SIZE, dy = 0.5 - 64.5 / SIZE;
-	const expectedGain = (back.material.transmission + rimShape(1, pl.edge, pl.edgeX, pl.edgeY, dx, dy) - 1) / back.material.transmission;
-	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - expectedGain) < 1e-9, 'edge gain follows material-side alpha difference and source direction');
-	assert.ok(rimEdge[0] < flatEdge[0] * (5.01 / back.material.transmission), 'transmission plus rim stays within its finite 5x shape bound');
+	const dLen = Math.hypot(dx, dy, 0.5);
+	const expected = surfaceRadiance([linear(200), linear(120), linear(60)], 0.5, 0, [0, 0, 0], back.material.transmission, dx / dLen, dy / dLen, 0.5 / dLen, [Math.PI * distanceFalloff(dLen, 0.02), Math.PI * distanceFalloff(dLen, 0.02), Math.PI * distanceFalloff(dLen, 0.02)], [0, 0, 0], pl.edge, 1, pl.edgeX, pl.edgeY);
+	close(rimEdge, expected, 1e-6, 'edge gain follows border distance and source direction');
+	assert.ok(rimEdge[0] < flatEdge[0] * 20, 'transmission plus rim stays bounded');
+	assert.ok(Math.abs(Math.hypot(pl.edgeX, pl.edgeY) - 1) < 1e-9, 'the receiver stores a unit outward contour normal');
+	assert.ok(pl.edgeX < -0.99, 'the left stripe wall faces outward into the hole');
 	back.material.rim = 0;
 	close(sample(s, 48.5, 64.5), flatEdge, 1e-9, 'rim 0 keeps the flat thin-sheet model');
 	back.material.transmission = 0;
@@ -139,22 +142,44 @@ test('rim width keeps a narrow boundary at constant brightness and fades through
 	const s = scene([receiver], { rimWidth: 1 }, [light({ x: 0.3, z: 2, i: 3 })]);
 	const firstNarrow = sample(s, 48.5, 64.5);
 	assert.equal(frame.rimWidth, 1);
-	assert.equal(frame.planes[0].edge, 1, 'the first narrow-rim pixel has constant full strength');
+	assert.ok(frame.planes[0].edge > 1.15, 'the first narrow-rim pixel carries the hot core above the plateau');
 	assert.ok(firstNarrow[0] > 1, 'linear Surface radiance retains a bright HDR edge');
-	assert.equal(frame.planes[0].edge, 1);
 	const insideNarrow = sample(s, 54.5, 64.5);
 	assert.equal(frame.planes[0].edge, 0, 'the narrow rim ends beyond its boundary pixel');
+	assert.deepEqual(insideNarrow, [0, 0, 0], 'narrow rim leaves the interior dark');
 
 	s.lighting.rimWidth = 8;
 	const firstWide = sample(s, 48.5, 64.5);
 	const firstWideEdge = frame.planes[0].edge;
 	const fadedWide = sample(s, 54.5, 64.5);
-	assert.ok(firstWideEdge > 0.9, 'the first wide-rim pixel stays close to full edge strength');
+	assert.ok(firstWideEdge > 1.2, 'the first wide-rim pixel stays hotter than the plateau');
 	assert.ok(firstWide[0] > fadedWide[0] * 5 && fadedWide[0] > insideNarrow[0], 'wide-rim radiance falls sharply with border distance');
+	sample(s, 50.5, 64.5);
+	assert.ok(frame.planes[0].edge > 0.7 && frame.planes[0].edge < firstWideEdge, 'the wide band fades monotonically inward');
+	sample(s, 56.5, 64.5);
+	assert.equal(frame.planes[0].edge, 0, 'the wide band ends at the set width');
 
 	s.lighting.rimWidth = 0;
 	assert.deepEqual(sample(s, 48.5, 64.5), [0, 0, 0], 'zero width disables rim without changing one-sided material');
 	assert.equal(frame.planes[0].edge, 0);
+});
+
+test('rim facing follows the light side and wide settings still catch narrow stripes', () => {
+	const receiver = plane(stripe(255, 255, 255), { rim: 1 });
+	const s = scene([receiver], { rimWidth: 4 }, [light({ x: 0.5 - 48.5 / SIZE, z: 2, i: 3 })]);
+	const facingLight = sample(s, 48.5, 64.5);
+	s.lights = [light({ x: 1 - (0.5 - 48.5 / SIZE), z: 2, i: 3 })];
+	const awayLight = sample(s, 48.5, 64.5);
+	assert.ok(facingLight[0] > awayLight[0] * 4, 'a backlight on the outward side lights the wall far brighter than the opposite side');
+	assert.ok(facingLight[0] > 1 && awayLight[0] > 0, 'the far wall keeps a dim silhouette, not black');
+
+	const thin = tile((u, o, p) => { p[o] = p[o + 1] = p[o + 2] = 255; p[o + 3] = u >= 0.5 && u < 0.547 ? 255 : 0; });
+	receiver.pix = thin;
+	s.lighting.rimWidth = 24;
+	s.lights = [light({ x: 0.3, z: 2, i: 3 })];
+	const center = sample(s, 67.5, 64.5);
+	assert.ok(frame.planes[0].edge > 0.9, 'the middle of a 6px stripe is within the wide band of both walls');
+	assert.ok(center[0] > 0.5, 'a stripe narrower than the band still catches the rim');
 });
 
 test('emission is never shadowed and sprites are covered by planes in front', () => {
