@@ -4,6 +4,7 @@
 const TILE = 1024;
 const FIELD = TILE / 2;
 const SPAN = 512;
+const NOISE_SDF_LIMIT = 64;
 const SQUARE_CELLS = [2, 8, 16, 32, 64, 128, 256];
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -346,8 +347,8 @@ function toneField(g, C) {
 	});
 }
 
-// Returns TILE x TILE RGBA bytes; no DOM so the core runs under node directly.
-function generate(g) {
+// Optional SDF output uses the same contour distance that shapes alpha.
+function generateInternal(g, sdfOut) {
 	const n = TILE;
 	const px = TILE / SPAN;
 	const need = g.mode === "rgb" ? 3 : 1;
@@ -365,6 +366,7 @@ function generate(g) {
 	const sq = g.holes === "squares" && g.amount > 0.001 ? squareGrid(g) : null;
 	const H = sq ? null : g.holes === "tone" && g.amount > 0.001 ? toneField(g, C) : holeField(g);
 	const d = new Uint8ClampedArray(n * n * 4);
+	if (sdfOut) sdfOut.fill(NOISE_SDF_LIMIT);
 	const A = hex(g.a);
 	const B = hex(g.b);
 	// Optional rgb tint: each channel scaled by one palette colour (ergo prototype look).
@@ -380,9 +382,11 @@ function generate(g) {
 			if (sq) {
 				// 1px screen holes write alpha=0 directly to stay crisp rather than half-grey.
 				if (sq.cell === 2) {
+					if (sdfOut) sdfOut[i] = Math.max(-NOISE_SDF_LIMIT, Math.min(NOISE_SDF_LIMIT, -squareDist(sq, g.amount, x, y)));
 					if (sq.vals[((y >> 1) << 9) + (x >> 1)] < g.amount) continue;
 				} else {
 					const dist = squareDist(sq, g.amount, x, y);
+					if (sdfOut) sdfOut[i] = Math.max(-NOISE_SDF_LIMIT, Math.min(NOISE_SDF_LIMIT, -dist));
 					if (dist > -14 * px - 2 * w) {
 						const c = clamp01(dist / (2 * w) + 0.5);
 						alpha = 1 - c * c * (3 - 2 * c);
@@ -397,6 +401,7 @@ function generate(g) {
 				const gx = H[y * n + ((x + 1) & m)] - H[y * n + ((x - 1) & m)];
 				const gy = H[((y + 1) & m) * n + x] - H[((y - 1) & m) * n + x];
 				const dist = (H[i] - t) / Math.max(1e-6, 0.5 * Math.sqrt(gx * gx + gy * gy));
+				if (sdfOut) sdfOut[i] = Math.max(-NOISE_SDF_LIMIT, Math.min(NOISE_SDF_LIMIT, -dist));
 				const c = clamp01(dist / (2 * w) + 0.5);
 				alpha = 1 - c * c * (3 - 2 * c);
 				if (alpha <= 0) continue;
@@ -433,5 +438,13 @@ function generate(g) {
 	return d;
 }
 
+// Returns the same RGBA bytes as generate plus a signed tile-pixel distance field.
+function generateWithSDF(g) {
+	const sdf = new Float32Array(TILE * TILE);
+	return { pix: generateInternal(g, sdf), sdf };
+}
+
+function generate(g) { return generateInternal(g, null); }
+
 if (typeof module !== "undefined")
-	module.exports = { TILE, SPAN, SQUARE_CELLS, rng, clamp01, generate };
+	module.exports = { TILE, SPAN, SQUARE_CELLS, rng, clamp01, generate, generateWithSDF };
