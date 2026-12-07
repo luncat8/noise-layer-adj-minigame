@@ -80,6 +80,17 @@ spawned lights. - save / load to next plan stage
 
 rim light from sources behind layers
 
+previous agent implement rim light. but actually it is not looks like i expect. it looks like partially working translucence.
+i recommend create plan to implement good translucence.
+create/improve plan for proper rim light
+and implement better rim light. 
+if current code is confusing - you can fetch previous from github
+
+example
+prototype/Rim-light-alpha-hole-texture.md
+feel free to improve if know better way
+
+
 rays from sources behind layers
 
 ## phase 5: new mode hide text in layers
