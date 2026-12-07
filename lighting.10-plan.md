@@ -7,21 +7,23 @@ mode, cursor, rim and backlight settings without opening the Scene/Light or laye
 The quick controls act on every layer; the existing per-layer Material controls remain available.
 
 A zero rim width disables the rim. Narrow widths keep a constant-bright covered-side boundary;
-wider widths fade from the border using the positive centre-minus-ring alpha deficit as a bounded
-screen-space distance estimate. Rim remains source-gated, material-side and independent of flat
-transmission. The coefficient limit and existing directional bias remain unchanged. WebGPU keeps
-the result in linear `rgba16float`, so bright edge radiance remains available to extended-range
-presentation; the CPU reference still applies its existing SDR shoulder only when encoding bytes.
+wider widths scan radial alpha samples to estimate the nearest border and apply a smooth inward
+falloff, so changing rim width changes how far the highlight reaches rather than merely changing
+a distant ring probe. The first covered edge remains near full strength. Rim remains source-gated,
+material-side and independent of flat transmission. Its directional boost is raised to 4 (a 5x
+maximum shape) to make the edge read clearly; WebGPU keeps this in linear `rgba16float`, allowing
+radiance above 1 to reach extended-range presentation. The CPU reference still applies its existing
+SDR shoulder only when encoding bytes.
 
 ## Width and sampling
 
 - Persist `lighting.rimWidth` as a number of CSS pixels, from 0 to 24, default 4. The range keeps
 the previous desktop-scale default while making width predictable as viewport size and DPR vary.
-- Use eight wrapped unit-circle ring taps, at offsets scaled by the selected width. For width up
-to 2 CSS pixels, a positive covered-side alpha deficit yields a constant edge mask of 1. For wider
-rims, multiply that deficit by `8/3` and clamp to `[0, 1]`; this normalizes the three-of-eight
-outside taps at a straight boundary to full rim strength, then fades as the ring becomes covered
-farther inside the sheet.
+- Keep eight wrapped unit-circle probes for the one-pixel contour direction and narrow-rim test.
+For width up to 2 CSS pixels, a positive covered-side alpha deficit yields a constant edge mask
+of 1. For wider rims, scan each radial direction at quarter-width intervals, estimate the nearest
+covered-to-transparent crossing, then apply a smoothstep falloff from that distance to the selected
+width. The near-edge sample is offset by half a scan interval so the boundary pixel remains bright.
 - Keep cardinal deltas for source-facing bias. CPU samples nearest alpha; WebGPU uses the current
 mipmapped layer sampler. Pack width and DPR into existing spare Surface uniform header floats;
 no additional pass, plane field or layer texture is required.

@@ -120,7 +120,7 @@ test('backlit rim is a material-side edge highlight independent of flat transmis
 	const pl = frame.planes[0], dx = 0.5 - 48.5 / SIZE, dy = 0.5 - 64.5 / SIZE;
 	const expectedGain = (back.material.transmission + rimShape(1, pl.edge, pl.edgeX, pl.edgeY, dx, dy) - 1) / back.material.transmission;
 	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - expectedGain) < 1e-9, 'edge gain follows material-side alpha difference and source direction');
-	assert.ok(rimEdge[0] < flatEdge[0] * (3.01 / back.material.transmission), 'combined transmission and rim stay within the 3/pi incident-radiance bound');
+	assert.ok(rimEdge[0] < flatEdge[0] * (5.01 / back.material.transmission), 'transmission plus rim stays within its finite 5x shape bound');
 	back.material.rim = 0;
 	close(sample(s, 48.5, 64.5), flatEdge, 1e-9, 'rim 0 keeps the flat thin-sheet model');
 	back.material.transmission = 0;
@@ -147,9 +147,10 @@ test('rim width keeps a narrow boundary at constant brightness and fades through
 
 	s.lighting.rimWidth = 8;
 	const firstWide = sample(s, 48.5, 64.5);
+	const firstWideEdge = frame.planes[0].edge;
 	const fadedWide = sample(s, 54.5, 64.5);
-	assert.ok(frame.planes[0].edge > 0 && frame.planes[0].edge < 1, 'wide rim strength follows distance from the border');
-	assert.ok(firstWide[0] > fadedWide[0] && fadedWide[0] > insideNarrow[0], 'wider rims fade inward from the bright first pixel');
+	assert.ok(firstWideEdge > 0.9, 'the first wide-rim pixel stays close to full edge strength');
+	assert.ok(firstWide[0] > fadedWide[0] * 5 && fadedWide[0] > insideNarrow[0], 'wide-rim radiance falls sharply with border distance');
 
 	s.lighting.rimWidth = 0;
 	assert.deepEqual(sample(s, 48.5, 64.5), [0, 0, 0], 'zero width disables rim without changing one-sided material');

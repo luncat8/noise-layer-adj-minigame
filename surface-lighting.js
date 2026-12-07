@@ -6,9 +6,8 @@ const SURFACE_F0_DIELECTRIC = 0.04;
 const SURFACE_MIN_RADIUS = 0.02;
 // Narrow rims stay a full-strength boundary pixel; wider rims fade from the border.
 const SURFACE_RIM_CONSTANT_WIDTH = 2;
-const SURFACE_RIM_PROFILE_GAIN = 8 / 3;
-// Rim raises backlight at most 3x the flat term; 3/pi < 1 keeps transmission below incident.
-const SURFACE_RIM_BOOST = 2;
+// Rim adds a strong HDR edge lift, independently of transmission; the UI controls its material strength.
+const SURFACE_RIM_BOOST = 4;
 // Contours facing the lateral source direction keep the full rim; the far side retains 65%.
 const SURFACE_RIM_DIRECTIONAL = 0.7;
 const SURFACE_RIM_DIAGONAL = Math.SQRT1_2;
@@ -449,29 +448,46 @@ function sampleAlbedo(pl, x, y, out) {
 	return pix[o + 3] / 255 * pl.opacity;
 }
 
-// The covered-side alpha deficit approximates distance to the nearest border at the chosen width.
-// A narrow rim uses one constant-bright boundary; a wider rim fades with that distance estimate.
+// A narrow rim uses a constant-bright covered-side boundary; wide rims estimate nearest-border
+// distance along radial alpha probes and smoothly fade inward from the first pixel.
 function rimEdge(pl, x, y, width) {
 	if (!(pl.rim > 0) || !(width > 0)) return 0;
 	const uv = tileUV(pl, x, y, surfaceRimUV);
-	const reach = width / pl.period;
-	let blur = 0, edgeX = 0, edgeY = 0;
 	const center = surfaceAlpha(pl, uv.u, uv.v);
+	const pixelReach = 1 / pl.period;
+	let edgeX = 0, edgeY = 0;
 	for (let i = 0; i < SURFACE_RIM_OFFSETS.length; i++) {
 		const o = SURFACE_RIM_OFFSETS[i];
-		const alpha = surfaceAlpha(pl, wrap01(uv.u + o[0] * reach), wrap01(uv.v + o[1] * reach));
-		blur += alpha;
+		const alpha = surfaceAlpha(pl, wrap01(uv.u + o[0] * pixelReach), wrap01(uv.v + o[1] * pixelReach));
 		if (i === 0) edgeX += alpha;
 		else if (i === 4) edgeX -= alpha;
 		else if (i === 2) edgeY += alpha;
 		else if (i === 6) edgeY -= alpha;
 	}
 	pl.edgeX = edgeX; pl.edgeY = edgeY;
-	const outside = center - blur / SURFACE_RIM_OFFSETS.length;
-	if (outside <= 0) return 0;
-	if (width <= SURFACE_RIM_CONSTANT_WIDTH) return 1;
-	const edge = outside * SURFACE_RIM_PROFILE_GAIN;
-	return edge > 1 ? 1 : edge;
+	if (width <= SURFACE_RIM_CONSTANT_WIDTH) {
+		let blur = 0;
+		const reach = width / pl.period;
+		for (const [ox, oy] of SURFACE_RIM_OFFSETS) blur += surfaceAlpha(pl, wrap01(uv.u + ox * reach), wrap01(uv.v + oy * reach));
+		return center - blur / SURFACE_RIM_OFFSETS.length > 0 ? 1 : 0;
+	}
+	// Find the nearest covered-side border along the radial probes. The first crossing gives
+	// an approximate pixel distance, so a broad rim fades predictably instead of depending on
+	// how much of one distant ring happens to land outside the shape.
+	let borderDistance = width;
+	for (const [ox, oy] of SURFACE_RIM_OFFSETS) {
+		for (let step = 1; step <= 4; step++) {
+			const distance = width * step / 4;
+			const alpha = surfaceAlpha(pl, wrap01(uv.u + ox * distance / pl.period), wrap01(uv.v + oy * distance / pl.period));
+			if (alpha < center - 0.05) {
+				const estimate = Math.max(0, distance - width / 8);
+				if (estimate < borderDistance) borderDistance = estimate;
+				break;
+			}
+		}
+	}
+	const t = Math.max(0, Math.min(1, 1 - borderDistance / width));
+	return t * t * (3 - 2 * t);
 }
 
 function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
@@ -552,7 +568,7 @@ function surfaceShadowLabel(L) {
 
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
-	SURFACE_RIM_CONSTANT_WIDTH, SURFACE_RIM_PROFILE_GAIN, SURFACE_RIM_BOOST, SURFACE_RIM_DIRECTIONAL, SURFACE_RIM_OFFSETS, rimShape, rimEdge,
+	SURFACE_RIM_CONSTANT_WIDTH, SURFACE_RIM_BOOST, SURFACE_RIM_DIRECTIONAL, SURFACE_RIM_OFFSETS, rimShape, rimEdge,
 	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, surfaceShadowLabel,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,

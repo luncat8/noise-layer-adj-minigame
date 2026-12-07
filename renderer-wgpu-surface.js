@@ -25,7 +25,6 @@ const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
 const BOUNCE_STEP: f32 = ${SURFACE_BOUNCE_STEP};
 const RIM_CONSTANT_WIDTH: f32 = ${SURFACE_RIM_CONSTANT_WIDTH};
-const RIM_PROFILE_GAIN: f32 = ${SURFACE_RIM_PROFILE_GAIN};
 const RIM_BOOST: f32 = ${SURFACE_RIM_BOOST};
 const RIM_DIRECTIONAL: f32 = ${SURFACE_RIM_DIRECTIONAL};
 const RIM_OFFSETS: array<vec2f, 8> = array<vec2f, 8>(${rimOffsets});
@@ -53,28 +52,40 @@ fn tap(pl: Plane, q: vec2f) -> vec4f {
 fn profile(d: f32) -> f32 { let t = clamp(1.0 - d, 0.0, 1.0); return t * t; }
 fn strength(radius: f32) -> f32 { return PEAK / 6.0 * radius * radius; }
 
-// Centre-minus-ring alpha keeps the highlight on covered material; cardinal deltas bias its facing.
+// Radial alpha crossings estimate covered-side border distance; a one-pixel gradient biases facing.
 fn rimProbe(pl: Plane, xy: vec2f) -> vec4f {
 	let rim = clamp(pl.srf.x, 0.0, 1.0);
 	let d = f.carrier.z;
 	if (rim <= 0.0 || d <= 0.0) { return vec4f(0.0); }
 	let center = tap(pl, xy).a;
-	var blur = 0.0;
 	var edgeX = 0.0;
 	var edgeY = 0.0;
 	for (var i = 0u; i < 8u; i++) {
-		let alpha = tap(pl, xy + RIM_OFFSETS[i] * d).a;
-		blur += alpha;
+		let alpha = tap(pl, xy + RIM_OFFSETS[i] * f.carrier.w).a;
 		if (i == 0u) { edgeX += alpha; }
 		else if (i == 4u) { edgeX -= alpha; }
 		else if (i == 2u) { edgeY += alpha; }
 		else if (i == 6u) { edgeY -= alpha; }
 	}
-	let outside = clamp(center - blur / 8.0, 0.0, 1.0);
 	var edge = 0.0;
-	if (outside > 0.0) {
-		if (d <= RIM_CONSTANT_WIDTH * f.carrier.w) { edge = 1.0; }
-		else { edge = clamp(outside * RIM_PROFILE_GAIN, 0.0, 1.0); }
+	if (d <= RIM_CONSTANT_WIDTH * f.carrier.w) {
+		var blur = 0.0;
+		for (var i = 0u; i < 8u; i++) { blur += tap(pl, xy + RIM_OFFSETS[i] * d).a; }
+		if (center > blur / 8.0) { edge = 1.0; }
+	} else {
+		var borderDistance = d;
+		for (var i = 0u; i < 8u; i++) {
+			for (var step = 1u; step <= 4u; step++) {
+				let distance = d * f32(step) / 4.0;
+				let alpha = tap(pl, xy + RIM_OFFSETS[i] * distance).a;
+				if (alpha < center - 0.05) {
+					borderDistance = min(borderDistance, max(0.0, distance - d / 8.0));
+					break;
+				}
+			}
+		}
+		let t = clamp(1.0 - borderDistance / d, 0.0, 1.0);
+		edge = t * t * (3.0 - 2.0 * t);
 	}
 	return vec4f(edge, edgeX, edgeY, rim);
 }

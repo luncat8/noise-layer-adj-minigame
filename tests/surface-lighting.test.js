@@ -224,28 +224,28 @@ test('Surface frame maps quality and softness into bounded sampling settings', (
 	assert.equal(frame.indirect, 0, 'bounce strength clamps to 0');
 });
 
-test('rimShape is bounded, directional, rim 0 is neutral and the boosted sheet stays below incident', () => {
+test('rimShape is directional and neutral at zero, with a strong bounded HDR edge boost', () => {
 	assert.equal(surface.rimShape(0, 1), 1, 'rim 0 keeps the flat model');
 	assert.equal(surface.rimShape(1, 0), 1, 'no coverage edge keeps the flat model');
-	assert.equal(surface.rimShape(1, 1), 3, 'full rim lifts the edge to the 3x bound');
-	assert.equal(surface.rimShape(2, 2), 3, 'rim and edge clamp above 1');
+	assert.equal(surface.rimShape(1, 1), 5, 'full rim lifts the edge to the 5x bound');
+	assert.equal(surface.rimShape(2, 2), 5, 'rim and edge clamp above 1');
 	assert.equal(surface.rimShape(-1, 0.5), 1, 'negative rim clamps to 0');
-	assert.equal(surface.rimShape(1, 1, -1, 0, 1, 0), 3, 'source-facing contour gets the full rim');
-	assert.equal(surface.rimShape(1, 1, 1, 0, 1, 0), 1 + 2 * (1 - surface.SURFACE_RIM_DIRECTIONAL), 'far contour keeps a bounded residual rim');
-	assert.equal(surface.rimShape(1, 1, 0, 0, 1, 0), 3, 'symmetric coverage has no directional bias');
+	assert.equal(surface.rimShape(1, 1, -1, 0, 1, 0), 5, 'source-facing contour gets the full rim');
+	assert.equal(surface.rimShape(1, 1, 1, 0, 1, 0), 1 + 4 * (1 - surface.SURFACE_RIM_DIRECTIONAL), 'far contour keeps a bounded residual rim');
+	assert.equal(surface.rimShape(1, 1, 0, 0, 1, 0), 5, 'symmetric coverage has no directional bias');
 	assert.equal(surface.SURFACE_RIM_OFFSETS.length, 8, 'radial probe has eight ring taps');
 	for (const [x, y] of surface.SURFACE_RIM_OFFSETS) assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-12, 'ring taps stay on a unit circle');
 	const out = [0, 0, 0];
 	const incident = [1, 1, 1];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, 1, incident, out, 1, 1);
-	assert.ok(Math.abs(out[0] - 3 / Math.PI) < 1e-12, 'full rim backlight equals 3/pi of incident');
-	assert.ok(out[0] < 1, 'combined transmitted and rim radiance stays below incident');
+	assert.ok(Math.abs(out[0] - 5 / Math.PI) < 1e-12, 'full rim can lift linear radiance above incident for HDR presentation');
+	assert.ok(out[0] > 1, 'the first strong edge can exceed the incident radiance in HDR');
 	const opaqueRim = [0, 0, 0];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 0, 0, 0, 1, incident, opaqueRim, 1, 1);
-	assert.ok(Math.abs(opaqueRim[0] - 2 / Math.PI) < 1e-12, 'rim remains independently visible with transmission disabled');
+	assert.ok(Math.abs(opaqueRim[0] - 4 / Math.PI) < 1e-12, 'strong rim remains independently visible with transmission disabled');
 	const bounceRim = [0, 0, 0];
 	surface.surfaceDiffuse([1, 1, 1], 0, 0, 0, 0, 1, incident, bounceRim, 1, 1);
-	assert.ok(Math.abs(bounceRim[0] - 2 / Math.PI) < 1e-12, 'direct-diffuse bounce includes the same bounded edge term');
+	assert.ok(Math.abs(bounceRim[0] - 4 / Math.PI) < 1e-12, 'direct-diffuse bounce includes the same strong edge term');
 	const front = [0, 0, 0];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, front, 0, 0);
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, out, 1, 1);

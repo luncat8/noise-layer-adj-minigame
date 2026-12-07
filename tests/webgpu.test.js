@@ -491,8 +491,10 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, /fn rimShape\(probe: vec4f, L: vec2f\) -> f32/, 'directional backlit rim shape');
 	assert.match(code, /let d = f\.carrier\.z/, 'rim reach follows the global width');
 	assert.match(code, /d <= RIM_CONSTANT_WIDTH \* f\.carrier\.w/, 'narrow-width threshold stays in CSS-pixel units');
-	assert.match(code, /let outside = clamp\(center - blur \/ 8\.0, 0\.0, 1\.0\)/, 'rim mask stays on the covered side of alpha edges');
-	assert.match(code, /edge = clamp\(outside \* RIM_PROFILE_GAIN, 0\.0, 1\.0\)/, 'wide rims fade by estimated border distance');
+	assert.match(code, /let alpha = tap\(pl, xy \+ RIM_OFFSETS\[i\] \* f\.carrier\.w\)\.a/, 'directional contour uses a one-CSS-pixel alpha gradient');
+	assert.match(code, /borderDistance = min\(borderDistance, max\(0\.0, distance - d \/ 8\.0\)\)/, 'wide rims estimate nearest border distance');
+	assert.match(code, /edge = t \* t \* \(3\.0 - 2\.0 \* t\)/, 'wide rim strength falls smoothly inward from the first pixel');
+	assert.match(code, /const RIM_BOOST: f32 = 4/, 'strong first-edge radiance remains in linear HDR');
 	assert.match(code, /mat\.w <= 0\.0 && \(probe\.w <= 0\.0 \|\| probe\.x <= 0\.0\)/, 'opaque materials still receive a valid rim edge');
 	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f \}/);
 	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');
