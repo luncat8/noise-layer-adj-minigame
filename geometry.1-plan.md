@@ -1,141 +1,96 @@
-# geometry.1 — Extruded sheet geometry: thickness with flat, chamfer and rounded edges
+# geometry.1 — SDF-driven solid layers with controllable edge profiles
 
-## Goal and boundary
+## Goal
 
-Surface layers are thin sheets: every covered sample shades with `N = V = (0,0,-1)` and the
-backlit rim is an additive border-distance term that only fires for sources behind the sheet.
-That reads well for backlight, but a front light never lights an edge, a thick edge never
-casts or self-shadows, and the rim boost is energy the flat sheet does not conserve.
+Give each alpha layer an optional solid-material mode. Thin sheets retain their current look and rendering path. A solid layer has a front face, a back face, thickness into scene depth, and one of three contour treatments: **Flat** (sharp edge), **Chamfer** (`<`, straight bevel), or **Rounded** (elliptic quarter-round). Holes are contours too: bevel and wall normals face into the hole. The surface lighting should reveal front-lit bevels, cast/self-shadow, and keep the thin-sheet rim behavior intact when solids are disabled.
 
-This plan adds a separate solid geometry mode: each layer extrudes its alpha-0.5 contour
-into a solid with thickness, and the edge between front and back surfaces is selectable as
-**Flat** (sharp 90° wall), **Chamfer** (`<`, linear bevel) or **Rounded** (smooth fillet).
-Thickness `0` is the current thin sheet and is byte-identical to the flat path, rim included.
-Thickness above `0` shades the edge band with real normals through the existing BRDF, so front
-and back lights both light the wall and the band moves with the light instead of glowing.
+This is a top-down, orthographic, SDF-shaded solid approximation for the existing 2D layer stack, not a general-purpose mesh editor. It shares the app's layer textures, lighting, compositing, and renderers. It does not add a scene-wide 3D camera or replace the existing rendering engine. A later camera/perspective feature can reuse the solid representation, but is outside this plan.
 
-The mode is SDF-shaded, not meshed: the same fullscreen fragment shading, the same
-front-to-back coverage compositing and the same pipelines render both modes. No mesh,
-no contour tracing, no new pass and no new engine are introduced. Full mesh extrusion with
-camera tilt or perspective is a separate subject; at the current top-down view a mesh side
-wall projects to zero area and buys nothing over the SDF band.
+## Existing architecture and shared ownership
 
-## Model
+Keep the present source of truth: each layer's tile alpha defines its silhouette, `surface-lighting.js` owns CPU reference lighting and frame assembly, `renderer-wgpu-surface.js` mirrors that lighting in WGSL, and the scene schema persists per-layer material. CPU and WebGPU must consume the same alpha/SDF semantics and profile equations.
 
-Each layer carries a signed distance `s` in CSS pixels, positive inside the material, zero
-at the alpha-0.5 contour, negative inside a hole. The outward contour normal is
-`n = -grad(s) / |grad(s)|` (out of the material, into the hole). Front faces sit at the
-plane `z`, back faces at `z + T`; the wall connects the two contours vertically.
+Add one DOM-free owner, `surface-geometry.js`, loaded after `surface-lighting.js` and before the renderers. It owns signed-distance generation, edge-profile math, and CPU-side profile helpers. Do not create a parallel renderer or fork shared lighting logic. Do not make rendering code own texture/SDF derivation. The WebGPU upload/lifecycle remains in `renderer-wgpu.js`; WGSL and its packed material inputs remain in `renderer-wgpu-surface.js`.
 
-- Thickness is per-layer material `thickness` in `0..1`, mapped to a visible band
-  `B = thickness * 24` CSS px (the same ceiling as `rimWidth`). The full thickness in world
-  units is `T = 2 * B / minDim`, so the band scales with the view like any world-space edge
-  and always fits inside the `depthScale` gap between planes. `thickness = 0` selects the
-  thin sheet.
-- Edge profile is per-layer material `edge` in `flat | chamfer | rounded`. For a covered
-  sample with `s >= 0`, let `u = clamp(s / B, 0, 1)` when `B > 0` (`u = 1` is front face,
-  `u = 0` is the wall):
-  - **Flat**: `u > 0` is front face `N = (0,0,-1)`, `z = planeZ`; the wall at `s = 0` is
-    vertical `N = (n.x, n.y, 0)`, `z = planeZ + B / minDim`. The wall is edge-on to the
-    top-down view and is invisible except through shadow and self-shadow.
-  - **Chamfer** (`<`): `theta = (1 - u) * pi / 2`, `N = n * sin(theta) + (0,0,-1) * cos(theta)`,
-    `z = planeZ + (B / minDim) * (1 - u)`. The normal rotates linearly from front to wall
-    across the band; the highlight line is hard.
-  - **Rounded**: `N = n * sqrt(1 - u*u) + (0,0,-1) * u`, `z = planeZ + (B / minDim) * (1 - u)`.
-    The normal follows a half-cylinder of radius `B`; the highlight is smooth with no hard line.
-- Only the front half (`s >= 0`) is a receiver. The back half (`s < 0`) is back-facing to the
-  top-down view and is culled; it exists only as an occluder and through the existing
-  transmission term. Coverage is unchanged: front plus wall composite with the texel alpha,
-  exactly as the thin sheet does. Holes stay holes; the back face never shows through them
-  as a second surface.
-- `s` comes from the generator for noise layers: `noise.js` already computes the signed
-  distance to the hole contour while writing alpha, so the exact field is cached alongside
-  the tile at no extra synthesis cost. Painted and imported layers have no generator field;
-  their `s` is derived from alpha by a separable distance transform at upload time
-  (threshold 0.5, texel units, wrapped at the tile seam) and cached per layer until dirty.
-  Both paths produce the same unit: CSS px at the layer's current period, so the band width
-  is identical on CPU and GPU.
+The implementation will touch the existing shared files only at their natural boundaries:
 
-## Shading
+- `noise.js`: expose the generator's contour distance without changing generated RGBA bytes.
+- `surface-geometry.js` (new): reusable analytic/profile math, wrapped alpha distance transform, and tests' pure API.
+- `surface-lighting.js`: solid receiver normals/positions, lighting, visibility and CPU reference path; preserve thin-sheet functions and behavior.
+- `renderer.js`: CPU SDF sampling and solid material shading through the reference implementation.
+- `renderer-wgpu.js`: cache and upload the SDF representation with the matching tile; maintain it through dirty uploads and device loss.
+- `renderer-wgpu-surface.js`: same profile and shading equations in WGSL, extending uniforms/textures deliberately rather than relying on spare fields without an asserted layout.
+- `world.js`, `scene.js`: per-layer material defaults, validation, capture and schema migration.
+- `ui/panel.js`, `ui/light-dock.js`: editable controls and their all-layer quick-control behavior; `presets.js` and `light-presets.js`: optional solid examples.
+- `index.html`: ordered script load, and `AGENTS.md`: source map.
+- `tests/surface-geometry.test.js` and targeted CPU/WebGPU fixtures: validate distance, geometry, compatibility and parity.
 
-`surfaceRadiance` and `surfaceDiffuse` take a full normal `N` instead of the hardcoded
-`(0,0,-1)`. `V` stays `(0,0,-1)`. `NdotL`, `NdotH`, Fresnel, GGX and Smith are evaluated
-with that `N`; the front face therefore reproduces the thin-sheet radiance exactly, the wall
-(`NdotV = 0`) is diffuse-only, and the bevel interpolates between the two. Back-facing
-samples (`NdotV <= 0`) are not receivers. The existing two-sided backlight branch applies
-only to the thin sheet; a solid receiver is lit from the front by the wall normal and from
-behind only through transmission, never through the additive rim term.
+No changes are needed in `surface-bounce.js` initially: solid diffuse may enter the existing gather through its established diffuse input, but solid specular/emission must not be added to bounce. `lighting.js` remains the owner of lights and layer placement, not material geometry.
 
-- Flat mode (`thickness = 0`) keeps the border-distance rim probe, `rimProfile` and
-  `rimShape` unchanged. Solid mode disables the rim term in the shader (`rim` is forced to
-  `0` when `thickness > 0`) so the edge is not counted twice; the rim slider is inert in
-  solid mode.
-- Segment visibility is unchanged for front receivers. A wall or bevel receiver at its
-  raised `z` additionally tests its own front face as an occluder (sample `s` at the
-  projected point; `s > 0` occludes), so a front light self-shadows the wall it faces.
-  Other layers occlude exactly as before; vertical extrusion does not change the silhouette.
-- Linear radiance stays in `rgba16float` on WebGPU and the CPU reference keeps its SDR
-  shoulder only at byte encoding, so bevel highlights reach extended-range presentation the
-  same way the rim first pixel does. No energy cap is added; the wall term is bounded by
-  `NdotL <= 1` through the BRDF itself.
+## Material and coordinates
 
-## Implementation
+Store two distinct dimensions; do not conflate visible bevel width with physical thickness:
 
-One new owner, everything else shared. Load order adds `surface-geometry.js` after
-`surface-lighting.js` and before the renderers; `index.html` file map gains the entry.
+- `thickness`: depth extent, normalized to the layer-plane spacing and clamped below one plane gap (initial UI range `0..0.8`). `0` means the current thin sheet. A positive value maps to `T = thickness * depthScale`, where `depthScale` is already the spacing between layer planes.
+- `edgeWidth`: in-plane bevel width in CSS pixels, initially `0..24`. It is independent of `T`. It determines how far the bevel recedes from the alpha contour. Flat edges do not use it. Zero width with positive thickness is a sharp vertical wall.
+- `edge`: `flat | chamfer | rounded`; default `flat`.
 
-- `surface-geometry.js` (new) owns SDF derivation and edge profiles: the wrapped distance
-  transform for arbitrary alpha, the generator-field cache hook, `EDGE_PROFILES`,
-  `edgeNormal(s, B, profile, nX, nY, out)` and `edgeHeight(s, B, profile)`, and the
-  `thickness -> B` mapping. Pure and DOM-free, unit-testable under node. No rendering.
-- `noise.js` (shared, minimal edit) exposes the signed distance already computed in
-  `generate()` via an optional out array (`generateWithSDF`), leaving the RGBA output
-  byte-identical. No synthesis change.
-- `surface-lighting.js` (shared, extended) generalizes `surfaceRadiance`/`surfaceDiffuse`
-  to a full `N`, adds the solid receiver path (sample `s`, gradient normal, profile normal
-  and raised `z`, self-shadow test), and carries `thickness`/`edge`/`sdf` on the surface
-  frame planes. `rimProfile`/`rimEdge` stay for the flat path.
-- `renderer-wgpu-surface.js` (shared, extended) mirrors the same normal math in WGSL and
-  samples the SDF array texture per fragment. The plane `srf` vec4 is reused
-  (`srf.x` rim, `srf.y` thickness, `srf.z` edge enum) so the uniform layout and
-  `surfaceUniformBytes()` are unchanged. `renderer-wgpu-bounce.js` is unchanged; solid
-  diffuse feeds the same gather.
-- `renderer-wgpu.js` (shared, extended) uploads the SDF as an `r16float` array texture
-  alongside the RGBA layer array (clamped to `±32` px, box-filtered mips via the existing
-  mip shader). `renderer.js` (CPU reference, shared, extended) samples the cached
-  `Float32Array` directly at the reduced-resolution step.
-- `world.js` (shared, extended) gains `thickness: 0, edge: 'flat'` in `defaultMaterial()`.
-  `scene.js` (shared, extended) moves to schema v6: `prepareMaterial` validates
-  `thickness` in `0..1` and `edge` in the enum, `captureMaterial` writes both; missing
-  fields default to the thin sheet. `lighting.js` is unchanged; `depthScale` already bounds
-  the thickness through the `B` mapping.
-- `presets.js` and `light-presets.js` (shared, extended) add solid presets reusing the rim
-  light recipes (`Solid · chamfer`, `Solid · rounded`, thickness `0.5`, rim `0`).
-  `ui/panel.js` (shared, extended) adds a Thickness slider and an Edge seg
-  (`Flat | < | Rounded`) to the material group; `ui/light-dock.js` (shared, extended)
-  mirrors them as all-layer quick controls. `ui/scene-controls.js` is unchanged because
-  geometry is per-layer.
-- `tests/surface-geometry.test.js` (new) covers profiles, SDF derivation and the flat-mode
-  identity. `experiments/geometry-sweep.cjs` (new) measures band coverage, facing response
-  and CPU frame cost on stripe and circle fixtures, mirroring `rim-sweep`. `surface-smoke`
-  gains solid fixtures (stripe at thickness `0 / 0.5 / 1`, all three profiles).
+Use the tile's alpha-0.5 contour as the solid boundary. `s` is signed distance in CSS pixels, positive in material, zero on the contour, and negative outside/in a hole. `nOut` is the normalized outward xy normal (into a hole for a hole boundary). The view vector and front face convention remain `V = (0,0,-1)`; world `+z` is away from the viewer. A layer's front plane is at its existing `z`; its back face is at `z + T`. Its volume occupies the alpha silhouette between those planes.
 
-## Validation
+Let `B = edgeWidth / minDim` in world xy units, with `minDim` explicitly defined as the smaller drawable dimension in CSS pixels (the same normalization used by layer/world coordinates). For a non-flat bevel and `0 < s < edgeWidth`, define `u = s / edgeWidth`, where `u=0` is the contour and `u=1` meets the unchanged front face. Let `q(s)` be depth from the front plane toward the back, in world-z units. Define the profile first, then derive its normal from its gradient:
 
-- Unit: `s` is positive inside, zero at the contour and negative in holes for both the
-  generator field and the derived field; `edgeNormal` returns front at `u = 1`, wall at
-  `u = 0`, is unit-length throughout, and is monotone in `theta` for chamfer and rounded;
-  `thickness = 0` reproduces the flat thin-sheet radiance exactly on CPU and in WGSL.
-- CPU frame: a stripe fixture shows a front-lit bevel on the wall facing the source and a
-  dark far wall, the lobe follows the cursor, interiors stay flat, holes stay unlit, and
-  `thickness = 0` is byte-identical to the current Surface frame.
-- Accuracy and cost: `experiments/geometry-sweep.cjs` reports `cpu_frame_ms` per profile;
-  the solid path must stay within the rim probe's budget at equal band width (interiors
-  cost one SDF tap, only band samples pay the gradient).
-- WebGPU contract: shared WGSL exposes the same profile formulas and constants, the SDF
-  texture is sampled at the plane LOD, the `srf` layout assertion still holds, and solid
-  receivers stay out of the bounce gather except through diffuse.
-- Manual: solid presets at thickness `0.25 / 0.5 / 1` in all three profiles — the chamfer
-  shows a hard highlight line, the rounded edge shows a smooth roll-off, the flat edge
-  shows no band but casts a self-shadow, and the lobe follows the cursor around a hole.
-  Check DPR 1 and 2 and an extended-range display.
+- Flat: the front face remains at `q=0`; a sharp side wall is at the contour and spans `q=0..T`. It has a horizontal normal and projects to zero width at exact top-down view. Its visible effects are shadow/occlusion, not a fabricated shaded band.
+- Chamfer: `q(u) = T * (1-u)`. The profile is a planar bevel from the back-depth side of the contour to the front face at `s=edgeWidth`.
+- Rounded: `q(u) = T * (1 - sqrt(max(0, 1 - (1-u)^2)))`. This is an elliptic quarter-round with independent horizontal radius `edgeWidth` and depth radius `T`, meeting the vertical wall tangentially at the contour and the front face tangentially at the inner edge.
+
+The profile's xy-depth surface normal is obtained by differentiating `q(s)` and normalizing the surface normal that faces the viewer: `N = normalize((-q'(s) * nOut.x, -q'(s) * nOut.y, -1))`. This sign follows the declared outward-normal and +z-away conventions. Clamp the rounded derivative only at the endpoint singularity; test the limiting normals. The profile's front endpoint is exactly `(0,0,-1)`. The contour endpoint tends to a horizontal outward normal. Do not interpolate a normal independently of height.
+
+At the contour, retain the alpha coverage ramp from the original tile so the silhouette remains antialiased and both renderers composite coverage identically. The SDF defines geometric locations and normals; it does not replace the color/coverage texture. The bevel is only evaluated inside the covered material. Holes use the same profile with their own outward-to-hole gradient. The hidden back face is an occluder, not a second top-down receiver.
+
+## SDF lifecycle
+
+- Procedural tiles: `noise.js` already computes a contour-distance field while generating alpha. Expose it as an optional result without changing any RGBA byte, seeded output, or existing callers. Convert generator units to CSS-pixel distance using the same current tile period/scale as the layer.
+- Painted/imported tiles: derive an alpha-0.5 signed distance field on upload/dirty change using a wrapped (toroidal) transform because the texture repeats seamlessly. Positive inside material, negative outside. Document whether distances are measured to pixel centers and make CPU/GPU sampling use that convention.
+- Cache the field with the layer texture; rebuild it when alpha or the scale/period conversion changes. Position/angle changes do not invalidate the tile-space distance field. Alpha edits, paint, imports, generator changes, and texture replacement do.
+- Use a bounded field covering the largest bevel and shadow-query distance. Do not box-filter signed distances into ordinary mip levels: averaging moves the zero contour. First implementation samples SDF at LOD 0 with wrapped coordinates; if aliasing/cost requires mip support later, it must be a distance-aware representation validated not to move the zero contour beyond 0.25 CSS px.
+
+## Lighting and shadows
+
+Generalize the CPU reference's direct BRDF inputs to a full receiver normal while preserving the exact existing thin-sheet defaults. `V` stays `(0,0,-1)`. For front-facing receivers (`NdotV < 0` is back-facing under the existing convention; exact grazing `NdotV == 0` is valid for diffuse but not specular), use the same diffuse, Fresnel, GGX and Smith terms. Avoid dividing by zero in grazing specular; it should tend continuously to zero. Emission remains material emission. A solid's wall/bevel is lit by its derived normal; it does not receive the thin-sheet additive rim.
+
+Transmission is a thin-sheet property in this first solid implementation. Solids receive direct light on front-facing surfaces; behind-light transmission and the additive rim remain thin-sheet-only and are disabled for positive thickness. Do not invent a volume-transmission model here. The UI must make this distinction visible: disable the Rim control while thickness is positive, with a short explanation, and restore its value when returning to zero thickness.
+
+At the solid surface point, visibility must account for the actual receiver depth and occluder volume. The front/back plane silhouette stays the same; the SDF volume fills between the planes. Implement a bounded height-aware visibility query against intervening solid layers, and use the existing segment visibility for thin sheets. Establish a small fixed sample budget, report it, and test a thin-sheet-only scene against the prior path. If the bounded march cannot meet CPU cost, solids may initially use hard silhouette visibility, but must not claim bevel self-shadow accuracy; record that limitation and keep the lighting interface ready for the march.
+
+Do not reuse a one-point alpha test as a height-aware self-shadow. Do not count the same bevel as both a solid receiver and an additive rim. Do not add solid specular or emission to the one-bounce diffuse gather.
+
+## Scene, UI and compatibility
+
+Bump scene schema from v5 to v6 when material geometry fields are introduced. Validate `thickness` as finite in `0..0.8`, `edgeWidth` in `0..24`, and `edge` in the three-value enum. Missing fields in older scenes default to `thickness: 0`, `edgeWidth: 8`, `edge: 'flat'`; this is a strict visual compatibility default because the solid path is inactive. Persist and capture all fields. Import preparation stays atomic.
+
+Expose a per-layer Thickness slider, edge profile segmented selector (`Flat | < | Rounded`), and bevel-width slider that is disabled for Flat or zero thickness. Use an explicit label or help text that Flat is a sharp, shadow-only edge at this camera angle. Disable the Rim UI while solid; retain the saved rim value. The light dock mirrors the controls only if its all-layer semantics are unambiguous; if mirroring, clearly apply to all visible layers and do not silently overwrite per-layer values on scene load. Add presets only after material controls and scene round-trip work.
+
+A thickness-zero material must take the old path, including rim, and remain byte-identical on the CPU renderer. GPU must preserve the existing shared shader contract and uniform alignment; add an asserted layout change if adding material fields or a texture binding. Scene files generated before v6 remain readable and appearance-identical.
+
+## Implementation order
+
+1. **Geometry math first:** implement the analytic profile equations, derived normals, endpoint limits and pure tests. Require unit normals and finite values throughout, and compare normals with a finite-difference profile gradient within 0.5 degrees except at the explicitly tested rounded endpoint limit.
+2. **Distance field:** expose generator distance while proving generated RGBA byte identity; implement wrapped alpha distance transform and analytic circle/stripe fixtures. Verify sign, contour and distance accuracy before renderer integration.
+3. **CPU-only solid receiver:** add material dimensions/normal/depth to the reference path, with thickness-zero identity test and textured CPU fixtures for hole and outer contours. Measure cost against the existing rim probe at the same pixel width.
+4. **WebGPU mirror:** add SDF cache/upload and WGSL profiles, verify layout assertions, parity fixtures and device lifecycle. Keep thin-sheet rendering on the established path.
+5. **Visibility/shadows:** add depth-aware solid occlusion/self-shadowing after direct CPU/GPU geometry is correct; measure fixed sample costs. If deferred, label exact scope in the UI/plan rather than implying physically correct shadows.
+6. **Persistence and UX:** v6 migration, controls and presets last. Test round-trip, v5 defaults, control disabling/restoration, and all-layer quick-control semantics.
+
+## Validation and acceptance
+
+- **Profile math:** finite `q`, finite unit `N` (`abs(|N|-1) < 1e-5`) for band samples; numerical normal/profile-gradient angular error `< 0.5°` away from endpoint singularities; exact front-face normal at the inner endpoint and the expected horizontal limit at the contour.
+- **Distance:** positive inside, negative outside/holes, zero at the alpha-0.5 boundary; wrapped seam fixture agrees from either side; analytic circle error `<= 0.25 CSS px` over the bevel and shadow query range.
+- **Compatibility:** procedural RGBA output unchanged for existing seeds; scene v5 loads to thin material defaults; thickness zero yields exact CPU pixel equality with the pre-solid reference for representative no-rim and rim scenes. WGSL parity is within the existing Surface smoke tolerance.
+- **Shading:** bevel normals face the expected side around both outer and hole contours; front lights move highlights as expected; no bright rim in solid mode; holes remain transparent; thickness zero retains rim and transmission.
+- **Shadowing:** only assert depth-aware self-shadow if the bounded march is implemented. Compare solid and thin fixtures; no receiver may shadow itself through the front-facing segment. Record sample count and CPU frame cost.
+- **Performance:** report CPU frame milliseconds separately for Flat, Chamfer and Rounded on stripe and circle fixtures at equal dimensions. Solid CPU path target: no more than 1.5x existing rim-probe cost on the same fixture; if exceeded, optimize or keep the feature opt-in and state the cost. GPU checks include texture memory and upload/rebuild timing.
+- **Manual pass:** flat, chamfer and rounded outer contours and holes at thickness `0 / 0.25 / 0.5 / 0.8`; inspect at DPR 1 and 2, with front, side and behind lights; ensure old scenes look unchanged, controls disable/restore correctly, and imports/paint update the SDF.
+
+## Out of scope
+
+Perspective or camera orbit; general mesh export; arbitrary multi-material solids; physically based volume transmission; dynamic topology/mesh generation; geometry-dependent refraction. The SDF solid stays integrated with the current layer stack and top-down lighting model.
