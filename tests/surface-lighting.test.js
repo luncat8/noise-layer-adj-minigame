@@ -224,12 +224,17 @@ test('Surface frame maps quality and softness into bounded sampling settings', (
 	assert.equal(frame.indirect, 0, 'bounce strength clamps to 0');
 });
 
-test('rimShape is bounded, rim 0 is neutral and the boosted sheet stays below incident', () => {
+test('rimShape is bounded, directional, rim 0 is neutral and the boosted sheet stays below incident', () => {
 	assert.equal(surface.rimShape(0, 1), 1, 'rim 0 keeps the flat model');
 	assert.equal(surface.rimShape(1, 0), 1, 'no coverage edge keeps the flat model');
 	assert.equal(surface.rimShape(1, 1), 3, 'full rim lifts the edge to the 3x bound');
 	assert.equal(surface.rimShape(2, 2), 3, 'rim and edge clamp above 1');
 	assert.equal(surface.rimShape(-1, 0.5), 1, 'negative rim clamps to 0');
+	assert.equal(surface.rimShape(1, 1, -1, 0, 1, 0), 3, 'source-facing contour gets the full rim');
+	assert.equal(surface.rimShape(1, 1, 1, 0, 1, 0), 1 + 2 * (1 - surface.SURFACE_RIM_DIRECTIONAL), 'far contour keeps a bounded residual rim');
+	assert.equal(surface.rimShape(1, 1, 0, 0, 1, 0), 3, 'symmetric coverage has no directional bias');
+	assert.equal(surface.SURFACE_RIM_OFFSETS.length, 8, 'radial probe has eight ring taps');
+	for (const [x, y] of surface.SURFACE_RIM_OFFSETS) assert.equal(Math.max(Math.abs(x), Math.abs(y)), 1, 'ring taps stay on the probe square');
 	const out = [0, 0, 0];
 	const incident = [1, 1, 1];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, 1, incident, out, 1, 1);

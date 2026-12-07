@@ -8,6 +8,11 @@ const SURFACE_MIN_RADIUS = 0.02;
 const SURFACE_RIM_REACH = 0.006;
 // Rim raises backlight at most 3x the flat term; 3/pi < 1 keeps transmission below incident.
 const SURFACE_RIM_BOOST = 2;
+// Contours facing the lateral source direction keep the full rim; the far side retains 65%.
+const SURFACE_RIM_DIRECTIONAL = 0.7;
+const SURFACE_RIM_OFFSETS = [
+	[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1],
+];
 
 function layerZ(i) { return i + 0.5; }
 function backgroundZ(n) { return n + 0.5; }
@@ -135,17 +140,25 @@ function specularBRDF(NdotL, NdotV, NdotH, VdotH, roughness, F0) {
 	return v < 0 || !Number.isFinite(v) ? 0 : v;
 }
 
-// Rim shape factor for sources behind a two-sided sheet: flat transmission plus a bounded
-// edge term (rim = 0 or edge = 0 keeps the exact flat model).
-function rimShape(rim, edge) {
+// Rim shape factor for sources behind a two-sided sheet. The coverage gradient points into
+// the sheet, so its outward normal is -gradient; source-facing contours carry the stronger rim.
+function rimShape(rim, edge, edgeX = 0, edgeY = 0, lx = 0, ly = 0) {
 	const r = rim < 0 ? 0 : rim > 1 ? 1 : rim;
 	const e = edge < 0 ? 0 : edge > 1 ? 1 : edge;
-	return 1 + SURFACE_RIM_BOOST * r * e;
+	if (r === 0 || e === 0) return 1;
+	const gradient = Math.hypot(edgeX, edgeY);
+	const lateral = Math.hypot(lx, ly);
+	let facing = 1;
+	if (gradient > 1e-6 && lateral > 1e-6) {
+		const dot = Math.max(-1, Math.min(1, (-edgeX * lx - edgeY * ly) / (gradient * lateral)));
+		facing = 1 - SURFACE_RIM_DIRECTIONAL * (1 - dot) * 0.5;
+	}
+	return 1 + SURFACE_RIM_BOOST * r * e * facing;
 }
 
 // Straight radiance before coverage premultiply; N = V = (0,0,-1), L is normalized source direction.
 // Specular carries the rendering-equation cosine: DFG / (4 NdotL NdotV) * NdotL with NdotV = 1.
-function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0) {
+function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0, edgeX = 0, edgeY = 0) {
 	const NdotL = -lz;
 	const inv = 1 / Math.max(1e-6, Math.hypot(lx, ly, lz - 1));
 	const NdotH = -(lz - 1) * inv;
@@ -154,7 +167,7 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 	const m = metallic < 0 ? 0 : metallic > 1 ? 1 : metallic;
 	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
 	if (NdotL <= 0) {
-		const shape = rimShape(rim, edge);
+		const shape = rimShape(rim, edge, edgeX, edgeY, lx, ly);
 		for (let i = 0; i < 3; i++) {
 			const back = (albedo[i] / Math.PI) * -NdotL * incident[i] * tr * shape;
 			out[i] = (back > 0 ? back : 0) + emissive[i];
@@ -174,14 +187,14 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 }
 
 // Direct diffuse only: bounce sources never include specular, emissive or ambient light.
-function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0) {
+function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0, edgeX = 0, edgeY = 0) {
 	const NdotL = -lz;
 	const inv = 1 / Math.max(1e-6, Math.hypot(lx, ly, lz - 1));
 	const NdotH = -(lz - 1) * inv;
 	const m = metallic < 0 ? 0 : metallic > 1 ? 1 : metallic;
 	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
 	if (NdotL <= 0) {
-		const shape = rimShape(rim, edge);
+		const shape = rimShape(rim, edge, edgeX, edgeY, lx, ly);
 		for (let i = 0; i < 3; i++) out[i] = albedo[i] / Math.PI * -NdotL * incident[i] * tr * shape;
 		return out;
 	}
@@ -260,7 +273,7 @@ function emitterStrength(radius) { return SURFACE_EMITTER_PEAK / 6 * radius * ra
 function createSurfaceFrame() {
 	const planes = [], sources = [];
 	for (let i = 0; i < MAX_LAYERS; i++) {
-		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
+		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
 	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
@@ -285,7 +298,7 @@ function fillPlane(p, l, i, ds) {
 	p.metallic = m ? m.metallic : 0;
 	p.transmission = m ? m.transmission : 0;
 	p.rim = m ? m.rim ?? 0 : 0;
-	p.edge = 0;
+	p.edge = 0; p.edgeX = 0; p.edgeY = 0;
 	const hex = m ? m.emissive : '#000000', strength = m ? m.emissiveStrength : 0;
 	if (p.emissiveHex === hex && p.emissiveStrength === strength) return;
 	hexToLinear(hex, p.emissive);
@@ -359,10 +372,10 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out, diffu
 	if (kr <= 0 && kg <= 0 && kb <= 0) return;
 	const n = frame.sampleCount;
 	surfaceIncident[0] = kr / n; surfaceIncident[1] = kg / n; surfaceIncident[2] = kb / n;
-	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp, mat.edge, mat.rim);
+	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp, mat.edge, mat.rim, mat.edgeX, mat.edgeY);
 	out[0] += surfaceTmp[0]; out[1] += surfaceTmp[1]; out[2] += surfaceTmp[2];
 	if (diffuseOut) {
-		surfaceDiffuse(albedo, mat.metallic, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceDiffuseTmp, mat.edge, mat.rim);
+		surfaceDiffuse(albedo, mat.metallic, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceDiffuseTmp, mat.edge, mat.rim, mat.edgeX, mat.edgeY);
 		diffuseOut[0] += surfaceDiffuseTmp[0]; diffuseOut[1] += surfaceDiffuseTmp[1]; diffuseOut[2] += surfaceDiffuseTmp[2];
 	}
 }
@@ -431,18 +444,24 @@ function sampleAlbedo(pl, x, y, out) {
 	return pix[o + 3] / 255 * pl.opacity;
 }
 
-// A backlit thin sheet transmits most where coverage thins out; a blurred wrapped coverage
-// probe shapes the backlight into a screen-space rim without extra render passes.
+// Eight wrapped ring taps avoid the cross-probe's directional speckle. Cardinal differences
+// also give the rim a source-facing bias without another render pass.
 function rimEdge(pl, x, y, minDim) {
 	if (!(pl.rim > 0)) return 0;
 	const uv = tileUV(pl, x, y, surfaceRimUV);
 	const reach = (SURFACE_RIM_REACH * minDim) / pl.period;
-	const blur = (surfaceAlpha(pl, uv.u, uv.v)
-		+ surfaceAlpha(pl, wrap01(uv.u + reach), uv.v)
-		+ surfaceAlpha(pl, wrap01(uv.u - reach), uv.v)
-		+ surfaceAlpha(pl, uv.u, wrap01(uv.v + reach))
-		+ surfaceAlpha(pl, uv.u, wrap01(uv.v - reach))) * 0.2;
-	const edge = 1 - blur;
+	let blur = 0, edgeX = 0, edgeY = 0;
+	for (let i = 0; i < SURFACE_RIM_OFFSETS.length; i++) {
+		const o = SURFACE_RIM_OFFSETS[i];
+		const alpha = surfaceAlpha(pl, wrap01(uv.u + o[0] * reach), wrap01(uv.v + o[1] * reach));
+		blur += alpha;
+		if (i === 0) edgeX += alpha;
+		else if (i === 4) edgeX -= alpha;
+		else if (i === 2) edgeY += alpha;
+		else if (i === 6) edgeY -= alpha;
+	}
+	pl.edgeX = edgeX; pl.edgeY = edgeY;
+	const edge = 1 - blur / SURFACE_RIM_OFFSETS.length;
 	return edge < 0 ? 0 : edge > 1 ? 1 : edge;
 }
 
@@ -524,7 +543,7 @@ function surfaceShadowLabel(L) {
 
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
-	SURFACE_RIM_REACH, SURFACE_RIM_BOOST, rimShape, rimEdge,
+	SURFACE_RIM_REACH, SURFACE_RIM_BOOST, SURFACE_RIM_DIRECTIONAL, SURFACE_RIM_OFFSETS, rimShape, rimEdge,
 	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, surfaceShadowLabel,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,

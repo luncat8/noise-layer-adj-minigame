@@ -1,5 +1,5 @@
-// owns: compact built-in scene recipes expressed on the fable generator and v3 scene API
-// edit for: preset names, seeded compositions, preset picker wiring
+// owns: compact built-in scene recipes, seeded compositions and preset cursor defaults
+// edit for: preset names, layer/material recipes, cursor setup and preset picker wiring
 const HOLE_SIZE_STEP = { 1: 0, 4: 1 / 6, 8: 2 / 6, 16: 3 / 6, 32: 4 / 6, 64: 5 / 6, 128: 1 };
 
 const BUILTIN_PRESETS = [
@@ -129,6 +129,28 @@ const BUILTIN_PRESETS = [
 		lights: [{ x: 0.52, y: 0.45, z: 0, i: 0.65, color: [1, 0.85, 0.48], radius: 0.4 }]
 	},
 	{
+		id: 'rim-amber-glass', name: 'Rim · amber glass', mode: 'playground', seed: 48151, stack: 'rim', pal: 1, bg: '#020306', depth: 0,
+		description: 'Warm background light through three torn-colour sheets; no ambient or cursor light.',
+		lighting: { mode: 'surface', ambient: 0, background: true, depthScale: 0.22, softness: 0.25, quality: 'medium' },
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'veins', amount: 0.3, hsize: 0.74, hslope: 0.9, edge: 7, a: '#8a3c50', b: '#25101b' }, angle: 0.3, speed: 3, scale: 0.9, opacity: 0.95, material: { transmission: 0.72, rim: 1 } },
+			{ gen: { holes: 'blobs', amount: 0.36, hsize: 0.84, hslope: 0.8, edge: 9, a: '#d08146', b: '#3a1c14', slope: 2.1, dist: 'ridged' }, angle: 1.8, speed: 5, scale: 1.2, opacity: 0.88, material: { transmission: 0.56, rim: 0.92 } },
+			{ gen: { holes: 'bands', amount: 0.32, hsize: 0.9, hslope: 0.7, edge: 10, a: '#418b91', b: '#0a2930', slope: 1.8 }, angle: -0.7, speed: 7, scale: 1.55, opacity: 0.82, material: { transmission: 0.48, rim: 0.82 } }
+		]
+	},
+	{
+		id: 'rim-cursor-veil', name: 'Rim · cursor veil', mode: 'playground', seed: 74117, stack: 'rim', pal: 4, bg: '#020306', depth: 0,
+		description: 'Move the pointer through dark veils lit only by the cursor light beneath them.',
+		lighting: { mode: 'surface', ambient: 0, depthScale: 0.22, softness: 0.18, quality: 'medium' },
+		cursor: { on: true, z: 3, i: 1.1, radius: 0.22, color: [0.55, 0.82, 1] },
+		layers: [
+			{ gen: { holes: 'veins', amount: 0.34, hsize: 0.78, hslope: 1, edge: 8, a: '#74558e', b: '#161126' }, angle: 0.2, speed: 2, scale: 0.95, opacity: 0.96, material: { transmission: 0.78, rim: 1 } },
+			{ gen: { holes: 'bands', amount: 0.3, hsize: 0.88, hslope: 0.75, edge: 9, a: '#b66c42', b: '#291810' }, angle: 1.9, speed: 4, scale: 1.3, opacity: 0.9, material: { transmission: 0.6, rim: 0.9 } },
+			{ gen: { holes: 'blobs', amount: 0.38, hsize: 0.86, hslope: 0.9, edge: 10, a: '#367d88', b: '#071f27', slope: 1.8 }, angle: -0.8, speed: 6, scale: 1.7, opacity: 0.84, material: { transmission: 0.52, rim: 0.8 } }
+		]
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -203,7 +225,28 @@ function buildGlowWorld(recipe) {
 	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: [] };
 }
 
+function buildRimWorld(recipe) {
+	const pal = recipe.pal ?? 1;
+	const layers = recipe.layers.map((spec, i) => {
+		const rand = rng(recipe.seed + i * 7919);
+		const gen = {
+			seed: recipe.seed + i * 7919, mode: 'duo', slope: 1.6, smooth: 0.18,
+			dist: 'gauss', contrast: 1.1, hslope: 0.8, edge: 7, rim: 0,
+			...spec.gen
+		};
+		const layer = presetLayer(i, gen, spec.angle, spec.speed, spec.scale, spec.opacity, 'normal', rand() * SPAN, rand() * SPAN, spec.angle + 2);
+		layer.material = { ...defaultMaterial(), ...spec.material };
+		return layer;
+	});
+	return {
+		pal, name: recipe.name, bg: recipe.bg, ink: PALETTES[pal].ink,
+		fade: 0, shadow: 0, tol: 8, rate: 1, layers,
+		lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: []
+	};
+}
+
 function buildPresetWorld(recipe) {
+	if (recipe.stack === 'rim') return buildRimWorld(recipe);
 	if (recipe.stack === 'glow') return buildGlowWorld(recipe);
 	const r = rng(recipe.seed);
 	const brown = recipe.distribution === 'brown';
@@ -249,11 +292,25 @@ function buildPresetScene(id, current, maskFn) {
 	return scene;
 }
 
+function applyPresetCursor(recipe) {
+	const c = recipe.cursor;
+	if (!c) return;
+	cursorLight.on = Boolean(c.on);
+	if (!c.on) return;
+	cursorLight.z = c.z ?? cursorLight.z;
+	cursorLight.i = c.i ?? cursorLight.i;
+	cursorLight.radius = c.radius ?? cursorLight.radius;
+	if (c.color) cursorLight.color = c.color.slice();
+}
+
 function loadBuiltinPreset(id) {
 	const recipe = BUILTIN_PRESETS.find(p => p.id === id);
 	if (!recipe) throw Error('Unknown built-in preset.');
 	const scene = buildPresetScene(id);
-	if (recipe.mode === 'playground') applySceneLightPreset(scene.world);
+	if (recipe.mode === 'playground') {
+		applyPresetCursor(recipe);
+		applySceneLightPreset(scene.world, recipe.cursor ? recipe.cursor.on : cursorLight.on);
+	}
 	restoreScene(scene);
 	lightPresetState.world = app.world;
 	app.renderNow();
@@ -298,4 +355,4 @@ function initPresets(select, onStatus) {
 	});
 }
 
-if (typeof module !== 'undefined') module.exports = { BUILTIN_PRESETS, createMatchPreset, buildPresetWorld, buildPresetScene, loadBuiltinPreset, initPresets };
+if (typeof module !== 'undefined') module.exports = { BUILTIN_PRESETS, createMatchPreset, buildPresetWorld, buildPresetScene, applyPresetCursor, loadBuiltinPreset, initPresets };

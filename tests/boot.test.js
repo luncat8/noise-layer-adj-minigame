@@ -316,3 +316,26 @@ test('light override follows built-in scenes and restores each scene lighting', 
 	g('app.newScene()');
 	assert.equal(byId['light-preset-select'].value, 'scene');
 });
+
+test('rim presets select background-only or cursor-only light and restore cursor state after overrides', () => {
+	const { sandbox } = boot();
+	const g = code => vm.runInContext(code, sandbox);
+	g("cursorLight.on = true; loadBuiltinPreset('rim-amber-glass')");
+	assert.equal(g('cursorLight.on'), false);
+	assert.equal(g('app.world.lighting.background'), true);
+	assert.equal(g('app.world.lighting.ambient'), 0);
+	assert.equal(g('app.world.lights.length'), 0);
+	g("loadBuiltinPreset('rim-cursor-veil')");
+	assert.equal(g('cursorLight.on'), true);
+	assert.equal(g('cursorLight.z'), 3);
+	assert.equal(g('app.world.lighting.background'), false);
+	assert.equal(g('app.world.lighting.ambient'), 0);
+	assert.equal(g('app.world.lights.length'), 0);
+	g("selectLightPreset('warm', app.world)");
+	assert.equal(g('cursorLight.on'), false);
+	g("selectLightPreset('scene', app.world)");
+	assert.equal(g('cursorLight.on'), true);
+	assert.equal(g('app.world.lights.length'), 0);
+	g("loadBuiltinPreset('rim-amber-glass')");
+	assert.equal(g('cursorLight.on'), false);
+});

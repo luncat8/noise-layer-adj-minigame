@@ -116,7 +116,9 @@ test('backlit rim concentrates thin-sheet transmission on coverage edges only', 
 	close(sample(s, 64.5, 64.5), flatInterior, 1e-9, 'flat backlight survives inside coverage');
 	const rimEdge = sample(s, 48.5, 64.5);
 	assert.ok(rimEdge[0] > flatEdge[0] * 1.1, 'a coverage edge catches the rim');
-	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - (1 + SURFACE_RIM_BOOST * 0.2)) < 1e-9, 'edge gain follows the probe');
+	const pl = frame.planes[0], dx = 0.5 - 48.5 / SIZE, dy = 0.5 - 64.5 / SIZE;
+	const expectedGain = rimShape(1, pl.edge, pl.edgeX, pl.edgeY, dx, dy);
+	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - expectedGain) < 1e-9, 'edge gain follows the radial probe and light direction');
 	assert.ok(rimEdge[0] < flatEdge[0] * 3.01, 'rim stays inside the bounded energy budget');
 	back.material.rim = 0;
 	close(sample(s, 48.5, 64.5), flatEdge, 1e-9, 'rim 0 keeps the flat thin-sheet model');

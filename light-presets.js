@@ -26,10 +26,11 @@ function setWorldLight(world, values) {
 	world.lights = prepareLights(values.lights);
 }
 
-function applySceneLightPreset(world) {
+function applySceneLightPreset(world, cursorOn = cursorLight.on) {
+	const changed = lightPresetState.world !== world;
 	lightPresetState.baseline = snapshotSceneLight(world);
 	lightPresetState.world = world;
-	if (lightPresetState.selected === 'scene') lightPresetState.cursor = cursorLight.on;
+	if (changed || lightPresetState.selected === 'scene') lightPresetState.cursor = cursorOn;
 	const preset = LIGHT_PRESETS.find(p => p.id === lightPresetState.selected);
 	if (preset && preset.id !== 'scene') {
 		setWorldLight(world, preset);

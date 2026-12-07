@@ -146,9 +146,11 @@ timings via `experiments/surface-bench.cjs`. Real-adapter checks, benchmark, log
 screenshots: `python3 run_surface-smoke.py` (`surface-smoke.html`). Lighting.6 backlit rim
 (`lighting.6-plan.md`) is implemented: a bounded coverage-edge shape on thin-sheet backlight,
 CPU and WebGPU, persisted as material `rim` in the v5 scene schema; evidence is in
-`archive/lighting.6-worklog.md`. A shadow-filling bounce that can lift fully occluded
-receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not implemented. Next
-after lighting.6 is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
+`archive/lighting.6-worklog.md`. Lighting.8 (`lighting.8-plan.md`) refines the rim with a
+radial coverage probe and source-facing bias, and adds background-only and cursor-only rim
+scenes; evidence is in `archive/lighting.8-worklog.md`. A shadow-filling bounce that can lift
+fully occluded receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not
+implemented. Next is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
 Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page
 remain deferred.
 
@@ -170,12 +172,13 @@ if something is not clear or you have better idea than draft - ask user with few
 - noise.js — owns spectral tile synthesis (FFT noise, cellular + grid-window `squares` holes, shaping, raw pixel output). edit for texture algorithms.
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
 - lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection, emission transmission and bounded lighting settings; see lighting.3-plan.md, lighting.4-plan.md, lighting.5-plan.md. edit for source geometry, occlusion, dynamic lights, lighting settings.
-- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, backlit coverage-edge rim, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
+- light-presets.js — owns light-preset overrides, scene-light snapshots and cursor-state restoration. edit for light-preset selection and scene override behavior.
+- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, radial source-facing backlit rim, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
 - surface-bounce.js — owns reduced-resolution direct-diffuse buffers, bounded one-bounce gather, visibility/cosine weights and coverage-weighted upsampling. edit for bounce resolution, samples and filtering.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
 - scene.js — owns v5 scene schema (accepts v3 and v4), shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
-- presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
+- presets.js — owns built-in playground/match recipes, rim layer/material scenes, preset cursor defaults and preset picker. edit for presets.
 - renderer.js — owns the CPU reference renderer: playground compositing, reduced-resolution Surface reference, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
 - renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips in a bounded layer texture array, encoded-space match, HDR/SDR presentation, SDR snapshots and device resources. edit for GPU rendering and lifecycle.
 - renderer-wgpu-surface.js — owns shared WGSL Surface lighting (including the rim shape), uniform packing and direct/bounce lit-compose pipelines; mirrors surface-lighting.js. edit for GPU Surface shading.

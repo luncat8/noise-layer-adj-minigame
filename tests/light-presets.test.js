@@ -61,3 +61,33 @@ test('new lit scene recipes build, validate, and round-trip their surface lights
 		assert.deepEqual(prepared.lighting, built.lighting);
 	}
 });
+
+test('rim scenes isolate background and cursor light and persist their layered materials', () => {
+	const background = scenePresets.BUILTIN_PRESETS.find(p => p.id === 'rim-amber-glass');
+	const cursor = scenePresets.BUILTIN_PRESETS.find(p => p.id === 'rim-cursor-veil');
+	for (const recipe of [background, cursor]) {
+		const built = scenePresets.buildPresetWorld(recipe);
+		const prepared = prepareWorldScene(built);
+		assert.equal(built.lighting.mode, 'surface');
+		assert.equal(built.pal, recipe.pal);
+		assert.equal(built.lighting.ambient, 0);
+		assert.equal(built.lighting.deep, false);
+		assert.deepEqual(built.lights, []);
+		assert.equal(built.layers.length, 3);
+		assert.ok(built.layers.every(l => l.material.transmission > 0 && l.material.rim > 0));
+		assert.deepEqual(prepared.layers.map(l => l.material), built.layers.map(l => l.material));
+	}
+	assert.equal(scenePresets.buildPresetWorld(background).lighting.background, true);
+	assert.equal(scenePresets.buildPresetWorld(cursor).lighting.background, false);
+	assert.equal(cursor.cursor.on, true);
+	assert.equal(cursor.cursor.z, cursor.layers.length);
+	const prior = { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, radius: cursorLight.radius, color: cursorLight.color };
+	scenePresets.applyPresetCursor(cursor);
+	assert.equal(cursorLight.on, true);
+	assert.equal(cursorLight.z, 3);
+	assert.equal(cursorLight.i, 1.1);
+	assert.deepEqual(cursorLight.color, [0.55, 0.82, 1]);
+	scenePresets.applyPresetCursor(background);
+	assert.equal(cursorLight.on, false);
+	Object.assign(cursorLight, prior);
+});

@@ -485,7 +485,8 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, new RegExp(`array<Source, ${MAX_LIGHTS + 1}>`));
 	assert.match(code, /const SCALE: f32 = 3\.14159/);
 	assert.match(code, /D \* F \* G \/ 4\.0/);
-	assert.match(code, /fn rimShape\(pl: Plane, xy: vec2f\)/, 'backlit rim probe');
+	assert.match(code, /fn rimProbe\(pl: Plane, xy: vec2f\) -> vec4f/, 'radial backlit rim probe');
+	assert.match(code, /fn rimShape\(probe: vec4f, L: vec2f\) -> f32/, 'directional backlit rim shape');
 	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f \}/);
 	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');
 	assert.match(code, /f\.sample\.x/, 'sample count drives the disk loop');
