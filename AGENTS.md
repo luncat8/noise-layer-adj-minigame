@@ -152,7 +152,11 @@ scenes; evidence is in `archive/lighting.8-worklog.md`. Lighting.9 (`lighting.9-
 refines the rim to a material-side alpha-edge highlight independent of flat transmission,
 mirrored through CPU and WebGPU; evidence is in `archive/lighting.9-worklog.md`. Lighting.10
 (`lighting.10-plan.md`) adds a width-controlled bright rim and a quick-light dock with optional
-cross-scene light-setting retention; evidence is in `archive/lighting.10-worklog.md`. A shadow-filling
+cross-scene light-setting retention; evidence is in `archive/lighting.10-worklog.md`. Lighting.11
+(`lighting.11-plan.md`) replaces the rim probe with a border-distance march: a constant-bright
+plateau with a hot first pixel at narrow widths, power falloff to the set width beyond it, and a
+strong source-facing lobe, mirrored through CPU and WebGPU; evidence is in
+`archive/lighting.11-worklog.md`. A shadow-filling
 bounce that can lift fully occluded receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not
 implemented. Next is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
 Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page
