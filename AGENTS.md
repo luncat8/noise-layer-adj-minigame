@@ -182,7 +182,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection, emission transmission and bounded lighting settings; see lighting.3-plan.md, lighting.4-plan.md, lighting.5-plan.md. edit for source geometry, occlusion, dynamic lights, lighting settings.
 - light-presets.js — owns light-preset overrides, scene-light snapshots, cursor restoration and cross-scene light settings. edit for preset selection and persistent lighting behavior.
 - surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, material-side alpha-edge backlit rim independent of transmission, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
-- surface-geometry.js — owns DOM-free solid edge-profile math; see geometry.1-plan.md. edit for bevel profiles and geometry normals.
+- surface-geometry.js — owns DOM-free wrapped signed-distance transforms and solid edge-profile math; see geometry.1-plan.md. edit for contour distance and bevel profiles.
 - surface-bounce.js — owns reduced-resolution direct-diffuse buffers, bounded one-bounce gather, visibility/cosine weights and coverage-weighted upsampling. edit for bounce resolution, samples and filtering.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
