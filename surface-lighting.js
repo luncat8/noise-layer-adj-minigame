@@ -1,5 +1,5 @@
-// owns: receiver-based surface lighting reference math (geometry, segment visibility, BRDF, backlit rim) and the CPU Surface frame
-// edit for: falloff, Fresnel/GGX/Smith, emitter/source semantics, per-sample Surface shading
+// owns: receiver-based surface lighting reference math (geometry, segment visibility, BRDF, backlit rim, solid bevel receivers) and the CPU Surface frame
+// edit for: falloff, Fresnel/GGX/Smith, emitter/source semantics, solid receiver normals, per-sample Surface shading
 const SURFACE_REFERENCE_DISTANCE = 1;
 const SURFACE_MIN_ROUGHNESS = 0.08;
 const SURFACE_F0_DIELECTRIC = 0.04;
@@ -84,11 +84,12 @@ const surfaceUV = { u: 0, v: 0 };
 const surfaceRimUV = { u: 0, v: 0 };
 
 // Visibility through planes strictly between receiver and source; endpoints never occlude.
-function segmentVisibility(receiver, source, casters, minDim, sampleAlpha) {
+// A solid bevel sits behind its own front plane, so its own layer is skipped by index.
+function segmentVisibility(receiver, source, casters, minDim, sampleAlpha, self = -1) {
 	let t = 1;
 	for (let i = 0; i < casters.length; i++) {
 		const c = casters[i];
-		if (!c.visible || !c.opacity) continue;
+		if (i === self || !c.visible || !c.opacity) continue;
 		const k = segmentT(receiver.z, source.z, c.z);
 		if (k < 0) continue;
 		casterUV(c, receiver.x + k * (source.x - receiver.x), receiver.y + k * (source.y - receiver.y), minDim, surfaceUV);
@@ -186,13 +187,14 @@ function rimProfile(dist, width) {
 	return (1 + SURFACE_RIM_CORE * Math.exp(-dist / SURFACE_RIM_CORE_PX)) * body * outer;
 }
 
-// Straight radiance before coverage premultiply; N = V = (0,0,-1), L is normalized source direction.
-// Specular carries the rendering-equation cosine: DFG / (4 NdotL NdotV) * NdotL with NdotV = 1.
-function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0, edgeX = 0, edgeY = 0) {
-	const NdotL = -lz;
+// Straight radiance before coverage premultiply; V = (0,0,-1), N defaults to the front face, L is the normalized source direction.
+// Specular carries the rendering-equation cosine: DFG / (4 NdotL NdotV) * NdotL, which reduces to DFG / (4 NdotV).
+function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0, edgeX = 0, edgeY = 0, nx = 0, ny = 0, nz = -1) {
+	const NdotL = nx * lx + ny * ly + nz * lz;
 	const inv = 1 / Math.max(1e-6, Math.hypot(lx, ly, lz - 1));
-	const NdotH = -(lz - 1) * inv;
-	const VdotH = NdotH;
+	const VdotH = -(lz - 1) * inv;
+	const NdotH = (nx * lx + ny * ly + nz * (lz - 1)) * inv;
+	const NdotV = -nz;
 	const r = roughness < SURFACE_MIN_ROUGHNESS ? SURFACE_MIN_ROUGHNESS : roughness > 1 ? 1 : roughness;
 	const m = metallic < 0 ? 0 : metallic > 1 ? 1 : metallic;
 	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
@@ -205,22 +207,23 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 		return out;
 	}
 	const d = ggxDistribution(NdotH, r);
-	const g = smithG(1, NdotL, r);
+	const g = smithG(NdotV, NdotL, r);
+	const specScale = NdotV > 0 ? 0.25 / NdotV : 0;
 	for (let i = 0; i < 3; i++) {
 		const F0 = SURFACE_F0_DIELECTRIC + (albedo[i] - SURFACE_F0_DIELECTRIC) * m;
 		const f = fresnelSchlick(F0, VdotH);
 		const diffuse = (albedo[i] / Math.PI) * NdotL * incident[i] * (1 - f) * (1 - m);
-		const spec = (d * f * g) / 4 * incident[i];
+		const spec = (d * f * g) * specScale * incident[i];
 		out[i] = diffuse + spec + emissive[i];
 	}
 	return out;
 }
 
 // Direct diffuse only: bounce sources never include specular, emissive or ambient light.
-function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0, edgeX = 0, edgeY = 0) {
-	const NdotL = -lz;
+function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, out, edge = 0, rim = 0, edgeX = 0, edgeY = 0, nx = 0, ny = 0, nz = -1) {
+	const NdotL = nx * lx + ny * ly + nz * lz;
 	const inv = 1 / Math.max(1e-6, Math.hypot(lx, ly, lz - 1));
-	const NdotH = -(lz - 1) * inv;
+	const VdotH = -(lz - 1) * inv;
 	const m = metallic < 0 ? 0 : metallic > 1 ? 1 : metallic;
 	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
 	if (NdotL <= 0) {
@@ -230,7 +233,7 @@ function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, ou
 	}
 	for (let i = 0; i < 3; i++) {
 		const F0 = SURFACE_F0_DIELECTRIC + (albedo[i] - SURFACE_F0_DIELECTRIC) * m;
-		const F = fresnelSchlick(F0, NdotH);
+		const F = fresnelSchlick(F0, VdotH);
 		out[i] = albedo[i] / Math.PI * NdotL * incident[i] * (1 - F) * (1 - m);
 	}
 	return out;
@@ -278,7 +281,7 @@ const SURFACE_OPAQUE = 1 / 4096;
 const SURFACE_SRGB_LUT = new Float32Array(256);
 for (let i = 0; i < 256; i++) SURFACE_SRGB_LUT[i] = srgbToLinear(i / 255);
 const SURFACE_NO_EMISSION = [0, 0, 0];
-const SURFACE_BACKGROUND_MATERIAL = { roughness: 0.5, metallic: 0, transmission: 0 };
+const SURFACE_BACKGROUND_MATERIAL = { roughness: 0.5, metallic: 0, transmission: 0, nx: 0, ny: 0, nz: -1 };
 const surfaceCarrierScratch = {};
 const surfaceP = { x: 0, y: 0, z: 0 };
 const surfaceS = { x: 0, y: 0, z: 0 };
@@ -303,7 +306,7 @@ function emitterStrength(radius) { return SURFACE_EMITTER_PEAK / 6 * radius * ra
 function createSurfaceFrame() {
 	const planes = [], sources = [];
 	for (let i = 0; i < MAX_LAYERS; i++) {
-		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
+		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
 	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
@@ -326,9 +329,17 @@ function fillPlane(p, l, i, ds) {
 	p.ay = l.lightAnchor ? l.lightAnchor[1] : 0.5;
 	p.roughness = m ? m.roughness : 0.5;
 	p.metallic = m ? m.metallic : 0;
-	p.transmission = m ? m.transmission : 0;
-	p.rim = m ? m.rim ?? 0 : 0;
+	// Solids have no transmission or additive rim: their thin-sheet terms are off, not merely hidden.
+	const thickness = m ? m.thickness ?? 0 : 0;
+	const solid = thickness > 0;
+	p.thickness = solid ? thickness * ds : 0;
+	p.edgeWidth = m ? m.edgeWidth ?? 0 : 0;
+	p.profile = m ? m.edge ?? 'flat' : 'flat';
+	p.sdf = solid ? surfaceLayerSdf(l) : null;
+	p.transmission = solid ? 0 : m ? m.transmission : 0;
+	p.rim = solid ? 0 : m ? m.rim ?? 0 : 0;
 	p.edge = 0; p.edgeX = 0; p.edgeY = 0;
+	p.nx = 0; p.ny = 0; p.nz = -1;
 	const hex = m ? m.emissive : '#000000', strength = m ? m.emissiveStrength : 0;
 	if (p.emissiveHex === hex && p.emissiveStrength === strength) return;
 	hexToLinear(hex, p.emissive);
@@ -385,12 +396,13 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 // Incident radiance is averaged over deterministic source-disk samples before one BRDF
 // evaluation at the centre: finite-source diffusion of visibility and falloff, not a blur
 // of layer albedo. Softness 0 collapses every sample to the centre, the hard point model.
-function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out, diffuseOut) {
+function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, self, out, diffuseOut) {
 	const P = surfaceP;
 	const dx = sx - P.x, dy = sy - P.y, dz = sz - P.z;
 	const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 	const inv = 1 / Math.max(dist, 1e-6);
-	if (dz >= 0 && !(mat.transmission > 0) && !(mat.rim > 0 && mat.edge > 0)) return;
+	// A solid bevel can face a source that lies behind its front plane, so only thin receivers take this shortcut.
+	if (dz >= 0 && !(mat.transmission > 0) && !(mat.rim > 0 && mat.edge > 0) && !(mat.thickness > 0)) return;
 	const reach = radius * frame.softness;
 	let kr = 0, kg = 0, kb = 0;
 	for (let i = 0; i < frame.sampleCount; i++) {
@@ -398,22 +410,22 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out, diffu
 		surfaceS.x = sx + o[0] * reach; surfaceS.y = sy + o[1] * reach; surfaceS.z = sz;
 		const edx = surfaceS.x - P.x, edy = surfaceS.y - P.y;
 		const edist = Math.sqrt(edx * edx + edy * edy + dz * dz);
-		const k = SURFACE_LIGHT_SCALE * distanceFalloff(edist, radius) * segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha);
+		const k = SURFACE_LIGHT_SCALE * distanceFalloff(edist, radius) * segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha, self);
 		kr += r * k; kg += g * k; kb += b * k;
 	}
 	if (kr <= 0 && kg <= 0 && kb <= 0) return;
 	const n = frame.sampleCount;
 	surfaceIncident[0] = kr / n; surfaceIncident[1] = kg / n; surfaceIncident[2] = kb / n;
-	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp, mat.edge, mat.rim, mat.edgeX, mat.edgeY);
+	surfaceRadiance(albedo, mat.roughness, mat.metallic, SURFACE_NO_EMISSION, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceTmp, mat.edge, mat.rim, mat.edgeX, mat.edgeY, mat.nx, mat.ny, mat.nz);
 	out[0] += surfaceTmp[0]; out[1] += surfaceTmp[1]; out[2] += surfaceTmp[2];
 	if (diffuseOut) {
-		surfaceDiffuse(albedo, mat.metallic, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceDiffuseTmp, mat.edge, mat.rim, mat.edgeX, mat.edgeY);
+		surfaceDiffuse(albedo, mat.metallic, mat.transmission, dx * inv, dy * inv, dz * inv, surfaceIncident, surfaceDiffuseTmp, mat.edge, mat.rim, mat.edgeX, mat.edgeY, mat.nx, mat.ny, mat.nz);
 		diffuseOut[0] += surfaceDiffuseTmp[0]; diffuseOut[1] += surfaceDiffuseTmp[1]; diffuseOut[2] += surfaceDiffuseTmp[2];
 	}
 }
 
 // The carrier is a coverage-masked area source sampled at the 2x2 nearest tile anchors; it never lights itself.
-function shadeCarrier(frame, albedo, mat, out, diffuseOut) {
+function shadeCarrier(frame, albedo, mat, self, out, diffuseOut) {
 	const pl = frame.planes[frame.carrier];
 	const m = frame.minDim, period = pl.period;
 	const bx = Math.floor((surfaceP.x * m - pl.ox) / period - pl.ax);
@@ -424,7 +436,7 @@ function shadeCarrier(frame, albedo, mat, out, diffuseOut) {
 	for (let j = 0; j < 4; j++) {
 		const ax = (pl.ox + (bx + (j & 1) + pl.ax) * period) / m;
 		const ay = (pl.oy + (by + (j >> 1) + pl.ay) * period) / m;
-		shadeSource(frame, ax, ay, pl.z, re, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out, diffuseOut);
+		shadeSource(frame, ax, ay, pl.z, re, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, self, out, diffuseOut);
 	}
 }
 
@@ -433,13 +445,13 @@ function surfaceLightSum(frame, albedo, mat, self, out, diffuseOut) {
 	if (diffuseOut) diffuseOut[0] = diffuseOut[1] = diffuseOut[2] = 0;
 	for (let s = 0; s < frame.sourceCount; s++) {
 		const src = frame.sources[s];
-		shadeSource(frame, src.x, src.y, src.z, src.radius, src.rgb[0], src.rgb[1], src.rgb[2], albedo, mat, out, diffuseOut);
+		shadeSource(frame, src.x, src.y, src.z, src.radius, src.rgb[0], src.rgb[1], src.rgb[2], albedo, mat, self, out, diffuseOut);
 	}
 	if (frame.background) {
 		const k = emitterStrength(SURFACE_BACKGROUND_RADIUS), rgb = SURFACE_BACKGROUND_RGB;
-		shadeSource(frame, frame.bgX, frame.bgY, frame.bgZ, SURFACE_BACKGROUND_RADIUS, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, out, diffuseOut);
+		shadeSource(frame, frame.bgX, frame.bgY, frame.bgZ, SURFACE_BACKGROUND_RADIUS, rgb[0] * k, rgb[1] * k, rgb[2] * k, albedo, mat, self, out, diffuseOut);
 	}
-	if (frame.carrier >= 0 && frame.carrier !== self) shadeCarrier(frame, albedo, mat, out, diffuseOut);
+	if (frame.carrier >= 0 && frame.carrier !== self) shadeCarrier(frame, albedo, mat, self, out, diffuseOut);
 	return out;
 }
 
@@ -552,6 +564,18 @@ function rimEdge(pl, x, y, width, center) {
 	return rimProfile(dist, width);
 }
 
+const surfaceSolidUV = { u: 0, v: 0 };
+const surfaceSolidOut = { depth: 0, nx: 0, ny: 0, nz: -1 };
+
+// A solid receiver is the bevelled surface, not the front plane: its depth and normal come from the layer SDF.
+function placeSolidReceiver(frame, pl, x, y) {
+	const uv = tileUV(pl, x, y, surfaceSolidUV);
+	const s = surfaceSolidOut;
+	surfaceSolidSurface(pl.sdf, TILE, uv.u * TILE, uv.v * TILE, pl.period / TILE, frame.minDim, pl, s);
+	surfaceP.z = pl.z + s.depth;
+	pl.nx = s.nx; pl.ny = s.ny; pl.nz = s.nz;
+}
+
 function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
 	const pl = frame.planes[k], P = surfaceP;
 	P.x = x / frame.minDim; P.y = y / frame.minDim; P.z = pl.z;
@@ -563,6 +587,7 @@ function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
 		return 0;
 	}
 	pl.edge = rimEdge(pl, x, y, frame.rimWidth, pl.opacity > 0 ? cov / pl.opacity : cov);
+	if (pl.thickness > 0) placeSolidReceiver(frame, pl, x, y);
 	surfaceLightSum(frame, surfaceAlbedo, pl, k, out, diffuseOut);
 	return cov;
 }
