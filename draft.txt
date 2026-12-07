@@ -91,16 +91,12 @@ text draw only in solid pixels of layers. wrong angle/phase cause text from deep
 
 settings slider size  mod2 , default 256x256, tiled, seamless
 
-### deferred:
+### save load 
 save load settings to url to easy share
 
-next
 save load png a. with metadata to restore scene
-
-
-
+HDR jpg
 match controls: implement switchable variants (direction vs direction+speed; radar vs distance-only phase assist) — play and decide defaults.
-
 
 ### prototypes generic source and typescript
 
@@ -110,11 +106,14 @@ match controls: implement switchable variants (direction vs direction+speed; rad
 
 scene preset may contain scene (layers, speed, etc) and light
 
+make few new presets with light and  few variations of current with light. use surface light.
+
+
 separate light preset list
 - no change, use scene values
 - off (use ambient)
 - enabled {
-surface light 
+surface light
 depth scale = 0.1 how it works, it it proper implemented, or light model good for it? now big values looks dim
 }
 - items = redefine scene
