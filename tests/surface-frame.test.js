@@ -106,7 +106,7 @@ test('segments respect depth direction and exclude both endpoints', () => {
 	assert.ok(Number.isFinite(shallow[0]) && shallow[0] > 0, 'depth approaching a plane stays finite');
 });
 
-test('backlit rim concentrates thin-sheet transmission on coverage edges only', () => {
+test('backlit rim is a material-side edge highlight independent of flat transmission', () => {
 	const back = plane(stripe(200, 120, 60));
 	const s = scene([back], {}, [light({ z: 2 })]);
 	back.material.transmission = 0.6;
@@ -114,14 +114,20 @@ test('backlit rim concentrates thin-sheet transmission on coverage edges only', 
 	const flatInterior = sample(s, 64.5, 64.5);
 	back.material.rim = 1;
 	close(sample(s, 64.5, 64.5), flatInterior, 1e-9, 'flat backlight survives inside coverage');
+	assert.equal(frame.planes[0].edge, 0, 'opaque interior has no material-side edge mask');
 	const rimEdge = sample(s, 48.5, 64.5);
 	assert.ok(rimEdge[0] > flatEdge[0] * 1.1, 'a coverage edge catches the rim');
 	const pl = frame.planes[0], dx = 0.5 - 48.5 / SIZE, dy = 0.5 - 64.5 / SIZE;
-	const expectedGain = rimShape(1, pl.edge, pl.edgeX, pl.edgeY, dx, dy);
-	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - expectedGain) < 1e-9, 'edge gain follows the radial probe and light direction');
-	assert.ok(rimEdge[0] < flatEdge[0] * 3.01, 'rim stays inside the bounded energy budget');
+	const expectedGain = (back.material.transmission + rimShape(1, pl.edge, pl.edgeX, pl.edgeY, dx, dy) - 1) / back.material.transmission;
+	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - expectedGain) < 1e-9, 'edge gain follows material-side alpha difference and source direction');
+	assert.ok(rimEdge[0] < flatEdge[0] * (3.01 / back.material.transmission), 'combined transmission and rim stay within the 3/pi incident-radiance bound');
 	back.material.rim = 0;
 	close(sample(s, 48.5, 64.5), flatEdge, 1e-9, 'rim 0 keeps the flat thin-sheet model');
+	back.material.transmission = 0;
+	const opaqueInterior = sample(s, 64.5, 64.5);
+	back.material.rim = 1;
+	assert.ok(sample(s, 48.5, 64.5)[0] > 0, 'an opaque material still catches a backlit edge');
+	assert.deepEqual(sample(s, 64.5, 64.5), opaqueInterior, 'rim does not brighten opaque interiors');
 	s.lights = [light()];
 	const front = sample(s, 48.5, 64.5);
 	back.material.rim = 1;

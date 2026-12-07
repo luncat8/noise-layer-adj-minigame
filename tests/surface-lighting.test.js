@@ -239,7 +239,13 @@ test('rimShape is bounded, directional, rim 0 is neutral and the boosted sheet s
 	const incident = [1, 1, 1];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, 1, incident, out, 1, 1);
 	assert.ok(Math.abs(out[0] - 3 / Math.PI) < 1e-12, 'full rim backlight equals 3/pi of incident');
-	assert.ok(out[0] < 1, 'transmitted radiance stays below incident');
+	assert.ok(out[0] < 1, 'combined transmitted and rim radiance stays below incident');
+	const opaqueRim = [0, 0, 0];
+	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 0, 0, 0, 1, incident, opaqueRim, 1, 1);
+	assert.ok(Math.abs(opaqueRim[0] - 2 / Math.PI) < 1e-12, 'rim remains independently visible with transmission disabled');
+	const bounceRim = [0, 0, 0];
+	surface.surfaceDiffuse([1, 1, 1], 0, 0, 0, 0, 1, incident, bounceRim, 1, 1);
+	assert.ok(Math.abs(bounceRim[0] - 2 / Math.PI) < 1e-12, 'direct-diffuse bounce includes the same bounded edge term');
 	const front = [0, 0, 0];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, front, 0, 0);
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, out, 1, 1);

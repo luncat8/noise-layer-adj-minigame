@@ -487,6 +487,8 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, /D \* F \* G \/ 4\.0/);
 	assert.match(code, /fn rimProbe\(pl: Plane, xy: vec2f\) -> vec4f/, 'radial backlit rim probe');
 	assert.match(code, /fn rimShape\(probe: vec4f, L: vec2f\) -> f32/, 'directional backlit rim shape');
+	assert.match(code, /clamp\(center - blur \/ 8\.0, 0\.0, 1\.0\)/, 'rim mask stays on the covered side of alpha edges');
+	assert.match(code, /mat\.w <= 0\.0 && \(probe\.w <= 0\.0 \|\| probe\.x <= 0\.0\)/, 'opaque materials still receive a valid rim edge');
 	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f \}/);
 	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');
 	assert.match(code, /f\.sample\.x/, 'sample count drives the disk loop');

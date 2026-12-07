@@ -169,7 +169,7 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 	if (NdotL <= 0) {
 		const shape = rimShape(rim, edge, edgeX, edgeY, lx, ly);
 		for (let i = 0; i < 3; i++) {
-			const back = (albedo[i] / Math.PI) * -NdotL * incident[i] * tr * shape;
+			const back = (albedo[i] / Math.PI) * -NdotL * incident[i] * (tr + shape - 1);
 			out[i] = (back > 0 ? back : 0) + emissive[i];
 		}
 		return out;
@@ -195,7 +195,7 @@ function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, ou
 	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
 	if (NdotL <= 0) {
 		const shape = rimShape(rim, edge, edgeX, edgeY, lx, ly);
-		for (let i = 0; i < 3; i++) out[i] = albedo[i] / Math.PI * -NdotL * incident[i] * tr * shape;
+		for (let i = 0; i < 3; i++) out[i] = albedo[i] / Math.PI * -NdotL * incident[i] * (tr + shape - 1);
 		return out;
 	}
 	for (let i = 0; i < 3; i++) {
@@ -358,7 +358,7 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, out, diffu
 	const dx = sx - P.x, dy = sy - P.y, dz = sz - P.z;
 	const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 	const inv = 1 / Math.max(dist, 1e-6);
-	if (dz >= 0 && !(mat.transmission > 0)) return;
+	if (dz >= 0 && !(mat.transmission > 0) && !(mat.rim > 0 && mat.edge > 0)) return;
 	const reach = radius * frame.softness;
 	let kr = 0, kg = 0, kb = 0;
 	for (let i = 0; i < frame.sampleCount; i++) {
@@ -444,13 +444,14 @@ function sampleAlbedo(pl, x, y, out) {
 	return pix[o + 3] / 255 * pl.opacity;
 }
 
-// Eight wrapped ring taps avoid the cross-probe's directional speckle. Cardinal differences
-// also give the rim a source-facing bias without another render pass.
+// The positive centre-minus-ring difference confines rim to the covered side of alpha edges.
+// Cardinal differences also give it a source-facing bias without another render pass.
 function rimEdge(pl, x, y, minDim) {
 	if (!(pl.rim > 0)) return 0;
 	const uv = tileUV(pl, x, y, surfaceRimUV);
 	const reach = (SURFACE_RIM_REACH * minDim) / pl.period;
 	let blur = 0, edgeX = 0, edgeY = 0;
+	const center = surfaceAlpha(pl, uv.u, uv.v);
 	for (let i = 0; i < SURFACE_RIM_OFFSETS.length; i++) {
 		const o = SURFACE_RIM_OFFSETS[i];
 		const alpha = surfaceAlpha(pl, wrap01(uv.u + o[0] * reach), wrap01(uv.v + o[1] * reach));
@@ -461,7 +462,7 @@ function rimEdge(pl, x, y, minDim) {
 		else if (i === 6) edgeY -= alpha;
 	}
 	pl.edgeX = edgeX; pl.edgeY = edgeY;
-	const edge = 1 - blur / SURFACE_RIM_OFFSETS.length;
+	const edge = center - blur / SURFACE_RIM_OFFSETS.length;
 	return edge < 0 ? 0 : edge > 1 ? 1 : edge;
 }
 

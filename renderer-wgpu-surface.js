@@ -51,11 +51,12 @@ fn tap(pl: Plane, q: vec2f) -> vec4f {
 fn profile(d: f32) -> f32 { let t = clamp(1.0 - d, 0.0, 1.0); return t * t; }
 fn strength(radius: f32) -> f32 { return PEAK / 6.0 * radius * radius; }
 
-// A radial wrapped-coverage probe gives a smooth edge and a gradient for source-facing bias.
+// Centre-minus-ring alpha keeps the highlight on covered material; cardinal deltas bias its facing.
 fn rimProbe(pl: Plane, xy: vec2f) -> vec4f {
 	let rim = clamp(pl.srf.x, 0.0, 1.0);
 	if (rim <= 0.0) { return vec4f(0.0); }
 	let d = RIM_REACH * f.view.x;
+	let center = tap(pl, xy).a;
 	var blur = 0.0;
 	var edgeX = 0.0;
 	var edgeY = 0.0;
@@ -67,7 +68,7 @@ fn rimProbe(pl: Plane, xy: vec2f) -> vec4f {
 		else if (i == 2u) { edgeY += alpha; }
 		else if (i == 6u) { edgeY -= alpha; }
 	}
-	return vec4f(clamp(1.0 - blur / 8.0, 0.0, 1.0), edgeX, edgeY, rim);
+	return vec4f(clamp(center - blur / 8.0, 0.0, 1.0), edgeX, edgeY, rim);
 }
 
 fn rimShape(probe: vec4f, L: vec2f) -> f32 {
@@ -99,7 +100,7 @@ fn visibility(P: vec3f, S: vec3f) -> f32 {
 
 fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
 	let NdotL = -L.z;
-	if (NdotL <= 0.0) { return albedo / PI * -NdotL * incident * clamp(mat.w, 0.0, 1.0) * rimShape(probe, L.xy); }
+	if (NdotL <= 0.0) { return albedo / PI * -NdotL * incident * (clamp(mat.w, 0.0, 1.0) + rimShape(probe, L.xy) - 1.0); }
 	let h = vec3f(L.xy, L.z - 1.0);
 	let NdotH = clamp(-h.z / max(length(h), 1e-6), 0.0, 1.0);
 	let metal = clamp(mat.z, 0.0, 1.0);
@@ -126,9 +127,9 @@ fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, probe: vec4f) -> v
 }
 
 // Finite-source diffusion averages incident radiance before one BRDF evaluation at the centre.
-fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f) -> vec3f {
+fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, probe: vec4f) -> vec3f {
 	let d = S - P;
-	if (d.z >= 0.0 && mat.w <= 0.0) { return vec3f(0.0); }
+	if (d.z >= 0.0 && mat.w <= 0.0 && (probe.w <= 0.0 || probe.x <= 0.0)) { return vec3f(0.0); }
 	let r = max(radius, MIN_RADIUS);
 	let reach = radius * f.sample.y;
 	let n = i32(f.sample.x);
@@ -144,7 +145,7 @@ fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f) -> vec3f {
 
 fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f, probe: vec4f) -> LightResult {
 	let d = S - P;
-	let direct = incident(P, S, radius, rgb, mat);
+	let direct = incident(P, S, radius, rgb, mat, probe);
 	let L = d / max(length(d), 1e-6);
 	return LightResult(brdf(albedo, mat, L, direct, probe), diffuseBRDF(albedo, mat, L, direct, probe));
 }
