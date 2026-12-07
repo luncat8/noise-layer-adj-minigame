@@ -224,11 +224,28 @@ test('Surface frame maps quality and softness into bounded sampling settings', (
 	assert.equal(frame.indirect, 0, 'bounce strength clamps to 0');
 });
 
+test('rimShape is bounded, rim 0 is neutral and the boosted sheet stays below incident', () => {
+	assert.equal(surface.rimShape(0, 1), 1, 'rim 0 keeps the flat model');
+	assert.equal(surface.rimShape(1, 0), 1, 'no coverage edge keeps the flat model');
+	assert.equal(surface.rimShape(1, 1), 3, 'full rim lifts the edge to the 3x bound');
+	assert.equal(surface.rimShape(2, 2), 3, 'rim and edge clamp above 1');
+	assert.equal(surface.rimShape(-1, 0.5), 1, 'negative rim clamps to 0');
+	const out = [0, 0, 0];
+	const incident = [1, 1, 1];
+	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, 1, incident, out, 1, 1);
+	assert.ok(Math.abs(out[0] - 3 / Math.PI) < 1e-12, 'full rim backlight equals 3/pi of incident');
+	assert.ok(out[0] < 1, 'transmitted radiance stays below incident');
+	const front = [0, 0, 0];
+	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, front, 0, 0);
+	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, -1, incident, out, 1, 1);
+	assert.deepEqual(out, front, 'rim never touches front-side shading');
+});
+
 test('default material is dielectric, bounded and survives scene capture/prepare', () => {
 	const m = world.defaultMaterial();
-	assert.deepEqual(m, { roughness: 0.5, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0 });
+	assert.deepEqual(m, { roughness: 0.5, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0, rim: 0 });
 	const w = world.newScene();
-	w.layers[0].material = { roughness: 0.2, metallic: 0.5, emissive: '#ff8040', emissiveStrength: 1.5, transmission: 0.25 };
+	w.layers[0].material = { roughness: 0.2, metallic: 0.5, emissive: '#ff8040', emissiveStrength: 1.5, transmission: 0.25, rim: 0.4 };
 	const captured = scene.captureWorldScene(w);
 	assert.deepEqual(captured.layers[0].material, w.layers[0].material);
 	// Untouched layers serialize the defaults explicitly.
@@ -244,7 +261,7 @@ test('scene layer validation bounds materials and rejects malformed values', () 
 	const w = world.newScene();
 	const captured = scene.captureWorldScene(w);
 	const base = JSON.parse(JSON.stringify(captured));
-	const good = { roughness: 0.08, metallic: 1, emissive: '#1A2B3C', emissiveStrength: 4, transmission: 1 };
+	const good = { roughness: 0.08, metallic: 1, emissive: '#1A2B3C', emissiveStrength: 4, transmission: 1, rim: 0.6 };
 	base.layers[0].material = good;
 	const prepared = scene.prepareWorldScene(base);
 	assert.deepEqual(prepared.layers[0].material, { ...good, emissive: '#1a2b3c' });
@@ -256,6 +273,8 @@ test('scene layer validation bounds materials and rejects malformed values', () 
 		{ emissive: '#12345' },
 		{ emissiveStrength: 5 },
 		{ transmission: 1.2 },
+		{ rim: 1.2 },
+		{ rim: -0.1 },
 		{ roughness: 'soft' },
 	];
 	for (const bad of bads) {
@@ -265,7 +284,7 @@ test('scene layer validation bounds materials and rejects malformed values', () 
 	}
 });
 
-test('v4 scenes persist lighting settings, lights and materials; v3 scenes stay compatible', () => {
+test('v5 scenes persist lighting settings, lights and materials; v3 and v4 scenes stay compatible', () => {
 	const w = world.newScene();
 	w.lighting.mode = 'surface';
 	w.lighting.ambient = 0.3;
@@ -274,7 +293,7 @@ test('v4 scenes persist lighting settings, lights and materials; v3 scenes stay 
 	w.lighting.quality = 'high';
 	w.lighting.indirect = 0.2;
 	lighting.spawnLight(w, 0.25, 0.75, 1.5, 0.6, [1, 0.5, 0.25], 0.5);
-	w.layers[1].material = { roughness: 0.15, metallic: 0.3, emissive: '#0080ff', emissiveStrength: 0.8, transmission: 0.1 };
+	w.layers[1].material = { roughness: 0.15, metallic: 0.3, emissive: '#0080ff', emissiveStrength: 0.8, transmission: 0.1, rim: 0.7 };
 	const captured = scene.captureWorldScene(w);
 	assert.deepEqual(captured.lighting, w.lighting);
 	assert.deepEqual(captured.lights, [{ x: 0.25, y: 0.75, z: 1.5, i: 0.6, color: [1, 0.5, 0.25], radius: 0.5 }]);
@@ -297,6 +316,13 @@ test('v4 scenes persist lighting settings, lights and materials; v3 scenes stay 
 	assert.equal(legacyPrepared.world.lighting.ambient, 0);
 	assert.deepEqual(legacyPrepared.world.lights, []);
 	assert.deepEqual(legacyPrepared.world.layers[1].material, world.defaultMaterial());
+
+	// A v4 scene has materials without rim and loads with rim 0.
+	const v4 = JSON.parse(JSON.stringify(legacyScene));
+	v4.version = 4;
+	delete v4.world.layers[1].material.rim;
+	const v4Prepared = scene.prepareScene(v4);
+	assert.equal(v4Prepared.world.layers[1].material.rim, 0);
 
 	// Selecting surface mode never rewrites material fields.
 	const before = JSON.stringify(prepared.world.layers[1].material);

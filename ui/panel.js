@@ -407,7 +407,10 @@ function materialGroup() {
 	const transmission = makeSlider({ label: "Backlight", value: m().transmission, onInput: (v) => (m().transmission = v) });
 	transmission.el.title = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
 	grp.body.append(transmission.el);
-	panel.matRefs = { roughness, metallic, sw, emitStrength, transmission };
+	const rimSlider = makeSlider({ label: "Rim", value: m().rim ?? 0, onInput: (v) => (m().rim = v) });
+	rimSlider.el.title = "Rim: concentrates the backlight on coverage edges, so sources behind the layer outline its shapes. Needs Backlight above 0.";
+	grp.body.append(rimSlider.el);
+	panel.matRefs = { roughness, metallic, sw, emitStrength, transmission, rim: rimSlider };
 	return grp.el;
 }
 
@@ -416,7 +419,7 @@ function syncMaterial() {
 	if (!r) return;
 	const m = panelMaterial();
 	r.sw.value = m.emissive;
-	for (const [s, v] of [[r.roughness, m.roughness], [r.metallic, m.metallic], [r.emitStrength, m.emissiveStrength], [r.transmission, m.transmission]]) {
+	for (const [s, v] of [[r.roughness, m.roughness], [r.metallic, m.metallic], [r.emitStrength, m.emissiveStrength], [r.transmission, m.transmission], [r.rim, m.rim ?? 0]]) {
 		s.input.value = v;
 		s.fmt();
 	}

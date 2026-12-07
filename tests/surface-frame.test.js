@@ -106,6 +106,26 @@ test('segments respect depth direction and exclude both endpoints', () => {
 	assert.ok(Number.isFinite(shallow[0]) && shallow[0] > 0, 'depth approaching a plane stays finite');
 });
 
+test('backlit rim concentrates thin-sheet transmission on coverage edges only', () => {
+	const back = plane(stripe(200, 120, 60));
+	const s = scene([back], {}, [light({ z: 2 })]);
+	back.material.transmission = 0.6;
+	const flatEdge = sample(s, 48.5, 64.5);
+	const flatInterior = sample(s, 64.5, 64.5);
+	back.material.rim = 1;
+	close(sample(s, 64.5, 64.5), flatInterior, 1e-9, 'flat backlight survives inside coverage');
+	const rimEdge = sample(s, 48.5, 64.5);
+	assert.ok(rimEdge[0] > flatEdge[0] * 1.1, 'a coverage edge catches the rim');
+	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - (1 + SURFACE_RIM_BOOST * 0.2)) < 1e-9, 'edge gain follows the probe');
+	assert.ok(rimEdge[0] < flatEdge[0] * 3.01, 'rim stays inside the bounded energy budget');
+	back.material.rim = 0;
+	close(sample(s, 48.5, 64.5), flatEdge, 1e-9, 'rim 0 keeps the flat thin-sheet model');
+	s.lights = [light()];
+	const front = sample(s, 48.5, 64.5);
+	back.material.rim = 1;
+	close(sample(s, 48.5, 64.5), front, 1e-9, 'rim never changes front-side shading');
+});
+
 test('emission is never shadowed and sprites are covered by planes in front', () => {
 	const front = plane(stripe(230, 230, 230));
 	const back = plane(solid(200, 120, 60), { emissive: '#406080', emissiveStrength: 0.5 });

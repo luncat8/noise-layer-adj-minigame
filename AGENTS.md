@@ -143,9 +143,14 @@ finite-source soft-shadow diffusion with quality-mapped disk sampling on both re
 upsampling and an energy cap (Gate 4). Browser checks: `tests/surface-browser.cjs`
 (CPU/GPU parity, soft-shadow and bounce fixtures) via `tests/chromium-launch.cjs`; software
 timings via `experiments/surface-bench.cjs`. Real-adapter checks, benchmark, logs and
-screenshots: `python3 run_surface-smoke.py` (`surface-smoke.html`). Next after lighting.5 is
-`text-layers.4-plan.md` (phase 4 complementary solid-layer text with Manual and Auto phase
-variants). WebGL, editor ergonomics and the standalone classic page remain deferred.
+screenshots: `python3 run_surface-smoke.py` (`surface-smoke.html`). Lighting.6 backlit rim
+(`lighting.6-plan.md`) is implemented: a bounded coverage-edge shape on thin-sheet backlight,
+CPU and WebGPU, persisted as material `rim` in the v5 scene schema; evidence is in
+`archive/lighting.6-worklog.md`. A shadow-filling bounce that can lift fully occluded
+receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not implemented. Next
+after lighting.6 is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
+Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page
+remain deferred.
 
 Validate runtime changes with `node --test tests/*.test.js`; subject plans own their manual passes. Documentation-only changes require link/consistency checks rather than runtime reruns.
 
@@ -165,15 +170,15 @@ if something is not clear or you have better idea than draft - ask user with few
 - noise.js — owns spectral tile synthesis (FFT noise, cellular + grid-window `squares` holes, shaping, raw pixel output). edit for texture algorithms.
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
 - lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection, emission transmission and bounded lighting settings; see lighting.3-plan.md, lighting.4-plan.md, lighting.5-plan.md. edit for source geometry, occlusion, dynamic lights, lighting settings.
-- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
+- surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, backlit coverage-edge rim, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
 - surface-bounce.js — owns reduced-resolution direct-diffuse buffers, bounded one-bounce gather, visibility/cosine weights and coverage-weighted upsampling. edit for bounce resolution, samples and filtering.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
 - png.js — owns bounded PNG chunk parsing, metadata encoding and CRCs. edit for container format and limits.
-- scene.js — owns v4 scene schema (accepts v3), shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
+- scene.js — owns v5 scene schema (accepts v3 and v4), shared lossless texture table and paint codec, validation and atomic preparation. edit for persistence schema.
 - presets.js — owns built-in playground/match recipes on the fable generator and preset picker. edit for presets.
 - renderer.js — owns the CPU reference renderer: playground compositing, reduced-resolution Surface reference, tile upload, match drawing; delegates glyph masks to text-mask.js. edit for drawing.
 - renderer-wgpu.js — owns WebGPU setup, linear premultiplied playground/mips in a bounded layer texture array, encoded-space match, HDR/SDR presentation, SDR snapshots and device resources. edit for GPU rendering and lifecycle.
-- renderer-wgpu-surface.js — owns shared WGSL Surface lighting, uniform packing and direct/bounce lit-compose pipelines; mirrors surface-lighting.js. edit for GPU Surface shading.
+- renderer-wgpu-surface.js — owns shared WGSL Surface lighting (including the rim shape), uniform packing and direct/bounce lit-compose pipelines; mirrors surface-lighting.js. edit for GPU Surface shading.
 - renderer-wgpu-bounce.js — owns WebGPU direct-diffuse and gather passes over reduced-resolution plane arrays. edit for bounce WGSL and per-plane draws.
 - surface-smoke.js — owns real-browser Surface parity checks, hardware benchmark, smoke UI and evidence submission. edit for benchmark matrix, fixtures and screenshots.
 - surface-smoke.html — owns the real-browser smoke page shell and script load order. edit for smoke controls and layout.
@@ -186,7 +191,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui/text-layer-controls.js — planned layer-text direction/phase controls and Manual/Auto variant settings.
 - ui/ui.js — owns widget builders: slider, range, pick, seg, swatch, button, check, group. edit for shared widgets.
 - ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
-- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator controls. edit for editor UX.
+- ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator controls, material group including backlight and rim. edit for editor UX.
 - ui/scene-controls.js — owns standalone Scene and Light panels, scene settings and light tools. edit for scene/light controls and panel lifecycle.
 - ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
 - ui/scene-file.js — owns CPU/GPU PNG scene export, raster texture import and image decode checks. edit for file I/O UI.

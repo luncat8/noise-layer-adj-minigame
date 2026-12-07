@@ -151,9 +151,10 @@ by itself reconstructs a globally recognizable word from every small image regio
   `ui/match-controls.js` internals or repurpose its global match scene.
 - `app.js`: third-mode actions, dispatch and loop scheduling; switching modes preserves
   the other two scenes. `main.js` / `index.html`: wire/load the new owners.
-- `scene.js`: a new explicit version 4 payload for the new mode/state, with a pure v3 -> v4
-  migration that supplies default absent settings. Accept v3 imports; reject malformed v4
-  atomically. Capture recipe seeds, word/mask-layout version, base material data as needed,
+- `scene.js`: a new explicit scene version for the new mode/state, with a pure
+  previous-version -> new-version migration that supplies default absent settings. Accept
+  every supported import version; reject malformed current-version payloads atomically.
+  Capture recipe seeds, word/mask-layout version, base material data as needed,
   target/player headings, q, C, phase variant and control settings. Preserve exact masks
   or fragment bytes when needed for cross-platform font reproducibility; do not regenerate
   a saved puzzle with different glyph metrics. Use the existing bounded lossless codec and

@@ -485,6 +485,8 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, new RegExp(`array<Source, ${MAX_LIGHTS + 1}>`));
 	assert.match(code, /const SCALE: f32 = 3\.14159/);
 	assert.match(code, /D \* F \* G \/ 4\.0/);
+	assert.match(code, /fn rimShape\(pl: Plane, xy: vec2f\)/, 'backlit rim probe');
+	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f \}/);
 	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');
 	assert.match(code, /f\.sample\.x/, 'sample count drives the disk loop');
 	assert.match(code, /f\.sample\.y/, 'softness scales the disk reach');
@@ -498,5 +500,5 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(gatherCode, /textureLoad\(directBounce/, 'gather reads direct-only buffers');
 	assert.match(gatherCode, /visibility\(P, Q\)/, 'bounce segments are occluded');
 	assert.doesNotMatch(gatherCode, /\btarget\b/, 'WGSL reserves target');
-	assert.equal(surfaceUniformBytes(), (20 + MAX_LAYERS * 16 + (MAX_LIGHTS + 1) * 8) * 4);
+	assert.equal(surfaceUniformBytes(), (20 + MAX_LAYERS * 20 + (MAX_LIGHTS + 1) * 8) * 4);
 });

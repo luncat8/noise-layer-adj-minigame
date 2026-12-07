@@ -1,7 +1,7 @@
 // owns: WebGPU Surface pipelines, shared WGSL lighting, uniform packing and lit compose
 // edit for: Surface GPU shading, bounce binding, uniform layout and resource lifecycle
 
-const SURFACE_PLANE_FLOATS = 16;
+const SURFACE_PLANE_FLOATS = 20;
 const SURFACE_SOURCE_FLOATS = 8;
 // The WGSL Frame struct pads the header to a 16-byte boundary before the plane array. The
 // sample pair lives at 16/17 and the bounce count/strength pair at 18/19; planes start at 20.
@@ -23,12 +23,14 @@ const OPAQUE: f32 = ${SURFACE_OPAQUE};
 const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
 const BOUNCE_STEP: f32 = ${SURFACE_BOUNCE_STEP};
+const RIM_REACH: f32 = ${SURFACE_RIM_REACH};
+const RIM_BOOST: f32 = ${SURFACE_RIM_BOOST};
 const DISK: array<vec2f, 8> = array<vec2f, 8>(
 	vec2f(0.0, 0.0), vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5),
 	vec2f(0.35, 0.0), vec2f(-0.35, 0.0), vec2f(0.0, 0.35));
 // geo: ox, oy, period (device px), z (world) | mat: opacity, roughness, metallic, transmission
-// emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v
-struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f };
+// emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v | srf: rim
+struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f };
 struct Source { pos: vec4f, rgb: vec4f };
 struct Frame {
 	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f, sample: vec2f, bounce: vec2f,
@@ -46,6 +48,17 @@ fn tap(pl: Plane, q: vec2f) -> vec4f {
 fn profile(d: f32) -> f32 { let t = clamp(1.0 - d, 0.0, 1.0); return t * t; }
 fn strength(radius: f32) -> f32 { return PEAK / 6.0 * radius * radius; }
 
+// Blurred wrapped coverage gives the thin-sheet edge shape; rim 0 returns the flat model.
+fn rimShape(pl: Plane, xy: vec2f) -> f32 {
+	let rim = clamp(pl.srf.x, 0.0, 1.0);
+	if (rim <= 0.0) { return 1.0; }
+	let d = RIM_REACH * f.view.x;
+	let blur = (tap(pl, xy).a
+		+ tap(pl, xy + vec2f(d, 0.0)).a + tap(pl, xy - vec2f(d, 0.0)).a
+		+ tap(pl, xy + vec2f(0.0, d)).a + tap(pl, xy - vec2f(0.0, d)).a) * 0.2;
+	return 1.0 + RIM_BOOST * rim * clamp(1.0 - blur, 0.0, 1.0);
+}
+
 // Planes strictly between receiver and source attenuate by their wrapped coverage.
 fn visibility(P: vec3f, S: vec3f) -> f32 {
 	let dz = S.z - P.z;
@@ -61,9 +74,9 @@ fn visibility(P: vec3f, S: vec3f) -> f32 {
 	return t;
 }
 
-fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
+fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, shape: f32) -> vec3f {
 	let NdotL = -L.z;
-	if (NdotL <= 0.0) { return albedo / PI * -NdotL * incident * clamp(mat.w, 0.0, 1.0); }
+	if (NdotL <= 0.0) { return albedo / PI * -NdotL * incident * clamp(mat.w, 0.0, 1.0) * shape; }
 	let h = vec3f(L.xy, L.z - 1.0);
 	let NdotH = clamp(-h.z / max(length(h), 1e-6), 0.0, 1.0);
 	let metal = clamp(mat.z, 0.0, 1.0);
@@ -72,9 +85,9 @@ fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
 	return albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident;
 }
 
-fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
+fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, shape: f32) -> vec3f {
 	let NdotL = -L.z;
-	if (NdotL <= 0.0) { return diffuseBRDF(albedo, mat, L, incident); }
+	if (NdotL <= 0.0) { return diffuseBRDF(albedo, mat, L, incident, shape); }
 	let h = vec3f(L.xy, L.z - 1.0);
 	let NdotH = -h.z / max(length(h), 1e-6);
 	let r = clamp(mat.y, MIN_ROUGH, 1.0);
@@ -86,7 +99,7 @@ fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f) -> vec3f {
 	let metal = clamp(mat.z, 0.0, 1.0);
 	let f0 = mix(vec3f(F0), albedo, metal);
 	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - clamp(NdotH, 0.0, 1.0), 5.0);
-	return diffuseBRDF(albedo, mat, L, incident) + D * F * G / 4.0 * incident;
+	return diffuseBRDF(albedo, mat, L, incident, shape) + D * F * G / 4.0 * incident;
 }
 
 // Finite-source diffusion averages incident radiance before one BRDF evaluation at the centre.
@@ -106,22 +119,22 @@ fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f) -> vec3f {
 	return sum / f32(max(n, 1));
 }
 
-fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f) -> LightResult {
+fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f, shape: f32) -> LightResult {
 	let d = S - P;
 	let direct = incident(P, S, radius, rgb, mat);
 	let L = d / max(length(d), 1e-6);
-	return LightResult(brdf(albedo, mat, L, direct), diffuseBRDF(albedo, mat, L, direct));
+	return LightResult(brdf(albedo, mat, L, direct, shape), diffuseBRDF(albedo, mat, L, direct, shape));
 }
 
-fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32) -> LightResult {
+fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32, shape: f32) -> LightResult {
 	var sum = LightResult(vec3f(0.0), vec3f(0.0));
 	for (var s = 0u; s < u32(f.bg.w); s++) {
 		let src = f.sources[s];
-		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat);
+		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat, shape);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	if (f.bgLight.w > 0.5) {
-		let shaded = shade(P, f.bgLight.xyz, BG_R, BG_RGB * strength(BG_R), albedo, mat);
+		let shaded = shade(P, f.bgLight.xyz, BG_R, BG_RGB * strength(BG_R), albedo, mat, shape);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	let ci = i32(f.carrier.x);
@@ -133,7 +146,7 @@ fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32) -> LightResult {
 	let rgb = CARRIER_RGB * (strength(re) * f.carrier.y);
 	for (var k = 0u; k < 4u; k++) {
 		let cell = base + vec2f(f32(k & 1u), f32(k >> 1u)) + pl.extra.zw;
-		let shaded = shade(P, vec3f((pl.geo.xy + cell * period) / f.view.x, pl.geo.w), re, rgb, albedo, mat);
+		let shaded = shade(P, vec3f((pl.geo.xy + cell * period) / f.view.x, pl.geo.w), re, rgb, albedo, mat, shape);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	return sum;
@@ -172,7 +185,7 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 		if (cov <= 0.0) { continue; }
 		let albedo = texel.rgb / max(texel.a, 1e-4);
 		P.z = pl.geo.w;
-		let lit = lights(P, albedo, pl.mat, k);
+		let lit = lights(P, albedo, pl.mat, k, rimShape(pl, p.xy));
 		var rad = albedo * ambient + pl.emit.rgb + lit.total;
 		if (pl.extra.y > 0.5) {
 			let delta = fract((p.xy - pl.geo.xy) / pl.geo.z - pl.extra.zw + vec2f(0.5)) - vec2f(0.5);
@@ -185,7 +198,7 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 	if (T <= OPAQUE) { return vec4f(c, 1.0); }
 	while (s >= 0) { c += T * sprite(u32(s), P.xy); s--; }
 	P.z = f.bgLight.z;
-	let lit = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), i32(f.view.w));
+	let lit = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), i32(f.view.w), 1.0);
 	var bgRad = f.bg.rgb * ambient + lit.total;
 	if (f.bgLight.w > 0.5) { bgRad += BG_RGB * PEAK * profile(distance(P.xy, f.bgLight.xy) / BG_R); }
 	${withBounce ? 'bgRad += reflected(P, i32(f.view.w), f.bg.rgb, lit.diffuse);' : ''}
@@ -216,6 +229,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 			data[o + 4] = pl.opacity; data[o + 5] = pl.roughness; data[o + 6] = pl.metallic; data[o + 7] = pl.transmission;
 			data[o + 8] = pl.emissive[0]; data[o + 9] = pl.emissive[1]; data[o + 10] = pl.emissive[2]; data[o + 11] = lodOf(pl.period * dpr);
 			data[o + 12] = slotOf(pl.layer); data[o + 13] = k === frame.carrier ? 1 : 0; data[o + 14] = pl.ax; data[o + 15] = pl.ay;
+			data[o + 16] = pl.rim;
 		}
 		const base = SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS;
 		for (let s = 0; s < frame.sourceCount; s++) {

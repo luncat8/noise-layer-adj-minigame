@@ -20,6 +20,33 @@ mechanic is renderer-agnostic and gives CPU/GPU parity. It remains a possible GP
 enhancement later (a coherence-driven scramble of the word through layer phase error), but
 it would break CPU/GPU parity and is not needed for the mechanic.
 
+### Shadow-filling bounce (candidate lighting.7)
+
+The implemented one-bounce gather (`lighting.5-plan.md`) reuses direct-diffuse buffers and
+caps added indirect radiance per channel by the receiver's **own** direct diffuse radiance.
+That cap keeps silhouettes leak-free, but a receiver whose direct diffuse is zero — every
+source occluded — also receives zero bounce, so reflected light can never lift a shadow.
+
+Candidate model: keep the gather and its coverage-weighted upsampling, and replace the cap
+with a separately bounded budget that survives occlusion.
+
+- Store or evaluate an unoccluded direct-diffuse estimate per reduced-resolution receiver
+  sample: the same source set and BRDF with visibility forced to 1. Either a second
+  `rgba16float` plane array (one extra plane pass per frame) or an analytic per-source
+  falloff sum that skips the segment tests.
+- Cap the gathered term by `SURFACE_BOUNCE_BUDGET * albedo / pi * unoccludedIncident` with
+  `0 < SURFACE_BOUNCE_BUDGET <= 1`. A shadowed receiver still has unoccluded incident, so it
+  brightens, while the bound keeps one bounce below its own would-be direct light.
+- Gathered radiance is already the neighbours' direct-only outgoing radiance times
+  inverse-square, both-cosine and segment weights; with the unoccluded cap the added
+  radiance cannot exceed the direct pass anywhere, so the frame stays energy bounded
+  without a per-frame global normalization.
+- Cost and evidence: one extra reduced-resolution target and one more plane pass, or a small
+  analytic sum; benchmark bounce off / capped / shadow-filling in a cavity fixture on CPU and
+  WebGPU, and keep the existing `bounce unavailable` fallback. Promote to `lighting.7` only
+  after the cavity test shows a shadow lifting without a silhouette leak and the benchmark
+  stays inside the direct budget from `lighting.5-plan.md`.
+
 ### Holographic persistent word (candidate plan match.2)
 
 Goal: the hidden word should not vanish binary at ~1px of desync. It should persist under

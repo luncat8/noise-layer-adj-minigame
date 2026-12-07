@@ -8,9 +8,9 @@ function defaultLighting() {
 	return { dim: false, background: false, deep: false, mode: "emission", ambient: 0, depthScale: 1, softness: 0, quality: "medium", indirect: 0 };
 }
 
-// Dielectric defaults: no metal, no emission, one-sided sheet.
+// Dielectric defaults: no metal, no emission, one-sided flat sheet, no rim.
 function defaultMaterial() {
-	return { roughness: 0.5, metallic: 0, emissive: "#000000", emissiveStrength: 0, transmission: 0 };
+	return { roughness: 0.5, metallic: 0, emissive: "#000000", emissiveStrength: 0, transmission: 0, rim: 0 };
 }
 const MAX_SPEED = 64;
 // Arrow colour per layer id.

@@ -70,7 +70,7 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 	const m = makeMatchState(256, 'speed');
 	const controls = { dial: 'polar', assist: 'distance', fine: true, autoPrecision: true, adaptiveTime: false };
 	const captured = scene.captureScene({ mode: 'playground', paused: true, world: w, match: m, controls });
-	assert.equal(captured.version, 4);
+	assert.equal(captured.version, 5);
 	assert.equal(captured.world.layers[0].paint, null);
 	assert.equal(typeof captured.world.layers[1].paint, 'number');
 	assert.equal(typeof captured.world.layers[2].paint, 'number');

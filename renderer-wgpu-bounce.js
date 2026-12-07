@@ -38,7 +38,7 @@ ${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;' : ''
 	var P = vec3f(q / f.view.x, f.bgLight.z);
 	if (own < i32(f.view.w)) { P.z = f.planes[own].geo.w; }
 	if (own == i32(f.view.w)) {
-		let diffuse = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), own).diffuse;
+		let diffuse = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), own, 1.0).diffuse;
 		return vec4f(diffuse, 1.0);
 	}
 	let pl = f.planes[own];
@@ -46,7 +46,7 @@ ${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;' : ''
 	let cov = clamp(texel.a * pl.mat.x, 0.0, 1.0);
 	if (cov <= 0.0) { return vec4f(0.0); }
 	let albedo = texel.rgb / max(texel.a, 1e-4);
-	let diffuse = lights(P, albedo, pl.mat, own).diffuse;
+	let diffuse = lights(P, albedo, pl.mat, own, rimShape(pl, q)).diffuse;
 	return vec4f(diffuse * cov, cov);
 	`}
 }
