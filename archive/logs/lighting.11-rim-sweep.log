@@ -1,0 +1,38 @@
+fixture=hole width=1 mean=0.090 litInteriorFrac=0.00 litBandFrac=0.09
+fixture=hole width=1 cpu_frame_ms=8.17
+fixture=hole width=1 light_deg=0 under=0.694 across=13.237
+fixture=hole width=1 light_deg=90 under=0.694 across=13.237
+fixture=hole width=1 light_deg=180 under=1.032 across=8.785
+fixture=hole width=1 light_deg=270 under=1.032 across=8.785
+fixture=hole width=2 mean=0.090 litInteriorFrac=0.00 litBandFrac=0.09
+fixture=hole width=2 cpu_frame_ms=7.59
+fixture=hole width=2 light_deg=0 under=1.716 across=26.469
+fixture=hole width=2 light_deg=90 under=1.716 across=26.469
+fixture=hole width=2 light_deg=180 under=2.055 across=22.038
+fixture=hole width=2 light_deg=270 under=2.055 across=22.038
+fixture=hole width=4 mean=0.123 litInteriorFrac=0.00 litBandFrac=0.16
+fixture=hole width=4 cpu_frame_ms=27.74
+fixture=hole width=4 light_deg=0 under=1.664 across=22.830
+fixture=hole width=4 light_deg=90 under=1.647 across=19.116
+fixture=hole width=4 light_deg=180 under=1.803 across=21.069
+fixture=hole width=4 light_deg=270 under=1.509 across=20.865
+fixture=hole width=8 mean=0.186 litInteriorFrac=0.00 litBandFrac=0.30
+fixture=hole width=8 cpu_frame_ms=36.54
+fixture=hole width=8 light_deg=0 under=1.549 across=18.315
+fixture=hole width=8 light_deg=90 under=1.549 across=18.315
+fixture=hole width=8 light_deg=180 under=1.505 across=18.852
+fixture=hole width=8 light_deg=270 under=1.505 across=18.852
+fixture=hole width=16 mean=0.314 litInteriorFrac=0.00 litBandFrac=0.56
+fixture=hole width=16 cpu_frame_ms=38.04
+fixture=hole width=16 light_deg=0 under=0.694 across=13.237
+fixture=hole width=16 light_deg=90 under=0.694 across=13.237
+fixture=hole width=16 light_deg=180 under=1.032 across=8.785
+fixture=hole width=16 light_deg=270 under=1.032 across=8.785
+fixture=rim-amber-glass width=0 bandFrac=0.000 meanEdge=0.000 peak=0.668 cpu_frame_ms=65.26
+fixture=rim-amber-glass width=1 bandFrac=0.767 meanEdge=0.179 peak=0.709 cpu_frame_ms=54.85
+fixture=rim-amber-glass width=4 bandFrac=0.446 meanEdge=0.500 peak=0.705 cpu_frame_ms=110.78
+fixture=rim-amber-glass width=8 bandFrac=0.672 meanEdge=0.708 peak=0.760 cpu_frame_ms=120.43
+fixture=rim-cursor-veil width=0 bandFrac=0.000 meanEdge=0.000 peak=5.199 cpu_frame_ms=66.28
+fixture=rim-cursor-veil width=1 bandFrac=0.732 meanEdge=0.185 peak=5.199 cpu_frame_ms=71.55
+fixture=rim-cursor-veil width=4 bandFrac=0.423 meanEdge=0.476 peak=5.199 cpu_frame_ms=123.81
+fixture=rim-cursor-veil width=8 bandFrac=0.689 meanEdge=0.695 peak=5.199 cpu_frame_ms=142.46

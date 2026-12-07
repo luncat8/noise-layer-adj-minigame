@@ -46,7 +46,7 @@ ${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;' : ''
 	let cov = clamp(texel.a * pl.mat.x, 0.0, 1.0);
 	if (cov <= 0.0) { return vec4f(0.0); }
 	let albedo = texel.rgb / max(texel.a, 1e-4);
-	let diffuse = lights(P, albedo, pl.mat, own, rimProbe(pl, q)).diffuse;
+	let diffuse = lights(P, albedo, pl.mat, own, rimProbe(pl, q, texel.a)).diffuse;
 	return vec4f(diffuse * cov, cov);
 	`}
 }

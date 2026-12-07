@@ -46,7 +46,7 @@ At each covered receiver sample P, evaluate each source independently:
 5. A light behind a one-sided sheet does not illuminate its front. An optional two-sided
    thin-sheet material exposes a separate bounded transmission/backlight coefficient;
    never flip normals silently or treat every back source as front-side diffuse.
-   [lighting.6](lighting.6-plan.md) shapes that coefficient into a bounded coverage-edge rim.
+   [lighting.11](lighting.11-plan.md) shapes that coefficient into a bounded, source-facing rim.
 
 Keep ambient as a separately controlled, low-intensity linear term. With ambient and all
 sources off, covered non-emissive receivers are black. Texture colors are decoded to

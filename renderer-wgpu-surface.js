@@ -25,9 +25,19 @@ const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
 const BOUNCE_STEP: f32 = ${SURFACE_BOUNCE_STEP};
 const RIM_CONSTANT_WIDTH: f32 = ${SURFACE_RIM_CONSTANT_WIDTH};
+const RIM_BODY_POWER: f32 = ${SURFACE_RIM_BODY_POWER};
+const RIM_FLAT_POWER: f32 = ${SURFACE_RIM_FLAT_POWER};
+const RIM_BAND: f32 = ${SURFACE_RIM_BAND};
+const RIM_STEPS: f32 = ${SURFACE_RIM_STEPS};
+const RIM_STEPS_U: u32 = ${SURFACE_RIM_STEPS}u;
+const RIM_CORE: f32 = ${SURFACE_RIM_CORE};
+const RIM_CORE_PX: f32 = ${SURFACE_RIM_CORE_PX};
 const RIM_BOOST: f32 = ${SURFACE_RIM_BOOST};
-const RIM_DIRECTIONAL: f32 = ${SURFACE_RIM_DIRECTIONAL};
-const RIM_OFFSETS: array<vec2f, 8> = array<vec2f, 8>(${rimOffsets});
+const RIM_SPREAD: f32 = ${SURFACE_RIM_SPREAD};
+const RIM_FACING_FLOOR: f32 = ${SURFACE_RIM_FACING_FLOOR};
+const RIM_TINT: f32 = ${SURFACE_RIM_TINT};
+const RIM_MIN_ALPHA: f32 = ${SURFACE_RIM_MIN_ALPHA};
+const RIM_OFFSETS: array<vec2f, ${SURFACE_RIM_OFFSETS.length}> = array<vec2f, ${SURFACE_RIM_OFFSETS.length}>(${rimOffsets});
 const DISK: array<vec2f, 8> = array<vec2f, 8>(
 	vec2f(0.0, 0.0), vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5),
 	vec2f(0.35, 0.0), vec2f(-0.35, 0.0), vec2f(0.0, 0.35));
@@ -52,55 +62,78 @@ fn tap(pl: Plane, q: vec2f) -> vec4f {
 fn profile(d: f32) -> f32 { let t = clamp(1.0 - d, 0.0, 1.0); return t * t; }
 fn strength(radius: f32) -> f32 { return PEAK / 6.0 * radius * radius; }
 
-// Radial alpha crossings estimate covered-side border distance; a one-pixel gradient biases facing.
-fn rimProbe(pl: Plane, xy: vec2f) -> vec4f {
+// A one-CSS-pixel bilinear alpha gradient gives the outward contour normal, and its magnitude is the
+// alpha the texel loses across that pixel: its share of the flat border band. Wider rims walk eight
+// rays outward in lockstep shells and fade from the first half-coverage crossing, which is already the
+// nearest border. Relighting a soft border is per texel rather than per sample, so the covered alpha
+// is divided back out.
+fn rimProbe(pl: Plane, xy: vec2f, alpha: f32) -> vec4f {
 	let rim = clamp(pl.srf.x, 0.0, 1.0);
 	let d = f.carrier.z;
 	if (rim <= 0.0 || d <= 0.0) { return vec4f(0.0); }
+	let px = f.carrier.w;
 	let center = tap(pl, xy).a;
-	var edgeX = 0.0;
-	var edgeY = 0.0;
-	for (var i = 0u; i < 8u; i++) {
-		let alpha = tap(pl, xy + RIM_OFFSETS[i] * f.carrier.w).a;
-		if (i == 0u) { edgeX += alpha; }
-		else if (i == 4u) { edgeX -= alpha; }
-		else if (i == 2u) { edgeY += alpha; }
-		else if (i == 6u) { edgeY -= alpha; }
-	}
+	if (center <= 0.0) { return vec4f(0.0); }
+	let normal = vec2f(tap(pl, xy - vec2f(px, 0.0)).a - tap(pl, xy + vec2f(px, 0.0)).a,
+		tap(pl, xy - vec2f(0.0, px)).a - tap(pl, xy + vec2f(0.0, px)).a);
+	let shaped = clamp(alpha, RIM_MIN_ALPHA, 1.0);
 	var edge = 0.0;
-	if (d <= RIM_CONSTANT_WIDTH * f.carrier.w) {
-		var blur = 0.0;
-		for (var i = 0u; i < 8u; i++) { blur += tap(pl, xy + RIM_OFFSETS[i] * d).a; }
-		if (center > blur / 8.0) { edge = 1.0; }
+	if (d <= RIM_CONSTANT_WIDTH * px) {
+		edge = min(1.0, length(normal));
 	} else {
-		var borderDistance = d;
-		for (var i = 0u; i < 8u; i++) {
-			for (var step = 1u; step <= 4u; step++) {
-				let distance = d * f32(step) / 4.0;
-				let alpha = tap(pl, xy + RIM_OFFSETS[i] * distance).a;
-				if (alpha < center - 0.05) {
-					borderDistance = min(borderDistance, max(0.0, distance - d / 8.0));
-					break;
-				}
+		let band = max(d, RIM_BAND * px);
+		let threshold = center * 0.5;
+		var prevR = 0.0;
+		var nearest = band;
+		var dirOut = vec2f(0.0);
+		var hit = false;
+		for (var s = 1u; s <= RIM_STEPS_U; s++) {
+			let r = band * f32(s) / RIM_STEPS;
+			if (prevR >= d || hit) { break; }
+			for (var i = 0u; i < ${SURFACE_RIM_OFFSETS.length}u; i++) {
+				let dir = RIM_OFFSETS[i];
+				let a = tap(pl, xy + dir * r).a;
+				if (a >= threshold) { continue; }
+				// A shell that starts below the threshold cannot straddle it; the hit is then at prevR.
+				let pa = tap(pl, xy + dir * prevR).a;
+				let t = select(0.0, (pa - threshold) / max(pa - a, 0.004), pa > threshold);
+				nearest = prevR + (r - prevR) * t;
+				dirOut = dir;
+				hit = true;
+				break;
 			}
+			prevR = r;
 		}
-		let t = clamp(1.0 - borderDistance / d, 0.0, 1.0);
-		edge = t * t * (3.0 - 2.0 * t);
+		if (hit && nearest <= d) {
+			let u = 1.0 - nearest / (band * 1.5);
+			let power = RIM_BODY_POWER + (RIM_FLAT_POWER - RIM_BODY_POWER) * clamp((d / px - 2.0) / 6.0, 0.0, 1.0);
+			let body = pow(max(u, 0.0), power);
+			let core = RIM_CORE * exp(-nearest / (RIM_CORE_PX * px));
+			edge = max(body, core) / shaped;
+		}
 	}
-	return vec4f(edge, edgeX, edgeY, rim);
+
+	// Deep inside a wide band the one-pixel gradient is flat, so the ray that found the border itself
+	// supplies the wall direction the facing lobe needs.
+	let wall = select(dirOut, normal, abs(normal.x) + abs(normal.y) >= 1e-6);
+	return vec4f(edge, wall.x, wall.y, rim);
 }
 
+// The in-plane contour normal is the wall normal of the hole the light enters, so its cosine
+// against the lateral light direction is the edge incidence; the far wall keeps a dim silhouette.
 fn rimShape(probe: vec4f, L: vec2f) -> f32 {
-	if (probe.x <= 0.0 || probe.w <= 0.0) { return 1.0; }
-	let gradient = length(probe.yz);
-	let lateral = length(L);
+	let edge = clamp(probe.x, 0.0, 1.0);
+	if (edge <= 0.0 || probe.w <= 0.0) { return 0.0; }
+	let normal = length(probe.yz);
 	var facing = 1.0;
-	if (gradient > 1e-6 && lateral > 1e-6) {
-		let dot = clamp(dot(vec2f(-probe.y, -probe.z), L) / (gradient * lateral), -1.0, 1.0);
-		facing = 1.0 - RIM_DIRECTIONAL * (1.0 - dot) * 0.5;
+	if (normal > 1e-6) {
+		let lobe = dot(probe.yz, L) / (normal * max(length(L), 1e-6) * RIM_SPREAD);
+		facing = RIM_FACING_FLOOR + (1.0 - RIM_FACING_FLOOR) * clamp(lobe, 0.0, 1.0);
 	}
-	return 1.0 + RIM_BOOST * probe.w * probe.x * facing;
+	return RIM_BOOST * probe.w * edge * facing;
 }
+
+fn rimTint(albedo: vec3f) -> vec3f { return albedo + (vec3f(1.0) - albedo) * RIM_TINT; }
 
 // Planes strictly between receiver and source attenuate by their wrapped coverage.
 fn visibility(P: vec3f, S: vec3f) -> f32 {
@@ -119,7 +152,10 @@ fn visibility(P: vec3f, S: vec3f) -> f32 {
 
 fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
 	let NdotL = -L.z;
-	if (NdotL <= 0.0) { return albedo / PI * -NdotL * incident * (clamp(mat.w, 0.0, 1.0) + rimShape(probe, L.xy) - 1.0); }
+	if (NdotL <= 0.0) {
+		let shape = rimShape(probe, L.xy);
+		return (albedo * clamp(mat.w, 0.0, 1.0) * -NdotL + rimTint(albedo) * shape) * incident / PI;
+	}
 	let h = vec3f(L.xy, L.z - 1.0);
 	let NdotH = clamp(-h.z / max(length(h), 1e-6), 0.0, 1.0);
 	let metal = clamp(mat.z, 0.0, 1.0);
@@ -228,7 +264,7 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 		if (cov <= 0.0) { continue; }
 		let albedo = texel.rgb / max(texel.a, 1e-4);
 		P.z = pl.geo.w;
-		let lit = lights(P, albedo, pl.mat, k, rimProbe(pl, p.xy));
+		let lit = lights(P, albedo, pl.mat, k, rimProbe(pl, p.xy, texel.a));
 		var rad = albedo * ambient + pl.emit.rgb + lit.total;
 		if (pl.extra.y > 0.5) {
 			let delta = fract((p.xy - pl.geo.xy) / pl.geo.z - pl.extra.zw + vec2f(0.5)) - vec2f(0.5);

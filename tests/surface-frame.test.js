@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../text-mask.js'));
 const { createRenderer } = require('../renderer.js');
+const sd = require('../surface-lighting.js');
 
 const SIZE = 128;
 const tile = (fill) => {
@@ -117,10 +118,11 @@ test('backlit rim is a material-side edge highlight independent of flat transmis
 	assert.equal(frame.planes[0].edge, 0, 'opaque interior has no material-side edge mask');
 	const rimEdge = sample(s, 48.5, 64.5);
 	assert.ok(rimEdge[0] > flatEdge[0] * 1.1, 'a coverage edge catches the rim');
-	const pl = frame.planes[0], dx = 0.5 - 48.5 / SIZE, dy = 0.5 - 64.5 / SIZE;
-	const expectedGain = (back.material.transmission + rimShape(1, pl.edge, pl.edgeX, pl.edgeY, dx, dy) - 1) / back.material.transmission;
-	assert.ok(Math.abs(rimEdge[0] / flatEdge[0] - expectedGain) < 1e-9, 'edge gain follows material-side alpha difference and source direction');
-	assert.ok(rimEdge[0] < flatEdge[0] * (5.01 / back.material.transmission), 'transmission plus rim stays within its finite 5x shape bound');
+	// The added radiance is the same in every channel once the material tint is divided out, so the
+	// rim is a light on the sheet material rather than a colour of its own.
+	const added = [0, 1, 2].map((c) => (rimEdge[c] - flatEdge[c]) / sd.surfaceRimTint(linear([200, 120, 60][c])));
+	assert.ok(added[0] > 0, 'the edge adds radiance');
+	for (const c of [1, 2]) assert.ok(Math.abs(added[c] / added[0] - 1) < 1e-6, 'edge radiance follows the material tint');
 	back.material.rim = 0;
 	close(sample(s, 48.5, 64.5), flatEdge, 1e-9, 'rim 0 keeps the flat thin-sheet model');
 	back.material.transmission = 0;
@@ -134,23 +136,29 @@ test('backlit rim is a material-side edge highlight independent of flat transmis
 	close(sample(s, 48.5, 64.5), front, 1e-9, 'rim never changes front-side shading');
 });
 
-test('rim width keeps a narrow boundary at constant brightness and fades through wider borders', () => {
+test('a rim keeps its brightness across the width and only its reach follows the setting', () => {
 	const receiver = plane(stripe(255, 255, 255), { rim: 1 });
 	const s = scene([receiver], { rimWidth: 1 }, [light({ x: 0.3, z: 2, i: 3 })]);
 	const firstNarrow = sample(s, 48.5, 64.5);
 	assert.equal(frame.rimWidth, 1);
-	assert.equal(frame.planes[0].edge, 1, 'the first narrow-rim pixel has constant full strength');
+	assert.equal(frame.planes[0].edge, 1, 'the narrow rim is flat across the boundary pixel');
 	assert.ok(firstNarrow[0] > 1, 'linear Surface radiance retains a bright HDR edge');
-	assert.equal(frame.planes[0].edge, 1);
-	const insideNarrow = sample(s, 54.5, 64.5);
+	sample(s, 54.5, 64.5);
 	assert.equal(frame.planes[0].edge, 0, 'the narrow rim ends beyond its boundary pixel');
 
-	s.lighting.rimWidth = 8;
+	s.lighting.rimWidth = 2;
+	const firstFlat = sample(s, 48.5, 64.5);
+	assert.equal(frame.planes[0].edge, 1, 'width up to 2px stays flat');
+	close(firstFlat, firstNarrow, 1e-12, 'a flat rim does not change brightness with its width');
+
+	s.lighting.rimWidth = 12;
 	const firstWide = sample(s, 48.5, 64.5);
-	const firstWideEdge = frame.planes[0].edge;
-	const fadedWide = sample(s, 54.5, 64.5);
-	assert.ok(firstWideEdge > 0.9, 'the first wide-rim pixel stays close to full edge strength');
-	assert.ok(firstWide[0] > fadedWide[0] * 5 && fadedWide[0] > insideNarrow[0], 'wide-rim radiance falls sharply with border distance');
+	const faded1 = sample(s, 52.5, 64.5);
+	const faded2 = sample(s, 57.5, 64.5);
+	assert.ok(firstWide[0] > firstNarrow[0] * 0.7, 'the first wide-rim pixel stays near full edge strength');
+	assert.ok(firstWide[0] > faded1[0] * 1.2 && faded1[0] > faded2[0] * 1.2, 'wide-rim radiance falls with border distance');
+	sample(s, 63.5, 64.5);
+	assert.equal(frame.planes[0].edge, 0, 'a wide rim ends at its width');
 
 	s.lighting.rimWidth = 0;
 	assert.deepEqual(sample(s, 48.5, 64.5), [0, 0, 0], 'zero width disables rim without changing one-sided material');
