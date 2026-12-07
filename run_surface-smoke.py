@@ -13,12 +13,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
-LOGS = ROOT / "experiments" / "logs"
+LOGS = ROOT / "archive" / "logs"
 MAX_BODY = 32 * 1024 * 1024
 
 
 def stamp():
-	return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+	return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 def safe_label(value, fallback):
@@ -53,6 +53,13 @@ class SurfaceHandler(SimpleHTTPRequestHandler):
 		if urlparse(self.path).path != "/__evidence":
 			self.send_error(404)
 			return
+		origin = self.headers.get("Origin")
+		if origin and origin != "http://" + self.headers.get("Host", ""):
+			self.send_error(403, "Same-origin requests only")
+			return
+		if self.headers.get_content_type() != "application/json":
+			self.send_error(415, "JSON required")
+			return
 		try:
 			length = int(self.headers.get("Content-Length", "0"))
 			if length <= 0 or length > MAX_BODY:
@@ -64,13 +71,18 @@ class SurfaceHandler(SimpleHTTPRequestHandler):
 				raise ValueError("empty log")
 			base = "surface-smoke-" + stamp()
 			LOGS.mkdir(parents=True, exist_ok=True)
-			log_file = LOGS / (base + ".log")
-			log_file.write_text(text.rstrip() + "\n", encoding="utf-8")
+			index = 1
+			while True:
+				frame_dir = LOGS / (base if index == 1 else base + "-" + str(index))
+				try:
+					frame_dir.mkdir()
+					break
+				except FileExistsError:
+					index += 1
+			log_file = frame_dir / "surface-smoke.log"
 			frame_count = 0
 			frames = payload.get("frames", [])
-			if isinstance(frames, list) and frames:
-				frame_dir = LOGS / base
-				frame_dir.mkdir()
+			if isinstance(frames, list):
 				used = set()
 				for index, item in enumerate(frames[:32]):
 					match = re.fullmatch(r"data:image/(png|webp);base64,([A-Za-z0-9+/=\s]+)", str(item.get("dataUrl", "")))
@@ -83,9 +95,11 @@ class SurfaceHandler(SimpleHTTPRequestHandler):
 					used.add(name)
 					(frame_dir / name).write_bytes(base64.b64decode(match.group(2)))
 					frame_count += 1
-			result = {"ok": True, "file": str(log_file.relative_to(ROOT))}
-			if frame_count:
-				result.update(framesDir=str((LOGS / base).relative_to(ROOT)), frameCount=frame_count)
+			file = str(log_file.relative_to(ROOT))
+			lines = [line for line in text.splitlines() if not line.startswith("evidence file=")]
+			saved_text = "\n".join(lines + [f"evidence file={file} frames={frame_count}"]) + "\n"
+			log_file.write_text(saved_text, encoding="utf-8")
+			result = {"ok": True, "file": file, "framesDir": str(frame_dir.relative_to(ROOT)), "frameCount": frame_count, "text": saved_text}
 			body = json.dumps(result).encode("utf-8")
 			self.send_response(200)
 			self.send_header("Content-Type", "application/json")

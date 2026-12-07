@@ -25,25 +25,31 @@ const { launch } = require('../tests/chromium-launch.cjs');
 			// Force the overrides to run so the adapter info and device are captured.
 			const probe = await navigator.gpu.requestAdapter();
 			if (probe) await probe.requestDevice();
-			window.benchSurface = { device, adapterInfo };
+			window.benchSurface = { get device() { return device; }, adapterInfo };
 		});
-		for (const [w, h] of [[800, 600], [1920, 1080]]) {
+		for (const [w, h] of [[800, 400], [1920, 1080]]) {
 			const lines = await page.evaluate(async ([sizeW, sizeH]) => {
-				const { device, adapterInfo } = window.benchSurface;
+				const { adapterInfo } = window.benchSurface;
 				const [w, h] = [sizeW, sizeH];
 				const out = [];
 				const canvas = document.createElement('canvas');
-				canvas.style.cssText = `width:${w}px;height:${h}px;position:fixed;left:0;top:0`;
+				const dpr = Math.min(devicePixelRatio || 1, 2);
+				const sizeCanvas = (canvas) => {
+					canvas.style.cssText = `width:${w / dpr}px;height:${h / dpr}px;position:fixed;left:0;top:0`;
+					Object.defineProperties(canvas, { clientWidth: { value: w / dpr }, clientHeight: { value: h / dpr } });
+				};
+				sizeCanvas(canvas);
 				document.body.append(canvas);
 				const gpu = await createWgpuRenderer(canvas);
-				for (const layers of [4, MAX_LAYERS]) for (const lights of [1, MAX_LIGHTS]) for (const moving of [false, true]) {
+				const device = window.benchSurface.device;
+				for (const layers of [2, 4]) for (const lights of [1, 6]) for (const moving of [false, true]) {
 					const world = newScene();
-					while (world.layers.length < layers) addLayer(world);
+					world.layers.length = layers;
 					world.lighting = { ...defaultLighting(), mode: 'surface', ambient: 0.05 };
 					world.lights = Array.from({ length: lights }, (_, i) => ({ x: (i + 0.5) / lights, y: 0.4, z: (i % layers) + 0.25, i: 1, color: [1, 0.9, 0.7], radius: 0.3 }));
 					const frame = () => { if (moving) step(world, 1 / 60); };
 					const cpuCanvas = document.createElement('canvas');
-					cpuCanvas.style.cssText = `width:${w}px;height:${h}px;position:fixed;left:0;top:0`;
+					sizeCanvas(cpuCanvas);
 					document.body.append(cpuCanvas);
 					const cpu = createRenderer(cpuCanvas);
 					const head = `w=${w} h=${h} layers=${layers} lights=${lights} moving=${moving ? 1 : 0} dpr=${devicePixelRatio} adapter=${adapterInfo.replace(/\s+/g, '_')}`;

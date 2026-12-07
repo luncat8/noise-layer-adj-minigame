@@ -30,10 +30,11 @@ code { background: #151d28; padding: 1px 5px; border-radius: 4px; }
 <p class="sub">
 	Runs the shipping CPU and WebGPU Surface renderers in this browser. Checks compare linear GPU
 	readback with the CPU reference, verify bounce colour/energy/silhouettes, and save screenshots.
-	The benchmark measures 800×600 and 1920×1080, 4/6 layers, 1/8 lights, stationary/moving tiles,
+	Amplified difference images (×8) reveal subtle bounce changes; logs report unamplified pixel differences.
+	The benchmark measures 800×400 and 1920×1080 physical pixels, 2/4 layers, 1/6 lights, stationary/moving tiles,
 	and bounce off/on at medium quality with soft shadows, plus a low/medium/high quality and
-	hard/soft sampling sweep. Logs include adapter, DPR and CPU/GPU submit-to-completion timings.
-	Append <code>?quick=1</code> for a two-config benchmark smoke.
+	hard/soft sampling sweep. Logs include adapter, DPR and CPU timings and GPU submission-to-queue-completion timings (not GPU timestamp queries).
+	Use <code>?run=all&amp;quick=1</code> for a two-config benchmark smoke.
 </p>
 <div class="ctl">
 	<button id="run-all" type="button">Run all</button>
@@ -46,6 +47,7 @@ code { background: #151d28; padding: 1px 5px; border-radius: 4px; }
 </div>
 <div id="status" hidden></div>
 <div id="summary-banner">Ready · use <code>python3 run_surface-smoke.py</code> for automatic log and screenshot saving.</div>
+<div id="evidence-status" role="status"></div>
 <div id="filmstrip"></div>
 <pre id="out">booting…</pre>
 

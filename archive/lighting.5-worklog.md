@@ -51,3 +51,24 @@
 - evidence: SwiftShader harness run passes 7/7 checks with page_errors=0, log `experiments/logs/surface-smoke-20261207-063230-747088.log` and three sibling screenshots. This validates the runner/shaders, not hardware performance. Quick benchmark completes but its direct 800×600 budget fails on SwiftShader (GPU mean 1382.96 ms direct, 2591.34 ms bounce); no hardware-adapter claim is made.
 - pitfalls: explicit bounce bind-group layouts require `hasDynamicOffset: true` and target resource `size: 16`; texture bindings require `viewDimension: '2d-array'`, not `dimension`; `GPUTextureView` has no `.texture`; reduced-resolution samples use `(p + 0.5) * step`. Keep coverage-weighted premultiplied RGB on both CPU and WGSL paths.
 - next: run `python3 run_surface-smoke.py` on a real hardware adapter and record the full matrix, environment, logs, screenshots and budget outcome. SwiftShader timings must not be used as hardware evidence.
+
+# Lighting.5 — benchmark review
+
+- changed: lighting.5-plan.md, README.md, surface-smoke.html — requested 800×400/1920×1080 physical pixels, 2/4 layers, 1/6 lights; maxima remain 6/8.
+- changed: surface-smoke.js — deterministic scenes/motion resets, exact DPR-aware dimensions, correctly resized quality sweep, renderer-device timing, incremental screenshots, explicit bounce availability, isolation/fallback logging and budget accounting.
+- changed: experiments/surface-bench.cjs — corrected layer counts, dimensions and queue/device ownership.
+- changed: run_surface-smoke.py, .gitignore — same-origin JSON evidence writes; local smoke evidence remains saved but ignored by Git.
+- changed: tests/surface-smoke.test.js, tests/surface-runner.test.py — full matrix/DPR/sweep, isolation headers and write protection.
+- validation: existing Node suite 117/117; new Node tests 3/3; Python tests 2/2. Chromium SwiftShader bounce checks 7/7 at DPR 1 and 1.5; quick all saved 5 screenshots and log, with expected budget failure (software adapter, non-isolated headless launch); injected benchmark failure preserved 3 fixture screenshots.
+- decisions: benchmark reports CPU submission plus GPU queue completion, not GPU timestamp-query time; an isolated hardware browser is required for credible budget evidence.
+- next: run the full matrix on a real adapter with `python3 run_surface-smoke.py`; inspect adapter, isolation, screenshots and 16.7 ms budget.
+
+# Lighting.5 — hardware log and bounce evidence
+
+- changed: run_surface-smoke.py, surface-smoke.js, surface-smoke.html — save log/screenshots together in archive/logs; canonical evidence path in saved, displayed, copied and downloaded text; concise adapter/browser environment, no repeated adapter per benchmark.
+- changed: surface-smoke.js — log CPU/GPU linear bounce probes and raw screenshot delta statistics; save separate ×8 diagnostic differences for fixture and benchmark without altering original screenshots.
+- changed: tests/surface-smoke.test.js, tests/surface-runner.test.py — matrix/diff/browser checks and canonical evidence, collision and server checks.
+- validation: Node harness 4/4; Python runner 3/3; SwiftShader quick run saved 7 images and exact matching displayed/clipboard/downloaded/file logs; injected setup failure saved matching log and 4 prior images.
+- hardware evidence: `archive/logs/surface-smoke-20261207-094444/` NVIDIA Ampere, Chrome 151, isolated=1; 800×400 direct worst mean 3.24 ms, 1920×1080 bounce reaches 20.55 ms in this run. Queue-completion samples vary; these are not GPU timestamp queries.
+- finding: hardware benchmark screenshots differ by max 6/255; 95/320000 pixels differ by at least 5 in any RGB channel. The fixture differs mainly in red, at most 5/255. Current per-channel cap prevents bounce from lighting pixels with zero direct diffuse; do not silently remove this planned restriction.
+- next: choose whether to replace the direct-diffuse cap with a separately energy-bounded indirect model that can illuminate shadowed receivers, then test CPU/GPU parity and leaks.

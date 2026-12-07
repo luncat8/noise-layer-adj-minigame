@@ -92,12 +92,18 @@ Tone mapping/SDR encoding happens only at final presentation/export.
 - Allocate per-plane targets, light buffers and sample patterns at setup/resize/config
   change, not each frame. Reuse upload caches; bound work by MAX_LAYERS, MAX_LIGHTS and
   the selected source samples. Optional indirect buffers exist only while enabled.
-- Benchmark 800×600 and 1920×1080, 4/6 layers (6 is MAX_LAYERS), 1/8 lights, stationary
+- Benchmark 800×400 and 1920×1080 physical pixels, 2/4 layers, 1/6 lights, stationary
   and moving tiles, with bounce off/on. Initial target: direct Surface <= 16.7 ms/frame at
-  800×600 on the measured reference adapter; report adapter, DPR, CPU/GPU times and quality.
+  800×400 for the worst direct base-matrix case on the measured reference adapter; report
+  adapter, DPR, CPU/GPU times and quality. The global maxima remain 6 layers and 8 lights;
+  they are not the requested benchmark matrix. Test all low/medium/high qualities at hard
+  and soft endpoints in a 4-layer, 1-light stationary 800×400 sweep, bounce off/on.
   `run_surface-smoke.py` serves the COI/COEP page `surface-smoke.html`, which measures real
   browser hardware and automatically saves machine-format logs and screenshots under
-  `experiments/logs/`. Reduce lighting resolution or source samples explicitly when over
+  `archive/logs/`; copied, downloaded and saved logs contain the same evidence path. Record
+  raw image-difference metrics and save separately labelled ×8 diagnostic images so subtle
+  one-bounce changes can be inspected without altering the off/on screenshots. Reduce lighting
+  resolution or source samples explicitly when over
   budget, not physical distance or coverage rules.
 
 ## Controls and persistence
