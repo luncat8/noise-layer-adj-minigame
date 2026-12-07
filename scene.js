@@ -427,7 +427,7 @@ function prepareImageTextures(world, pixels) {
 	return {
 		...world, solve: null, lock: 0,
 		layers: world.layers.map(layer => ({
-			...layer, pix: new Uint8ClampedArray(pixels), painted: true, dirty: true
+			...layer, pix: new Uint8ClampedArray(pixels), sdf: null, painted: true, dirty: true
 		}))
 	};
 }
