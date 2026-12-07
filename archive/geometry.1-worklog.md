@@ -1,9 +1,10 @@
 geometry.1
-changed: `geometry.1-plan.md` — clarified thickness vs. bevel width, profile derivatives, SDF lifecycle, compatibility and staged rollout.
-changed: `surface-geometry.js` — added pure Flat/Chamfer/Rounded profile depth and normal helpers.
-changed: `tests/surface-geometry.test.js` — covered profile endpoints, unit normals and finite-difference gradients.
-changed: `index.html`, `tests/boot.test.js`, `AGENTS.md` — registered module and source ownership.
-validation: `node --check` on changed JS; targeted profile tests passed (5/5); full `node --test tests/*.test.js` passed (138/138).
-decisions: separate physical depth from projected bevel width; derive normals from depth gradients; Flat reports only its edge-on wall normal.
-pitfalls: implementation is stage 1 only; no SDF generation, shading, shadows, UI or persistence is connected yet.
-next: implement wrapped signed-distance generation and generator-field exposure, then add analytic circle/seam tests before renderer integration.
+changed: `geometry.1-plan.md` — clarified independent thickness/bevel dimensions and documented tile-texel SDF units and half-texel accuracy.
+changed: `surface-geometry.js` — added exact wrapped Euclidean transforms for thresholded alpha plus Flat/Chamfer/Rounded profile math.
+changed: `noise.js` — added `generateWithSDF()` using existing contour fields; legacy `generate()` remains byte-identical.
+changed: `tests/surface-geometry.test.js` — covered seam wrap, alpha sign, analytic circle error, generator/SDF byte identity and profile gradients.
+changed: `AGENTS.md` — updated geometry module ownership.
+validation: targeted geometry tests passed (8/8); generated RGBA matched in blob, square and no-hole fixtures; 1024² alpha transform measured 276 ms.
+decisions: cache SDF in tile texels and apply layer scale at sampling; alpha-derived distance uses pixel centers minus 0.5 texel, capped at 64.
+pitfalls: no SDF texture lifecycle, rendering, shadows, material controls or scene persistence is wired yet.
+next: associate SDF with layer dirty/texture lifecycle, then add CPU solid receiver sampling and preserve thickness-zero identity.
