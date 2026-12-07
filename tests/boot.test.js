@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const SCRIPTS = [
-	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'presets.js',
+	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'light-presets.js', 'presets.js',
 	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
@@ -295,4 +295,24 @@ test('failed GPU setup keeps the untouched CPU canvas and reports fallback', asy
 	assert.equal(byId.canv, original);
 	assert.equal(vm.runInContext('app.renderer.presentation', sandbox), 'cpu');
 	assert.match(byId['hud-status'].textContent, /WebGPU unavailable/);
+});
+
+test('light override follows built-in scenes and restores each scene lighting', () => {
+	const { sandbox, byId } = boot();
+	const g = code => vm.runInContext(code, sandbox);
+	g("loadBuiltinPreset('classic-lit')");
+	assert.equal(g('app.world.lighting.mode'), 'surface');
+	const sceneLights = JSON.stringify(g('captureLights(app.world)'));
+	g("selectLightPreset('off', app.world)");
+	assert.equal(g('app.world.lights.length'), 0);
+	g("selectLightPreset('scene', app.world)");
+	assert.equal(JSON.stringify(g('captureLights(app.world)')), sceneLights);
+	g("selectLightPreset('duo', app.world)");
+	g("loadBuiltinPreset('soft-lit')");
+	assert.equal(g('app.world.lights.length'), 2);
+	g("selectLightPreset('scene', app.world)");
+	assert.equal(g('app.world.lights.length'), 1);
+	assert.equal(g('app.world.lights[0].color[0]'), 0.55);
+	g('app.newScene()');
+	assert.equal(byId['light-preset-select'].value, 'scene');
 });

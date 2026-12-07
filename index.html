@@ -3,7 +3,7 @@
 <head>
 <!-- owns: page shell, mount containers and script load order. edit for: load order, static markup.
 file map:
-core: noise · world · lighting · surface-lighting · match · png · scene · presets.
+core: noise · world · lighting · surface-lighting · match · png · scene · light-presets · presets.
 renderers: text-mask (shared glyph rasterization) · renderer (CPU reference; WebGPU presentation is optional).
 ui/: ui · compass · panel · scene-controls · match-controls · scene-file.
 session/boot: app · main.
@@ -26,6 +26,7 @@ session/boot: app · main.
 		<select id="preset-select" class="pick hud-pick" aria-label="Built-in presets">
 			<option value="" disabled selected>Presets…</option>
 		</select>
+		<select id="light-preset-select" class="pick hud-pick light-pick" aria-label="Light presets" title="Overrides lighting on the current and built-in scenes. Scene values restores their own lights; off uses ambient only. New scenes and imported scenes reset the selection."></select>
 		<button id="btn-new" class="btn" type="button" title="Generate a new scene">New scene</button>
 		<button id="btn-solve" class="btn" type="button" title="Solve toward the hidden heading">Solve</button>
 		<button id="btn-realign" class="btn" type="button" hidden title="Drop displacement, keep velocity">Re-align</button>
@@ -57,6 +58,7 @@ session/boot: app · main.
 	<script src="match.js"></script>
 	<script src="png.js"></script>
 	<script src="scene.js"></script>
+	<script src="light-presets.js"></script>
 	<script src="presets.js"></script>
 	<script src="text-mask.js"></script>
 	<script src="renderer.js"></script>

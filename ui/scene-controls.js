@@ -66,7 +66,7 @@ function lightingGroup() {
 	ambient.el.title = "Low uniform light in Surface mode; covered surfaces stay black when it and all sources are off.";
 	grp.body.append(ambient.el);
 	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => (w().lighting.depthScale = v) });
-	depthScale.el.title = "Stack depth in world units; larger values separate layers for stronger angle and shadow shifts.";
+	depthScale.el.title = "Surface layer spacing in units of the shorter viewport side. Larger spacing moves lights farther away, reducing brightness roughly with distance squared; 0.1 is a good starting point. Light depth is in layer steps.";
 	grp.body.append(depthScale.el);
 	const softness = makeSlider({ label: "Softness", value: w().lighting.softness ?? 0, onInput: (v) => (w().lighting.softness = v) });
 	softness.el.title = "Source softness: how far finite-source diffusion widens shadows. Hard at 0.";

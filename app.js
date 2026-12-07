@@ -57,6 +57,7 @@ app.runBusy = function (label, work) {
 };
 
 app.newScene = function () {
+	resetLightPreset();
 	app.world = newScene(app.world);
 	app.sel = 0;
 	resetLightOff();
@@ -136,6 +137,7 @@ app.syncUi = function () {
 		button.setAttribute("aria-expanded", String(app.ui && !match && active));
 	}
 	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
+	$("light-preset-select").hidden = match;
 	$("btn-realign").hidden = !match;
 	$("btn-new").textContent = match ? "Generate" : "New scene";
 	$("btn-new").title = match ? "New word, seed and hidden target" : "Generate a new scene";
@@ -205,6 +207,7 @@ app.applyPreparedScene = function (prepared) {
 
 app.applyImageTextures = function (pixels) {
 	app.world = prepareImageTextures(app.world, pixels);
+	lightPresetState.world = app.world;
 	app.lastTime = 0;
 	updateCompass(app.world, selLayer());
 	app.setMode('playground');

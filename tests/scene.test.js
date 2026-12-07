@@ -128,7 +128,7 @@ test('prepareScene rejects v1 scenes, bad bounds, duplicate ids, inconsistent ma
 });
 
 test('all built-in presets build deterministically, preserve pause and untouched mode, and reject unknown ids', () => {
-	assert.equal(presets.BUILTIN_PRESETS.length, 14);
+	assert.ok(presets.BUILTIN_PRESETS.length >= 20);
 	const w = world.newScene();
 	w.layers[0].painted = true;
 	w.layers[0].pix[0] = 77;

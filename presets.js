@@ -84,6 +84,51 @@ const BUILTIN_PRESETS = [
 		}
 	},
 	{
+		id: 'classic-lit', name: 'Classic · spotlight', mode: 'playground', seed: 1701,
+		description: 'Classic crossing fields under a warm surface spotlight.',
+		distribution: 'white', color: 'gray', holeSize: 32, depth: 0.1,
+		vectors: [[12, 5], [-8, 13], [10, -10], [-12, -6]],
+		lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.25 },
+		lights: [{ x: 0.4, y: 0.4, z: 0, i: 0.6, color: [1, 0.72, 0.43], radius: 0.3 }]
+	},
+	{
+		id: 'soft-lit', name: 'Soft · moonlight', mode: 'playground', seed: 4207,
+		description: 'Soft currents illuminated by cool moonlight.',
+		distribution: 'brown', color: 'gray', holeSize: 64, depth: 0.08,
+		vectors: [[3, 1], [-2, 4], [1, -3], [-4, -1]],
+		lighting: { mode: 'surface', ambient: 0.16, depthScale: 0.1, softness: 0.45 },
+		lights: [{ x: 0.63, y: 0.35, z: 0, i: 0.5, color: [0.55, 0.72, 1], radius: 0.4 }]
+	},
+	{
+		id: 'iris-lit', name: 'Iris · aurora', mode: 'playground', seed: 90817, palette: 'Iris', heading: 300,
+		description: 'Iris fog in overlapping cyan and rose surface light.',
+		depth: 0.04, stack: 'glow', overrides: { 1: { dist: 'ridged', slope: 2.8, smooth: 0.5, amount: 0.5, edge: 6 } },
+		lighting: { mode: 'surface', ambient: 0.18, depthScale: 0.1, softness: 0.3 },
+		lights: [{ x: 0.3, y: 0.4, z: 0, i: 0.45, color: [0.35, 0.8, 1], radius: 0.35 }, { x: 0.7, y: 0.6, z: 1, i: 0.55, color: [1, 0.35, 0.65], radius: 0.35 }]
+	},
+	{
+		id: 'copper-dusk', name: 'Copper dusk', mode: 'playground', seed: 14031, palette: 'Kiln', heading: 155,
+		description: 'Warm drifting embers with a low copper glow and cool fill.',
+		depth: 0, stack: 'glow', overrides: { 0: { amount: 0.42 }, 2: { slope: 3, smooth: 0.4 } },
+		lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.4 },
+		lights: [{ x: 0.35, y: 0.65, z: 0, i: 0.7, color: [1, 0.52, 0.22], radius: 0.38 }, { x: 0.75, y: 0.3, z: 0, i: 0.25, color: [0.4, 0.6, 1], radius: 0.4 }]
+	},
+	{
+		id: 'polar-crossing', name: 'Polar crossing', mode: 'playground', seed: 27845,
+		description: 'Wide drifting windows crossed by cool and warm lights at different depths.',
+		distribution: 'brown', color: 'gray', holeSize: 64, depth: 0.1,
+		vectors: [[8, 3], [-6, 4], [5, -7], [-3, -5]],
+		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.1, softness: 0.35 },
+		lights: [{ x: 0.3, y: 0.35, z: 0, i: 0.55, color: [0.35, 0.7, 1], radius: 0.35 }, { x: 0.72, y: 0.6, z: 2, i: 0.8, color: [1, 0.6, 0.3], radius: 0.3 }]
+	},
+	{
+		id: 'moss-lantern', name: 'Moss lantern', mode: 'playground', seed: 88512, palette: 'Lichen', heading: 75,
+		description: 'A lantern among slowly moving moss and ochre fields.',
+		depth: 0, stack: 'glow', overrides: { 0: { amount: 0.55 }, 3: { smooth: 0.5, edge: 12 } },
+		lighting: { mode: 'surface', ambient: 0.14, depthScale: 0.1, softness: 0.3 },
+		lights: [{ x: 0.52, y: 0.45, z: 0, i: 0.65, color: [1, 0.85, 0.48], radius: 0.4 }]
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -155,7 +200,7 @@ function buildGlowWorld(recipe) {
 		const angle = (recipe.heading + role.turn + r() * 5) * Math.PI / 180;
 		return presetLayer(i, gen, angle, role.speed * (0.85 + r() * 0.3), role.scale, role.opacity, role.blend, r() * SPAN, r() * SPAN, angle + 0.9 + r() * 4.4);
 	});
-	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), textures: [] };
+	return { pal: pi, name: recipe.name, bg: pal.bg, ink: pal.ink, fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: [] };
 }
 
 function buildPresetWorld(recipe) {
@@ -186,7 +231,7 @@ function buildPresetWorld(recipe) {
 	});
 	return {
 		pal: 7, name: recipe.name, bg: '#0b0b0d', ink: '#ff5a36',
-		fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), textures: []
+		fade: recipe.depth, shadow: 0.28, tol: 8, rate: 1, layers, lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: []
 	};
 }
 
@@ -207,7 +252,10 @@ function buildPresetScene(id, current, maskFn) {
 function loadBuiltinPreset(id) {
 	const recipe = BUILTIN_PRESETS.find(p => p.id === id);
 	if (!recipe) throw Error('Unknown built-in preset.');
-	restoreScene(buildPresetScene(id));
+	const scene = buildPresetScene(id);
+	if (recipe.mode === 'playground') applySceneLightPreset(scene.world);
+	restoreScene(scene);
+	lightPresetState.world = app.world;
 	app.renderNow();
 	return recipe;
 }

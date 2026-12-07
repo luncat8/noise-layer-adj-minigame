@@ -46,6 +46,7 @@ summary::-webkit-details-marker { display: none; }
 .hud-seg { flex: none; border-radius: 6px; background: rgba(255, 255, 255, 0.08); }
 .hud-seg button { padding: 4px 9px; }
 .hud-pick { flex: none; width: 128px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.light-pick { width: 150px; }
 .hud-status {
 	padding: 2px 8px;
 	border-radius: 6px;

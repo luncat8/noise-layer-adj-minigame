@@ -109,6 +109,7 @@ async function openScenePNG(file) {
 			throw Error('Image dimensions exceed the 8 megapixel limit.');
 		}
 		if (prepared) {
+			resetLightPreset();
 			app.applyPreparedScene(prepared);
 			app.renderNow();
 			sceneFileStatus("Editable scene restored.", false);

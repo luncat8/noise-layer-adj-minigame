@@ -82,6 +82,7 @@ function wireAndStart(renderer, fallback) {
 		setSize: (n) => app.setMatchSize(n),
 		realign: () => app.matchRealign(),
 	});
+	initLightPresets($("light-preset-select"));
 	initPresets($("preset-select"), (msg, err) => app.setStatus(msg, err));
 	initSceneFiles({
 		saveBtn: $("btn-save"),

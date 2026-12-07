@@ -40,7 +40,7 @@ function harness() {
 	};
 	const sandbox = {
 		Uint8Array, Blob, TextEncoder, TextDecoder, DataView, setTimeout: fn => fn(),
-		app, TILE: 1024,
+		app, TILE: 1024, resetLightPreset() { calls.lightReset = true; },
 		prepareScene(data) { calls.prepared.push(data); if (!data || data.version !== 3) throw Error('Unsupported scene'); return data; },
 		captureScene: () => ({ version: 3, pose: app.pose }),
 		createImageBitmap: async () => bitmap,
@@ -64,6 +64,7 @@ test('metadata restores a scene, ordinary raster images import textures, and dec
 	const h = harness();
 	await h.context.openScenePNG(file(png.embedPNGScene(image(), { version: 3, pose: 7 })));
 	assert.equal(h.calls.applied.length, 1);
+	assert.equal(h.calls.lightReset, true);
 	assert.equal(h.calls.applied[0].pose, 7);
 	assert.equal(h.calls.images.length, 0);
 	assert.ok(h.calls.closed);
