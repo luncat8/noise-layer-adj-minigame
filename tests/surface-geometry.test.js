@@ -3,12 +3,74 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const geometry = require('../surface-geometry.js');
+const noise = require('../noise.js');
 
 function profile(edge, u, thickness = 0.4, width = 0.2, nx = 0.6, ny = 0.8) {
 	const out = { depth: 0, nx: 0, ny: 0, nz: 0 };
 	assert.equal(geometry.surfaceGeometryProfile(edge, u, thickness, width, nx, ny, out), true);
 	return out;
 }
+
+test('wrapped signed distance has inside/outside signs, half-pixel contour offsets and seam continuity', () => {
+	const alpha = new Uint8Array([255, 255, 0, 0, 0]);
+	const out = new Float32Array(alpha.length);
+	assert.equal(geometry.surfaceSignedDistance(alpha, 5, 1, out), out);
+	assert.deepEqual([...out], [0.5, 0.5, -0.5, -1.5, -0.5]);
+	assert.equal(out[4], -0.5, 'the first/last samples see the same wrapped contour');
+	assert.deepEqual([...geometry.surfaceSignedDistance(new Float32Array([1, 1, 0, 0]), 2, 2)], [0.5, 0.5, -0.5, -0.5]);
+	assert.deepEqual([...geometry.surfaceSignedDistance(new Uint8Array(4).fill(255), 2, 2)], [64, 64, 64, 64]);
+	assert.deepEqual([...geometry.surfaceSignedDistance(new Uint8Array(4), 2, 2)], [-64, -64, -64, -64]);
+});
+
+test('wrapped distance matches an analytic circle within half a pixel around the contour', () => {
+	const size = 31;
+	const center = 15;
+	const radius = 8.5;
+	const alpha = new Uint8Array(size * size);
+	for (let y = 0; y < size; y++) {
+		for (let x = 0; x < size; x++) {
+			if (Math.hypot(x - center, y - center) < radius) alpha[y * size + x] = 255;
+		}
+	}
+	const sdf = geometry.surfaceSignedDistance(alpha, size, size, undefined, 16);
+	let maxError = 0;
+	for (let y = 0; y < size; y++) {
+		for (let x = 0; x < size; x++) {
+			const expected = radius - Math.hypot(x - center, y - center);
+			if (Math.abs(expected) > 3) continue;
+			maxError = Math.max(maxError, Math.abs(sdf[y * size + x] - expected));
+		}
+	}
+	assert.ok(maxError <= 0.5, `circle contour band error ${maxError}px`);
+});
+
+test('procedural SDF hook preserves generated pixels and exposes signed hole distance', () => {
+	const gen = { seed: 717, mode: 'duo', slope: 2, smooth: 0, dist: 'uniform', contrast: 1, a: '#ffffff', b: '#000000', holes: 'blobs', amount: 0.55, hslope: 1, hsize: 0.6, edge: 0, rim: 0 };
+	const plain = noise.generate(gen);
+	const withSdf = noise.generateWithSDF(gen);
+	assert.deepEqual(withSdf.pix, plain);
+	assert.equal(withSdf.sdf.length, noise.TILE * noise.TILE);
+	assert.ok(withSdf.sdf.some(value => value > 0));
+	assert.ok(withSdf.sdf.some(value => value < 0));
+	for (let i = 0; i < withSdf.sdf.length; i++) {
+		const alpha = plain[i * 4 + 3];
+		if (alpha > 128) assert.ok(withSdf.sdf[i] >= 0, `material sign at ${i}`);
+		if (alpha < 127) assert.ok(withSdf.sdf[i] <= 0, `hole sign at ${i}`);
+	}
+	for (const hsize of [0, 0.5]) {
+		const squares = { ...gen, seed: 99, holes: 'squares', amount: 0.45, hsize };
+		const bytes = noise.generate(squares);
+		const result = noise.generateWithSDF(squares);
+		assert.deepEqual(result.pix, bytes);
+		for (let i = 0; i < result.sdf.length; i++) {
+			const alpha = bytes[i * 4 + 3];
+			if (alpha > 128) assert.ok(result.sdf[i] >= 0, `square material sign at ${i}`);
+			if (alpha < 127) assert.ok(result.sdf[i] <= 0, `square hole sign at ${i}`);
+		}
+	}
+	const flat = noise.generateWithSDF({ ...gen, holes: 'none', amount: 0 });
+	assert.ok(flat.sdf.every(value => value === 64));
+});
 
 test('profile names are stable and rejected geometry does not mutate output', () => {
 	assert.deepEqual(geometry.SURFACE_EDGE_PROFILES, { flat: 0, chamfer: 1, rounded: 2 });
