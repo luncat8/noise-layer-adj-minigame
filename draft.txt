@@ -91,6 +91,13 @@ prototype/Rim-light-alpha-hole-texture.md
 feel free to improve if know better way
 
 
+if rim light width is small - constant
+else
+rim light intensity from border distance.
+i think, the 1st rim pixel should be significantly brighter, especially in HDR mode
+
+
+
 rays from sources behind layers
 
 ## phase 5: new mode hide text in layers
@@ -112,6 +119,19 @@ match controls: implement switchable variants (direction vs direction+speed; rad
 ### prototypes generic source and typescript
 
 (typically we dont need it to continue development): c4f92e7006fc9db664ad4ea63eb016a7f2922d9c
+
+### easy access panel
+
+to set light and all rim options without open menus
+maybe position left, opened if screen size is big,
+
+elements:
+mode - surface
+cursor light
+rim light - for all layers
+backlight - for all layers
+rim light width - for all layers
+checkbox to keep light settings while change scene (even if scene define another)
 
 ## improve presets 
 
