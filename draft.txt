@@ -74,9 +74,9 @@ i expect light come through alpha holes . if this is difficult - then no need be
 - wheel or gesture to change Z or cursor-light. Wheel = Z, Shift+wheel = intensity
 
 implement shadows from light sources
- Per-layer offset shadow (default) |  Projected cutouts | off - 3 options
+Per-layer offset shadow (default) |  Projected cutouts | off - 3 options
 
-  spawned lights. - save / load to next plan stage
+spawned lights. - save / load to next plan stage
 
 rim light from sources behind layers
 
@@ -105,3 +105,16 @@ match controls: implement switchable variants (direction vs direction+speed; rad
 ### prototypes generic source and typescript
 
 (typically we dont need it to continue development): c4f92e7006fc9db664ad4ea63eb016a7f2922d9c
+
+## improve presets 
+
+scene preset may contain scene (layers, speed, etc) and light
+
+separate light preset list
+- no change, use scene values
+- off (use ambient)
+- enabled {
+surface light 
+depth scale = 0.1 how it works, it it proper implemented, or light model good for it? now big values looks dim
+}
+- items = redefine scene
