@@ -90,12 +90,10 @@ example
 prototype/Rim-light-alpha-hole-texture.md
 feel free to improve if know better way
 
-
-if rim light width is small - constant
+if rim light width is small (like <2px) - constant (texture vary but base value is big as rim base according to distance and angle to light source)
 else
 rim light intensity from border distance.
 i think, the 1st rim pixel should be significantly brighter, especially in HDR mode
-
 
 
 rays from sources behind layers
