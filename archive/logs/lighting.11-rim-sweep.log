@@ -1,0 +1,46 @@
+fixture=hole width=0 holeHits=0 deepHits=0 bandMean=0.000 edge0=0.000 edge2=0.000 edge4=0.000 edge8=0.000 edge16=0.000 edge24=0.000
+fixture=hole width=0 cpu_frame_ms=5.00
+fixture=hole width=1 holeHits=0 deepHits=0 bandMean=0.105 edge0=1.550 edge2=0.000 edge4=0.000 edge8=0.000 edge16=0.000 edge24=0.000
+fixture=hole width=1 cpu_frame_ms=13.84
+fixture=hole width=1 light_deg=0 under=1.064 across=20.511
+fixture=hole width=1 light_deg=90 under=1.064 across=20.511
+fixture=hole width=1 light_deg=180 under=1.589 across=13.609
+fixture=hole width=1 light_deg=270 under=1.589 across=13.609
+fixture=hole width=2 holeHits=0 deepHits=0 bandMean=0.141 edge0=1.550 edge2=0.720 edge4=0.000 edge8=0.000 edge16=0.000 edge24=0.000
+fixture=hole width=2 cpu_frame_ms=10.72
+fixture=hole width=2 light_deg=0 under=1.064 across=20.511
+fixture=hole width=2 light_deg=90 under=1.064 across=20.511
+fixture=hole width=2 light_deg=180 under=1.589 across=13.609
+fixture=hole width=2 light_deg=270 under=1.589 across=13.609
+fixture=hole width=4 holeHits=0 deepHits=0 bandMean=0.172 edge0=1.550 edge2=1.075 edge4=0.013 edge8=0.000 edge16=0.000 edge24=0.000
+fixture=hole width=4 cpu_frame_ms=10.12
+fixture=hole width=4 light_deg=0 under=1.064 across=20.511
+fixture=hole width=4 light_deg=90 under=1.064 across=20.511
+fixture=hole width=4 light_deg=180 under=1.589 across=13.609
+fixture=hole width=4 light_deg=270 under=1.589 across=13.609
+fixture=hole width=8 holeHits=0 deepHits=0 bandMean=0.225 edge0=1.550 edge2=1.076 edge4=0.537 edge8=0.002 edge16=0.000 edge24=0.000
+fixture=hole width=8 cpu_frame_ms=10.58
+fixture=hole width=8 light_deg=0 under=1.064 across=20.511
+fixture=hole width=8 light_deg=90 under=1.064 across=20.511
+fixture=hole width=8 light_deg=180 under=1.589 across=13.609
+fixture=hole width=8 light_deg=270 under=1.589 across=13.609
+fixture=hole width=16 holeHits=0 deepHits=0 bandMean=0.322 edge0=1.550 edge2=1.071 edge4=0.802 edge8=0.293 edge16=0.000 edge24=0.000
+fixture=hole width=16 cpu_frame_ms=14.30
+fixture=hole width=16 light_deg=0 under=1.064 across=20.511
+fixture=hole width=16 light_deg=90 under=1.064 across=20.511
+fixture=hole width=16 light_deg=180 under=1.589 across=13.609
+fixture=hole width=16 light_deg=270 under=1.589 across=13.609
+fixture=hole width=24 holeHits=0 deepHits=0 bandMean=0.408 edge0=1.550 edge2=1.068 edge4=0.860 edge8=0.450 edge16=0.100 edge24=0.000
+fixture=hole width=24 cpu_frame_ms=13.47
+fixture=hole width=24 light_deg=0 under=1.064 across=20.511
+fixture=hole width=24 light_deg=90 under=1.064 across=20.511
+fixture=hole width=24 light_deg=180 under=1.589 across=13.609
+fixture=hole width=24 light_deg=270 under=1.589 across=13.609
+fixture=rim-amber-glass width=0 bandFrac=0.000 meanEdge=0.000 peak=0.668 cpu_frame_ms=45.93
+fixture=rim-amber-glass width=1 bandFrac=0.304 meanEdge=0.455 peak=0.832 cpu_frame_ms=66.39
+fixture=rim-amber-glass width=4 bandFrac=0.560 meanEdge=0.748 peak=0.844 cpu_frame_ms=70.26
+fixture=rim-amber-glass width=24 bandFrac=0.942 meanEdge=0.990 peak=0.851 cpu_frame_ms=86.19
+fixture=rim-cursor-veil width=0 bandFrac=0.000 meanEdge=0.000 peak=5.199 cpu_frame_ms=77.11
+fixture=rim-cursor-veil width=1 bandFrac=0.296 meanEdge=0.443 peak=5.199 cpu_frame_ms=113.85
+fixture=rim-cursor-veil width=4 bandFrac=0.543 meanEdge=0.726 peak=5.199 cpu_frame_ms=102.23
+fixture=rim-cursor-veil width=24 bandFrac=0.907 meanEdge=0.954 peak=5.199 cpu_frame_ms=113.39
