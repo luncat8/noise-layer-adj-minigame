@@ -173,8 +173,8 @@ fn solidReceiver(pl: Plane, q: vec2f) -> vec4f {
 	let texelCss = pl.geo.z / f.carrier.w / ${TILE}.0;
 	let s = sdfTap(pl, q) * texelCss;
 	if (s >= width) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-	let gx = sdfAt(pl, q, 1.0, 0.0) - sdfAt(pl, q, -1.0, 0.0);
-	let gy = sdfAt(pl, q, 0.0, 1.0) - sdfAt(pl, q, 0.0, -1.0);
+	let gx = sdfAt(pl, q, 3.0, 0.0) - sdfAt(pl, q, -3.0, 0.0);
+	let gy = sdfAt(pl, q, 0.0, 3.0) - sdfAt(pl, q, 0.0, -3.0);
 	let gl = length(vec2f(gx, gy));
 	if (gl <= 1e-8) { return vec4f(0.0, 0.0, 0.0, -1.0); }
 	let u = clamp(s / width, 0.0, 1.0);

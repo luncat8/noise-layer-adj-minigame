@@ -54,3 +54,11 @@ validation: `node --check` 9/9 pass; full `node --test tests/*.test.js` 160/160 
 decisions: clicking `#btn-solid` on an unlit Emission scene auto-enables Surface + a warm front spotlight so solids read immediately, restoring Emission on toggle-off; Keep-on-scene-change leaves solid geometry per-scene.
 pitfalls: `ui/panel.js` is now 609 lines (split candidate); binary alpha-0.5 EDT shows mild 1-texel normal ripples on curved `rounded` diagonals near `u→0`.
 next: draft `geometry.2-plan.md` for standalone WebGPU real-geometry / perspective-camera mode (manual browser DPR 1/2 check remains for `geometry.1`).
+
+## Solid curved-normal comb fix
+plan id: geometry.1
+changed: `surface-geometry.js`, `renderer-wgpu-surface.js` — fix: use matching ±3 source-texel gradient stencils for bevel normals, leaving contour distance/depth and shadow budgets unchanged.
+changed: `tests/surface-geometry.test.js` — regression: binary disk normal-error energy below 15% of the previous stencil.
+validation: syntax checks pass; targeted geometry/solid/WebGPU tests 41/41 pass; SwiftShader `surface-browser.cjs` passes (worst relative error 0.0618).
+decisions: normal-only filtering is a bounded four-fetch fix for EDT staircase highlights; radius-35 disk RMS normal error falls 0.110 → 0.033. User-scene visual confirmation remains manual.
+next: geometry.2 Stages 1–2, standalone camera and periodic extrusion math.

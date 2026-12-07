@@ -169,10 +169,10 @@ function surfaceSdfSample(sdf, size, fx, fy) {
 	return top + (bottom - top) * ty;
 }
 
-// Two-texel central difference of the wrapped field, normalized to a unit inward contour normal.
+// A six-texel stencil suppresses binary EDT stair-step normals without blurring the contour/depth.
 function surfaceSdfGradient(sdf, size, fx, fy, out) {
-	const gx = surfaceSdfSample(sdf, size, fx + 1, fy) - surfaceSdfSample(sdf, size, fx - 1, fy);
-	const gy = surfaceSdfSample(sdf, size, fx, fy + 1) - surfaceSdfSample(sdf, size, fx, fy - 1);
+	const gx = surfaceSdfSample(sdf, size, fx + 3, fy) - surfaceSdfSample(sdf, size, fx - 3, fy);
+	const gy = surfaceSdfSample(sdf, size, fx, fy + 3) - surfaceSdfSample(sdf, size, fx, fy - 3);
 	const length = Math.hypot(gx, gy);
 	if (!(length > 1e-8)) return false;
 	out.x = gx / length;

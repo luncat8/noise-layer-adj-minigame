@@ -131,3 +131,22 @@ test('profile normals agree with finite-difference depth gradients', () => {
 		}
 	}
 });
+
+test('bevel normal stencil suppresses the comb on binary curved contours', () => {
+	const size = 128, radius = 38;
+	const alpha = Uint8Array.from({ length: size * size }, (_, i) => Math.hypot(i % size + 0.5 - 64, Math.floor(i / size) + 0.5 - 64) < radius ? 255 : 0);
+	const sdf = geometry.surfaceSignedDistance(alpha, size, size);
+	const out = { x: 0, y: 0 };
+	let oldError = 0, error = 0;
+	for (let i = 0; i < 1000; i++) {
+		const angle = i * Math.PI * 2 / 1000, cx = Math.cos(angle), cy = Math.sin(angle);
+		const x = 64 + 35 * cx, y = 64 + 35 * cy;
+		const dx = geometry.surfaceSdfSample(sdf, size, x + 1, y) - geometry.surfaceSdfSample(sdf, size, x - 1, y);
+		const dy = geometry.surfaceSdfSample(sdf, size, x, y + 1) - geometry.surfaceSdfSample(sdf, size, x, y - 1);
+		const length = Math.hypot(dx, dy);
+		oldError += (dx / length + cx) ** 2 + (dy / length + cy) ** 2;
+		assert.equal(geometry.surfaceSdfGradient(sdf, size, x, y, out), true);
+		error += (out.x + cx) ** 2 + (out.y + cy) ** 2;
+	}
+	assert.ok(error < oldError * 0.15, `normal error squared ${error / oldError} of old stencil`);
+});
