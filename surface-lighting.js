@@ -4,14 +4,17 @@ const SURFACE_REFERENCE_DISTANCE = 1;
 const SURFACE_MIN_ROUGHNESS = 0.08;
 const SURFACE_F0_DIELECTRIC = 0.04;
 const SURFACE_MIN_RADIUS = 0.02;
-// Thin-sheet rim probe reach as a fraction of the shorter viewport side.
-const SURFACE_RIM_REACH = 0.006;
+// Narrow rims stay a full-strength boundary pixel; wider rims fade from the border.
+const SURFACE_RIM_CONSTANT_WIDTH = 2;
+const SURFACE_RIM_PROFILE_GAIN = 8 / 3;
 // Rim raises backlight at most 3x the flat term; 3/pi < 1 keeps transmission below incident.
 const SURFACE_RIM_BOOST = 2;
 // Contours facing the lateral source direction keep the full rim; the far side retains 65%.
 const SURFACE_RIM_DIRECTIONAL = 0.7;
+const SURFACE_RIM_DIAGONAL = Math.SQRT1_2;
 const SURFACE_RIM_OFFSETS = [
-	[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1],
+	[1, 0], [SURFACE_RIM_DIAGONAL, SURFACE_RIM_DIAGONAL], [0, 1], [-SURFACE_RIM_DIAGONAL, SURFACE_RIM_DIAGONAL],
+	[-1, 0], [-SURFACE_RIM_DIAGONAL, -SURFACE_RIM_DIAGONAL], [0, -1], [SURFACE_RIM_DIAGONAL, -SURFACE_RIM_DIAGONAL],
 ];
 
 function layerZ(i) { return i + 0.5; }
@@ -276,7 +279,7 @@ function createSurfaceFrame() {
 		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
-	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
 function texelOffset(u, v) {
@@ -313,6 +316,8 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	const m = w < h ? w : h;
 	const ds = L.depthScale ?? 1;
 	frame.w = w; frame.h = h; frame.minDim = m; frame.depthScale = ds; frame.ambient = L.ambient ?? 0;
+	const rimWidth = L.rimWidth ?? DEFAULT_RIM_WIDTH;
+	frame.rimWidth = rimWidth < 0 ? 0 : rimWidth > MAX_RIM_WIDTH ? MAX_RIM_WIDTH : rimWidth;
 	frame.sampleCount = SURFACE_DISK_SAMPLES[L.quality] ?? SURFACE_DISK_SAMPLES.medium;
 	const so = L.softness ?? 0;
 	frame.softness = so < 0 ? 0 : so > 1 ? 1 : so;
@@ -444,12 +449,12 @@ function sampleAlbedo(pl, x, y, out) {
 	return pix[o + 3] / 255 * pl.opacity;
 }
 
-// The positive centre-minus-ring difference confines rim to the covered side of alpha edges.
-// Cardinal differences also give it a source-facing bias without another render pass.
-function rimEdge(pl, x, y, minDim) {
-	if (!(pl.rim > 0)) return 0;
+// The covered-side alpha deficit approximates distance to the nearest border at the chosen width.
+// A narrow rim uses one constant-bright boundary; a wider rim fades with that distance estimate.
+function rimEdge(pl, x, y, width) {
+	if (!(pl.rim > 0) || !(width > 0)) return 0;
 	const uv = tileUV(pl, x, y, surfaceRimUV);
-	const reach = (SURFACE_RIM_REACH * minDim) / pl.period;
+	const reach = width / pl.period;
 	let blur = 0, edgeX = 0, edgeY = 0;
 	const center = surfaceAlpha(pl, uv.u, uv.v);
 	for (let i = 0; i < SURFACE_RIM_OFFSETS.length; i++) {
@@ -462,8 +467,11 @@ function rimEdge(pl, x, y, minDim) {
 		else if (i === 6) edgeY -= alpha;
 	}
 	pl.edgeX = edgeX; pl.edgeY = edgeY;
-	const edge = center - blur / SURFACE_RIM_OFFSETS.length;
-	return edge < 0 ? 0 : edge > 1 ? 1 : edge;
+	const outside = center - blur / SURFACE_RIM_OFFSETS.length;
+	if (outside <= 0) return 0;
+	if (width <= SURFACE_RIM_CONSTANT_WIDTH) return 1;
+	const edge = outside * SURFACE_RIM_PROFILE_GAIN;
+	return edge > 1 ? 1 : edge;
 }
 
 function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
@@ -475,7 +483,7 @@ function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
 		if (diffuseOut) diffuseOut[0] = diffuseOut[1] = diffuseOut[2] = 0;
 		return 0;
 	}
-	pl.edge = rimEdge(pl, x, y, frame.minDim);
+	pl.edge = rimEdge(pl, x, y, frame.rimWidth);
 	surfaceLightSum(frame, surfaceAlbedo, pl, k, out, diffuseOut);
 	return cov;
 }
@@ -544,7 +552,7 @@ function surfaceShadowLabel(L) {
 
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
-	SURFACE_RIM_REACH, SURFACE_RIM_BOOST, SURFACE_RIM_DIRECTIONAL, SURFACE_RIM_OFFSETS, rimShape, rimEdge,
+	SURFACE_RIM_CONSTANT_WIDTH, SURFACE_RIM_PROFILE_GAIN, SURFACE_RIM_BOOST, SURFACE_RIM_DIRECTIONAL, SURFACE_RIM_OFFSETS, rimShape, rimEdge,
 	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, surfaceShadowLabel,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,

@@ -1,5 +1,5 @@
-// owns: light preset recipes and session override selection
-// edit for: Surface lighting looks and scene-light override behavior
+// owns: light preset recipes, scene overrides and kept light settings across scene swaps
+// edit for: Surface lighting looks, persistent settings and scene-light override behavior
 const LIGHT_PRESETS = [
 	{ id: 'scene', name: 'Light: scene values' },
 	{ id: 'off', name: 'Light: off · ambient', lighting: { mode: 'surface', ambient: 0.35, depthScale: 0.1 }, lights: [] },
@@ -16,6 +16,7 @@ const LIGHT_PRESETS = [
 ];
 
 const lightPresetState = { selected: 'scene', baseline: null, world: null, cursor: false, select: null };
+const lightKeepState = { enabled: false, snapshot: null };
 
 function snapshotSceneLight(world) {
 	return { lighting: prepareLighting(world.lighting), lights: captureLights(world) };
@@ -24,6 +25,48 @@ function snapshotSceneLight(world) {
 function setWorldLight(world, values) {
 	world.lighting = prepareLighting(values.lighting);
 	world.lights = prepareLights(values.lights);
+}
+
+function captureKeptLightSettings(world) {
+	return {
+		...snapshotSceneLight(world),
+		lightShadow: world.lightShadow,
+		cursor: { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, color: cursorLight.color.slice(), radius: cursorLight.radius },
+		materials: world.layers.map((layer) => {
+			const material = layer.material || defaultMaterial();
+			return { rim: material.rim ?? 0, transmission: material.transmission ?? 0 };
+		}),
+	};
+}
+
+function setKeepLightSettings(enabled, world) {
+	lightKeepState.enabled = Boolean(enabled);
+	lightKeepState.snapshot = lightKeepState.enabled && world ? captureKeptLightSettings(world) : null;
+}
+
+function rememberKeptLightSettings(world) {
+	if (lightKeepState.enabled && world) lightKeepState.snapshot = captureKeptLightSettings(world);
+}
+
+function applyKeptLightSettings(world) {
+	const saved = lightKeepState.snapshot;
+	if (!lightKeepState.enabled || !saved || !world) return false;
+	setWorldLight(world, saved);
+	if (saved.lightShadow === undefined) delete world.lightShadow;
+	else world.lightShadow = saved.lightShadow;
+	cursorLight.on = saved.cursor.on;
+	cursorLight.z = saved.cursor.z;
+	cursorLight.i = saved.cursor.i;
+	cursorLight.color = saved.cursor.color.slice();
+	cursorLight.radius = saved.cursor.radius;
+	for (let i = 0; i < world.layers.length; i++) {
+		const material = world.layers[i].material || (world.layers[i].material = defaultMaterial());
+		const values = saved.materials[Math.min(i, saved.materials.length - 1)];
+		if (!values) continue;
+		material.rim = values.rim;
+		material.transmission = values.transmission;
+	}
+	return true;
 }
 
 function applySceneLightPreset(world, cursorOn = cursorLight.on) {
@@ -50,6 +93,7 @@ function selectLightPreset(id, world) {
 	setWorldLight(world, id === 'scene' ? lightPresetState.baseline : preset);
 	cursorLight.on = id === 'scene' ? lightPresetState.cursor : false;
 	resetLightOff();
+	rememberKeptLightSettings(world);
 }
 
 function resetLightPreset() {
@@ -75,4 +119,8 @@ function initLightPresets(select) {
 	});
 }
 
-if (typeof module !== 'undefined') module.exports = { LIGHT_PRESETS, lightPresetState, snapshotSceneLight, applySceneLightPreset, selectLightPreset, resetLightPreset, initLightPresets };
+if (typeof module !== 'undefined') module.exports = {
+	LIGHT_PRESETS, lightPresetState, lightKeepState, snapshotSceneLight, captureKeptLightSettings,
+	setKeepLightSettings, rememberKeptLightSettings, applyKeptLightSettings,
+	applySceneLightPreset, selectLightPreset, resetLightPreset, initLightPresets,
+};

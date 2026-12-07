@@ -134,6 +134,28 @@ test('backlit rim is a material-side edge highlight independent of flat transmis
 	close(sample(s, 48.5, 64.5), front, 1e-9, 'rim never changes front-side shading');
 });
 
+test('rim width keeps a narrow boundary at constant brightness and fades through wider borders', () => {
+	const receiver = plane(stripe(255, 255, 255), { rim: 1 });
+	const s = scene([receiver], { rimWidth: 1 }, [light({ x: 0.3, z: 2, i: 3 })]);
+	const firstNarrow = sample(s, 48.5, 64.5);
+	assert.equal(frame.rimWidth, 1);
+	assert.equal(frame.planes[0].edge, 1, 'the first narrow-rim pixel has constant full strength');
+	assert.ok(firstNarrow[0] > 1, 'linear Surface radiance retains a bright HDR edge');
+	assert.equal(frame.planes[0].edge, 1);
+	const insideNarrow = sample(s, 54.5, 64.5);
+	assert.equal(frame.planes[0].edge, 0, 'the narrow rim ends beyond its boundary pixel');
+
+	s.lighting.rimWidth = 8;
+	const firstWide = sample(s, 48.5, 64.5);
+	const fadedWide = sample(s, 54.5, 64.5);
+	assert.ok(frame.planes[0].edge > 0 && frame.planes[0].edge < 1, 'wide rim strength follows distance from the border');
+	assert.ok(firstWide[0] > fadedWide[0] && fadedWide[0] > insideNarrow[0], 'wider rims fade inward from the bright first pixel');
+
+	s.lighting.rimWidth = 0;
+	assert.deepEqual(sample(s, 48.5, 64.5), [0, 0, 0], 'zero width disables rim without changing one-sided material');
+	assert.equal(frame.planes[0].edge, 0);
+});
+
 test('emission is never shadowed and sprites are covered by planes in front', () => {
 	const front = plane(stripe(230, 230, 230));
 	const back = plane(solid(200, 120, 60), { emissive: '#406080', emissiveStrength: 0.5 });

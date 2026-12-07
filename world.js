@@ -2,10 +2,11 @@
 // edit for: layer behaviour, palettes, tuning, secret headings
 
 const MAX_LAYERS = 6;
+const DEFAULT_RIM_WIDTH = 4;
 
 // Existing scenes keep their appearance until a light is explicitly enabled.
 function defaultLighting() {
-	return { dim: false, background: false, deep: false, mode: "emission", ambient: 0, depthScale: 1, softness: 0, quality: "medium", indirect: 0 };
+	return { dim: false, background: false, deep: false, mode: "emission", ambient: 0, depthScale: 1, softness: 0, quality: "medium", indirect: 0, rimWidth: DEFAULT_RIM_WIDTH };
 }
 
 // Dielectric defaults: no metal, no emission, one-sided flat sheet, no rim.
@@ -253,4 +254,4 @@ function step(w, dt) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { MAX_LAYERS, MAX_SPEED, HUES, BLENDS, PALETTES, defaultLighting, defaultMaterial, recipe, regen, makeLayer, newScene, addLayer, solve, step };
+	module.exports = { MAX_LAYERS, MAX_SPEED, DEFAULT_RIM_WIDTH, HUES, BLENDS, PALETTES, defaultLighting, defaultMaterial, recipe, regen, makeLayer, newScene, addLayer, solve, step };

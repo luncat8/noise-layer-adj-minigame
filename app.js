@@ -59,6 +59,7 @@ app.runBusy = function (label, work) {
 app.newScene = function () {
 	resetLightPreset();
 	app.world = newScene(app.world);
+	applyKeptLightSettings(app.world);
 	app.sel = 0;
 	resetLightOff();
 	$("preset-select").value = "";
@@ -91,6 +92,11 @@ app.toggleControls = function (key) {
 		app.edit = false;
 		closePanel();
 	}
+	app.syncUi();
+};
+
+app.toggleQuickLight = function () {
+	toggleLightDock();
 	app.syncUi();
 };
 
@@ -136,6 +142,11 @@ app.syncUi = function () {
 		button.classList.toggle("on", active);
 		button.setAttribute("aria-expanded", String(app.ui && !match && active));
 	}
+	const quickLight = $("btn-quick-light");
+	quickLight.hidden = match;
+	quickLight.classList.toggle("on", lightDockState.open);
+	quickLight.setAttribute("aria-expanded", String(app.ui && !match && lightDockState.open));
+	syncLightDock(app.world, app.ui && !match);
 	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
 	$("light-preset-select").hidden = match;
 	$("btn-realign").hidden = !match;
@@ -193,6 +204,7 @@ app.renderNow = function () {
 
 app.applyPreparedScene = function (prepared) {
 	app.world = prepared.world;
+	applyKeptLightSettings(app.world);
 	resetLightOff();
 	Object.assign(matchScene, prepared.match);
 	restoreMatchControls(prepared.controls);
@@ -207,6 +219,7 @@ app.applyPreparedScene = function (prepared) {
 
 app.applyImageTextures = function (pixels) {
 	app.world = prepareImageTextures(app.world, pixels);
+	applyKeptLightSettings(app.world);
 	lightPresetState.world = app.world;
 	app.lastTime = 0;
 	updateCompass(app.world, selLayer());
@@ -217,10 +230,12 @@ app.applyImageTextures = function (pixels) {
 app.lightWheel = function (delta, shift) {
 	if (shift) adjustCursorLight(0, -delta * 0.1, app.world.layers.length);
 	else adjustCursorLight(delta * 0.25, 0, app.world.layers.length);
+	rememberKeptLightSettings(app.world);
 };
 
 app.lightSpawnAt = function (nx, ny) {
 	spawnLight(app.world, nx, ny, cursorLight.z, cursorLight.i);
+	rememberKeptLightSettings(app.world);
 };
 
 app.replaceRenderer = function (renderer) {

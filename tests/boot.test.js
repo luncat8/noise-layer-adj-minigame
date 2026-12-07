@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'light-presets.js', 'presets.js',
-	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
+	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/light-dock.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
 
@@ -45,6 +45,7 @@ function makeEl(tag, counter) {
 		clientHeight: 400,
 		parentNode: null,
 		children,
+		listeners: {},
 		get innerHTML() { return html; },
 		set innerHTML(v) { html = v; children.length = 0; },
 		classList: {
@@ -63,8 +64,8 @@ function makeEl(tag, counter) {
 				children.push(n);
 			}
 		},
-		addEventListener() {},
-		removeEventListener() {},
+		addEventListener(type, handler) { this.listeners[type] = handler; },
+		removeEventListener(type) { delete this.listeners[type]; },
 		setAttribute() {},
 		focus() {},
 		getBoundingClientRect() { return { width: 800, height: 400, left: 0, top: 0 }; },
@@ -106,7 +107,7 @@ function boot(options = {}) {
 	};
 	const sandbox = {
 		document,
-		window: { addEventListener() {} },
+		window: { innerWidth: options.innerWidth ?? 1280, addEventListener() {} },
 		requestAnimationFrame(fn) { raf.push(fn); return raf.length; },
 		cancelAnimationFrame() {},
 		ImageData: ImageDataStub,
@@ -150,6 +151,7 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 
 	assert.equal(app.world.layers.length, 4);
 	assert.equal(byId['compass-box'].hidden, false);
+	assert.equal(byId['light-dock'].hidden, false, 'wide screens open the quick-light dock by default');
 	assert.equal(byId['panel-box'].hidden, true);
 	raf[0](16);
 	assert.notEqual(app.world.layers[0].ox, 0);
@@ -338,4 +340,54 @@ test('rim presets select background-only or cursor-only light and restore cursor
 	assert.equal(g('app.world.lights.length'), 0);
 	g("loadBuiltinPreset('rim-amber-glass')");
 	assert.equal(g('cursorLight.on'), false);
+});
+
+test('quick light dock applies global rim controls and keeps light settings across scene changes', () => {
+	const { sandbox, byId } = boot({ innerWidth: 500 });
+	const g = code => vm.runInContext(code, sandbox);
+	const refs = g('lightDockState.refs');
+	const input = (slider, value) => { slider.input.value = String(value); slider.input.listeners.input(); };
+	assert.equal(byId['light-dock'].hidden, true, 'narrow screens keep the dock closed until requested');
+	g('app.toggleQuickLight()');
+	assert.equal(byId['light-dock'].hidden, false, 'the header control opens it on narrow screens');
+
+	refs.mode.el.children[1].listeners.click();
+	refs.cursor.input.checked = true;
+	refs.cursor.input.listeners.change();
+	input(refs.rim, 0.8);
+	input(refs.backlight, 0.65);
+	input(refs.rimWidth, 9);
+	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
+	assert.equal(g('app.world.lighting.mode'), 'surface');
+	assert.equal(g('app.world.lighting.rimWidth'), 9);
+
+	g('app.world.lighting.ambient = 0.41; app.world.lighting.background = true; app.world.lightShadow = "off"; cursorLight.z = 2; cursorLight.i = 1.8; cursorLight.color = [0.2, 0.4, 1]; cursorLight.radius = 0.45; spawnLight(app.world, 0.3, 0.6, 1, 0.7)');
+	refs.keep.input.checked = true;
+	refs.keep.input.listeners.change();
+	g("loadBuiltinPreset('rim-amber-glass')");
+	assert.equal(g('app.world.lighting.mode'), 'surface');
+	assert.equal(g('app.world.lighting.ambient'), 0.41);
+	assert.equal(g('app.world.lighting.background'), true);
+	assert.equal(g('app.world.lighting.rimWidth'), 9);
+	assert.equal(g('app.world.lightShadow'), 'off');
+	assert.equal(g('app.world.lights.length'), 1);
+	assert.equal(g('cursorLight.on'), true);
+	assert.equal(g('cursorLight.z'), 2);
+	assert.equal(g('cursorLight.color[2]'), 1);
+	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
+
+	g('app.newScene()');
+	assert.equal(g('app.world.lighting.rimWidth'), 9, 'new scenes retain the quick-light width');
+	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
+	refs.keep.input.checked = false;
+	refs.keep.input.listeners.change();
+	g("loadBuiltinPreset('rim-amber-glass')");
+	assert.equal(g('app.world.layers[0].material.rim'), 1, 'turning keep off restores the next scene recipe');
+	assert.equal(g('app.world.layers[0].material.transmission'), 0.72);
+	assert.equal(g('lightKeepState.enabled'), false);
+
+	g('app.toggleQuickLight()');
+	assert.equal(byId['light-dock'].hidden, true);
+	g('app.toggleQuickLight()');
+	assert.equal(byId['light-dock'].hidden, false);
 });

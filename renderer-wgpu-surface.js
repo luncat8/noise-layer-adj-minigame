@@ -3,13 +3,13 @@
 
 const SURFACE_PLANE_FLOATS = 20;
 const SURFACE_SOURCE_FLOATS = 8;
-// The WGSL Frame struct pads the header to a 16-byte boundary before the plane array. The
-// sample pair lives at 16/17 and the bounce count/strength pair at 18/19; planes start at 20.
+// Frame reserves carrier.zw for rim width in device pixels and the device scale. The sample
+// pair lives at 16/17 and the bounce count/strength pair at 18/19; planes start at 20.
 const SURFACE_HEADER_FLOATS = 20;
 
 function wgpuSurfaceLightingShader() {
 	const v3 = (a) => `vec3f(${a.join(', ')})`;
-	const rimOffsets = SURFACE_RIM_OFFSETS.map(([x, y]) => `vec2f(${x}.0, ${y}.0)`).join(', ');
+	const rimOffsets = SURFACE_RIM_OFFSETS.map(([x, y]) => `vec2f(${x.toFixed(8)}, ${y.toFixed(8)})`).join(', ');
 	return `
 const PI = 3.14159265;
 const SCALE: f32 = ${SURFACE_LIGHT_SCALE};
@@ -24,7 +24,8 @@ const OPAQUE: f32 = ${SURFACE_OPAQUE};
 const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
 const BOUNCE_STEP: f32 = ${SURFACE_BOUNCE_STEP};
-const RIM_REACH: f32 = ${SURFACE_RIM_REACH};
+const RIM_CONSTANT_WIDTH: f32 = ${SURFACE_RIM_CONSTANT_WIDTH};
+const RIM_PROFILE_GAIN: f32 = ${SURFACE_RIM_PROFILE_GAIN};
 const RIM_BOOST: f32 = ${SURFACE_RIM_BOOST};
 const RIM_DIRECTIONAL: f32 = ${SURFACE_RIM_DIRECTIONAL};
 const RIM_OFFSETS: array<vec2f, 8> = array<vec2f, 8>(${rimOffsets});
@@ -35,6 +36,7 @@ const DISK: array<vec2f, 8> = array<vec2f, 8>(
 // emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v | srf: rim
 struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f };
 struct Source { pos: vec4f, rgb: vec4f };
+// carrier.zw carry rim width (device px) and device scale alongside emitter metadata.
 struct Frame {
 	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f, sample: vec2f, bounce: vec2f,
 	planes: array<Plane, ${MAX_LAYERS}>,
@@ -54,8 +56,8 @@ fn strength(radius: f32) -> f32 { return PEAK / 6.0 * radius * radius; }
 // Centre-minus-ring alpha keeps the highlight on covered material; cardinal deltas bias its facing.
 fn rimProbe(pl: Plane, xy: vec2f) -> vec4f {
 	let rim = clamp(pl.srf.x, 0.0, 1.0);
-	if (rim <= 0.0) { return vec4f(0.0); }
-	let d = RIM_REACH * f.view.x;
+	let d = f.carrier.z;
+	if (rim <= 0.0 || d <= 0.0) { return vec4f(0.0); }
 	let center = tap(pl, xy).a;
 	var blur = 0.0;
 	var edgeX = 0.0;
@@ -68,7 +70,13 @@ fn rimProbe(pl: Plane, xy: vec2f) -> vec4f {
 		else if (i == 2u) { edgeY += alpha; }
 		else if (i == 6u) { edgeY -= alpha; }
 	}
-	return vec4f(clamp(center - blur / 8.0, 0.0, 1.0), edgeX, edgeY, rim);
+	let outside = clamp(center - blur / 8.0, 0.0, 1.0);
+	var edge = 0.0;
+	if (outside > 0.0) {
+		if (d <= RIM_CONSTANT_WIDTH * f.carrier.w) { edge = 1.0; }
+		else { edge = clamp(outside * RIM_PROFILE_GAIN, 0.0, 1.0); }
+	}
+	return vec4f(edge, edgeX, edgeY, rim);
 }
 
 fn rimShape(probe: vec4f, L: vec2f) -> f32 {
@@ -245,6 +253,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 		data[4] = frame.bg[0]; data[5] = frame.bg[1]; data[6] = frame.bg[2]; data[7] = frame.sourceCount;
 		data[8] = frame.bgX; data[9] = frame.bgY; data[10] = frame.bgZ; data[11] = frame.background ? 1 : 0;
 		data[12] = frame.carrier; data[13] = frame.carrierCov;
+		data[14] = frame.rimWidth * dpr; data[15] = dpr;
 		data[16] = frame.sampleCount; data[17] = frame.softness;
 		data[18] = frame.planeCount + 1; data[19] = frame.indirect;
 		for (let k = 0; k < frame.planeCount; k++) {

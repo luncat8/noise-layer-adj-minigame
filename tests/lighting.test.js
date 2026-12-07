@@ -25,19 +25,20 @@ function matchState(size = 256, hidden = 'speed') {
 
 test('newScene and legacy presets ship all lighting off by default', () => {
 	const w = world.newScene();
-	assert.deepEqual(w.lighting, { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0 });
+	assert.deepEqual(w.lighting, { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0, rimWidth: 4 });
 	const built = presets.buildPresetScene('classic', { mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
 	assert.deepEqual(built.world.lighting, w.lighting);
 });
 
 test('prepareLighting defaults legacy scenes to emission mode and all off, and rejects malformed values', () => {
-	const off = { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0 };
+	const off = { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0, rimWidth: 4 };
 	assert.deepEqual(lighting.prepareLighting(undefined), off);
 	assert.deepEqual(lighting.prepareLighting(null), off);
 	assert.deepEqual(lighting.prepareLighting({}), off);
 	assert.deepEqual(lighting.prepareLighting({ dim: true }), { ...off, dim: true });
 	assert.deepEqual(lighting.prepareLighting({ background: true, deep: true }), { ...off, background: true, deep: true });
 	assert.deepEqual(lighting.prepareLighting({ mode: 'surface', ambient: 0.4, depthScale: 2, softness: 0.5, quality: 'high', indirect: 0.2 }), { ...off, mode: 'surface', ambient: 0.4, depthScale: 2, softness: 0.5, quality: 'high', indirect: 0.2 });
+	assert.equal(lighting.prepareLighting({ rimWidth: 12 }).rimWidth, 12);
 	assert.throws(() => lighting.prepareLighting('on'), /lighting/);
 	assert.throws(() => lighting.prepareLighting({ dim: 'yes' }), /lighting/);
 	assert.throws(() => lighting.prepareLighting(42), /lighting/);
@@ -47,6 +48,8 @@ test('prepareLighting defaults legacy scenes to emission mode and all off, and r
 	assert.throws(() => lighting.prepareLighting({ depthScale: 0.01 }), /lighting/);
 	assert.throws(() => lighting.prepareLighting({ softness: -1 }), /lighting/);
 	assert.throws(() => lighting.prepareLighting({ indirect: 1.5 }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ rimWidth: -0.1 }), /lighting/);
+	assert.throws(() => lighting.prepareLighting({ rimWidth: 24.1 }), /lighting/);
 });
 
 test('pickCarrier reattaches on hide, remove and reorder', () => {
@@ -121,7 +124,7 @@ test('open-window preset demonstrates all three sources and stays deterministic'
 
 
 test('all eight lighting combinations validate independently without aliasing', () => {
-	const off = { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0 };
+	const off = { dim: false, background: false, deep: false, mode: 'emission', ambient: 0, depthScale: 1, softness: 0, quality: 'medium', indirect: 0, rimWidth: 4 };
 	for (let bits = 0; bits < 8; bits++) {
 		const data = { dim: !!(bits & 1), background: !!(bits & 2), deep: !!(bits & 4) };
 		const prepared = lighting.prepareLighting(data);

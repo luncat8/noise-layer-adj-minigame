@@ -135,6 +135,17 @@ summary::-webkit-details-marker { display: none; }
 	color: #fff;
 }
 .panel[hidden] { display: none; }
+.light-dock {
+	left: 12px;
+	right: auto;
+	top: 68px;
+	bottom: auto;
+	width: 272px;
+	max-height: min(58vh, 420px);
+}
+.quick-light-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.quick-light-body .row-label { width: 92px; }
+.light-dock .row-val { width: 42px; }
 .panel-head {
 	display: flex;
 	align-items: center;
@@ -318,6 +329,7 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 		margin: 8px 8px 0;
 		overflow: visible;
 	}
+	body:not([data-ui="hidden"]) .light-dock { max-height: none; }
 	body:not([data-ui="hidden"]) .wheel,
 	body:not([data-ui="hidden"]) .wheel-canvas {
 		max-width: 210px;

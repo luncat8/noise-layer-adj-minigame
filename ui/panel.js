@@ -390,6 +390,10 @@ function refreshHoles() {
 function materialGroup() {
 	const grp = makeGroup("Material");
 	const m = () => panelMaterial();
+	const remember = () => {
+		if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(panel.world);
+		if (typeof refreshLightDock === "function") refreshLightDock();
+	};
 	const roughness = makeSlider({ label: "Roughness", min: 0.08, value: m().roughness, onInput: (v) => (m().roughness = v) });
 	roughness.el.title = "Highlight width: low roughness gives tight specular highlights, high roughness spreads diffuse scattering.";
 	grp.body.append(roughness.el);
@@ -404,10 +408,10 @@ function materialGroup() {
 	grp.body.append(emitRow);
 	const emitStrength = makeSlider({ label: "Glow", min: 0, max: 4, step: 0.05, value: m().emissiveStrength, onInput: (v) => (m().emissiveStrength = v) });
 	grp.body.append(emitStrength.el);
-	const transmission = makeSlider({ label: "Backlight", value: m().transmission, onInput: (v) => (m().transmission = v) });
+	const transmission = makeSlider({ label: "Backlight", value: m().transmission, onInput: (v) => { m().transmission = v; remember(); } });
 	transmission.el.title = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
 	grp.body.append(transmission.el);
-	const rimSlider = makeSlider({ label: "Rim", value: m().rim ?? 0, onInput: (v) => (m().rim = v) });
+	const rimSlider = makeSlider({ label: "Rim", value: m().rim ?? 0, onInput: (v) => { m().rim = v; remember(); } });
 	rimSlider.el.title = "Rim: adds a bounded backlit highlight to the covered side of alpha edges, strongest facing the source. Independent of transmission; needs a source behind the layer.";
 	grp.body.append(rimSlider.el);
 	panel.matRefs = { roughness, metallic, sw, emitStrength, transmission, rim: rimSlider };

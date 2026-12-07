@@ -150,7 +150,9 @@ CPU and WebGPU, persisted as material `rim` in the v5 scene schema; evidence is 
 radial coverage probe and source-facing bias, and adds background-only and cursor-only rim
 scenes; evidence is in `archive/lighting.8-worklog.md`. Lighting.9 (`lighting.9-plan.md`)
 refines the rim to a material-side alpha-edge highlight independent of flat transmission,
-mirrored through CPU and WebGPU; evidence is in `archive/lighting.9-worklog.md`. A shadow-filling
+mirrored through CPU and WebGPU; evidence is in `archive/lighting.9-worklog.md`. Lighting.10
+(`lighting.10-plan.md`) adds a width-controlled bright rim and a quick-light dock with optional
+cross-scene light-setting retention; evidence is in `archive/lighting.10-worklog.md`. A shadow-filling
 bounce that can lift fully occluded receivers is a candidate in `arch.1-deferred-plan.md` (lighting.7), not
 implemented. Next is `text-layers.4-plan.md` (phase 4 complementary solid-layer text with
 Manual and Auto phase variants). WebGL, editor ergonomics and the standalone classic page
@@ -174,7 +176,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - noise.js — owns spectral tile synthesis (FFT noise, cellular + grid-window `squares` holes, shaping, raw pixel output). edit for texture algorithms.
 - world.js — owns playground layer model, palettes, recipes, solve sweep and per-frame sim. edit for layer behaviour and tuning.
 - lighting.js — owns light-source placement math, dynamic light state (spawn, cursor, staged off, shadow math), carrier selection, emission transmission and bounded lighting settings; see lighting.3-plan.md, lighting.4-plan.md, lighting.5-plan.md. edit for source geometry, occlusion, dynamic lights, lighting settings.
-- light-presets.js — owns light-preset overrides, scene-light snapshots and cursor-state restoration. edit for light-preset selection and scene override behavior.
+- light-presets.js — owns light-preset overrides, scene-light snapshots, cursor restoration and cross-scene light settings. edit for preset selection and persistent lighting behavior.
 - surface-lighting.js — owns DOM-free reference math for Surface lighting: layer/background geometry, distance falloff, caster visibility, diffuse/specular BRDF, radiance and coverage helpers, finite-source disk sampling, material-side alpha-edge backlit rim independent of transmission, plus the Surface frame (planes, sources, background/carrier) and CPU reference shading. edit for Surface light model.
 - surface-bounce.js — owns reduced-resolution direct-diffuse buffers, bounded one-bounce gather, visibility/cosine weights and coverage-weighted upsampling. edit for bounce resolution, samples and filtering.
 - match.js — owns match scene state, correlation tiles, drift/vector math and scene actions. edit for puzzle rules.
@@ -198,6 +200,7 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui/compass.js — owns compass card: layer arrows, drag steering, lock readout. edit for compass layout and steering.
 - ui/panel.js — owns editor panel: layer list, seamless tile brush on layer `pix`, generator controls, material group including backlight and rim. edit for editor UX.
 - ui/scene-controls.js — owns standalone Scene and Light panels, scene settings and light tools. edit for scene/light controls and panel lifecycle.
+- ui/light-dock.js — owns the responsive quick-light dock and all-layer rim/backlight controls. edit for easy lighting access and dock lifecycle.
 - ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
 - ui/scene-file.js — owns CPU/GPU PNG scene export, raster texture import and image decode checks. edit for file I/O UI.
 - style.css — owns visual design and responsive layout. edit for styling.

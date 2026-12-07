@@ -395,6 +395,8 @@ test('Surface mode draws one lit compose into the image target and never writes 
 		assert.equal(u[7], 2);
 		assert.equal(u[11], 1);
 		assert.equal(u[12], 0, 'deepest visible plane carries the deep emitter');
+		assert.equal(u[14], 8, 'default rim width is packed in device pixels');
+		assert.equal(u[15], 2, 'rim constant-width threshold follows the device scale');
 		const plane = (k) => u.slice(SURFACE_HEADER_FLOATS + k * SURFACE_PLANE_FLOATS, SURFACE_HEADER_FLOATS + (k + 1) * SURFACE_PLANE_FLOATS);
 		const [deep, top] = [plane(0), plane(1)];
 		assert.deepEqual([deep[0], deep[3], top[0], top[3]], [60, 5, 20, 1], 'deep-to-front order, dpr offsets, world z = (i + 0.5) * depthScale');
@@ -487,7 +489,10 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, /D \* F \* G \/ 4\.0/);
 	assert.match(code, /fn rimProbe\(pl: Plane, xy: vec2f\) -> vec4f/, 'radial backlit rim probe');
 	assert.match(code, /fn rimShape\(probe: vec4f, L: vec2f\) -> f32/, 'directional backlit rim shape');
-	assert.match(code, /clamp\(center - blur \/ 8\.0, 0\.0, 1\.0\)/, 'rim mask stays on the covered side of alpha edges');
+	assert.match(code, /let d = f\.carrier\.z/, 'rim reach follows the global width');
+	assert.match(code, /d <= RIM_CONSTANT_WIDTH \* f\.carrier\.w/, 'narrow-width threshold stays in CSS-pixel units');
+	assert.match(code, /let outside = clamp\(center - blur \/ 8\.0, 0\.0, 1\.0\)/, 'rim mask stays on the covered side of alpha edges');
+	assert.match(code, /edge = clamp\(outside \* RIM_PROFILE_GAIN, 0\.0, 1\.0\)/, 'wide rims fade by estimated border distance');
 	assert.match(code, /mat\.w <= 0\.0 && \(probe\.w <= 0\.0 \|\| probe\.x <= 0\.0\)/, 'opaque materials still receive a valid rim edge');
 	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f \}/);
 	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');

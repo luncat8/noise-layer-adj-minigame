@@ -1,6 +1,7 @@
 // owns: light-source placement math, carrier selection and emission transmission
 // edit for: source geometry, occlusion formula, carrier rules, dynamic light state
 const MAX_LIGHTS = 8;
+const MAX_RIM_WIDTH = 24;
 const LIGHTING_MODES = ['emission', 'surface'];
 const LIGHTING_QUALITIES = ['low', 'medium', 'high'];
 const DEFAULT_LIGHT_COLOR = [1, 0.9, 0.7];
@@ -196,7 +197,8 @@ function prepareLighting(data) {
 		depthScale: num(data.depthScale, 0.05, 4, base.depthScale),
 		softness: num(data.softness, 0, 1, base.softness),
 		quality: choice(data.quality, LIGHTING_QUALITIES, base.quality),
-		indirect: num(data.indirect, 0, 1, base.indirect)
+		indirect: num(data.indirect, 0, 1, base.indirect),
+		rimWidth: num(data.rimWidth, 0, MAX_RIM_WIDTH, base.rimWidth)
 	};
 }
 
@@ -231,7 +233,7 @@ function captureLights(world) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-	MAX_LIGHTS, LIGHTING_MODES, LIGHTING_QUALITIES, DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_RADIUS,
+	MAX_LIGHTS, MAX_RIM_WIDTH, LIGHTING_MODES, LIGHTING_QUALITIES, DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_RADIUS,
 	cursorLight, pickCarrier, transmissionProduct, backgroundSource, carrierSource,
 	lightAnchorFor, prepareLighting, prepareLights, captureLights, lightStopZ, lightRangeOptions, spawnLight, gatherLights,
 	adjustCursorLight, cycleSceneLight, resetLightOff, lightShadowVec, lightPunchFactor

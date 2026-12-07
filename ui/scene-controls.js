@@ -46,6 +46,8 @@ function sceneGroup() {
 function lightingGroup() {
 	const grp = makeGroup("Lighting");
 	const w = () => sceneControls.world;
+	const remember = () => { if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(w()); };
+	const setLighting = (key, value) => { w().lighting[key] = value; remember(); };
 	const modeRow = elt("label", "row");
 	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion; blend modes, depth fade, drop shadows, dim and the Shadows setting apply to Emission only.";
 	modeRow.append(elt("span", "row-label", "Mode"));
@@ -55,20 +57,20 @@ function lightingGroup() {
 			{ value: "surface", label: "surface" },
 		],
 		get: () => w().lighting.mode ?? "emission",
-		onChange: (v) => { w().lighting.mode = v; mode.refresh(); syncSurfaceStatus(); },
+		onChange: (v) => { setLighting("mode", v); mode.refresh(); syncSurfaceStatus(); refreshLightDock(); },
 	});
 	modeRow.append(mode.el);
 	grp.body.append(modeRow);
 	const status = elt("p", "compass-note");
 	status.title = "Active Surface renderer, lighting resolution, shadow sampling and one-bounce availability.";
 	grp.body.append(status);
-	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => (w().lighting.ambient = v) });
+	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => setLighting("ambient", v) });
 	ambient.el.title = "Low uniform light in Surface mode; covered surfaces stay black when it and all sources are off.";
 	grp.body.append(ambient.el);
-	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => (w().lighting.depthScale = v) });
+	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => setLighting("depthScale", v) });
 	depthScale.el.title = "Surface layer spacing in units of the shorter viewport side. Larger spacing moves lights farther away, reducing brightness roughly with distance squared; 0.1 is a good starting point. Light depth is in layer steps.";
 	grp.body.append(depthScale.el);
-	const softness = makeSlider({ label: "Softness", value: w().lighting.softness ?? 0, onInput: (v) => (w().lighting.softness = v) });
+	const softness = makeSlider({ label: "Softness", value: w().lighting.softness ?? 0, onInput: (v) => setLighting("softness", v) });
 	softness.el.title = "Source softness: how far finite-source diffusion widens shadows. Hard at 0.";
 	grp.body.append(softness.el);
 	const qualityRow = elt("label", "row");
@@ -81,18 +83,18 @@ function lightingGroup() {
 			{ value: "high", label: "high" },
 		],
 		get: () => w().lighting.quality ?? "medium",
-		onChange: (v) => { w().lighting.quality = v; quality.refresh(); syncSurfaceStatus(); },
+		onChange: (v) => { setLighting("quality", v); quality.refresh(); syncSurfaceStatus(); },
 	});
 	qualityRow.append(quality.el);
 	grp.body.append(qualityRow);
-	const indirect = makeSlider({ label: "Bounce", value: w().lighting.indirect ?? 0, onInput: (v) => { w().lighting.indirect = v; syncSurfaceStatus(); } });
+	const indirect = makeSlider({ label: "Bounce", value: w().lighting.indirect ?? 0, onInput: (v) => { setLighting("indirect", v); syncSurfaceStatus(); } });
 	indirect.el.title = "One-bounce diffuse reflected light at reduced resolution. 0 is direct light only; energy is capped by the receiver's direct diffuse light.";
 	grp.body.append(indirect.el);
 	const add = (label, key, title) => {
 		const c = makeCheck({
 			label, title,
 			checked: Boolean(w().lighting[key]),
-			onChange: (v) => { w().lighting[key] = v; },
+			onChange: (v) => setLighting(key, v),
 		});
 		grp.body.append(c.el);
 		return c;
@@ -111,7 +113,7 @@ function lightingGroup() {
 			{ value: "off", label: "off" },
 		],
 		get: () => w().lightShadow ?? "offset",
-		onChange: (v) => { w().lightShadow = v; },
+		onChange: (v) => { w().lightShadow = v; remember(); },
 	});
 	shadowRow.append(shadow.el);
 	grp.body.append(shadowRow);
@@ -120,7 +122,7 @@ function lightingGroup() {
 		label: "Cursor light",
 		title: "Light following the pointer. Wheel changes its depth, Shift+wheel its intensity; clicks spawn lights with the current values.",
 		checked: cursorLight.on,
-		onChange: (v) => { cursorLight.on = v; },
+		onChange: (v) => { cursorLight.on = v; remember(); refreshLightDock(); },
 	});
 	grp.body.append(cursor.el);
 
@@ -138,6 +140,7 @@ function lightingGroup() {
 			for (let k = 0; k < 3; k++) {
 				spawnLight(w(), 0.08 + Math.random() * 0.84, 0.08 + Math.random() * 0.84, lightStopZ(range.select.value, n), cursorLight.i);
 			}
+			remember();
 		},
 	});
 	const rangeRow = elt("div", "tool-row");
@@ -149,6 +152,7 @@ function lightingGroup() {
 		title: "1st click: ambient off · 2nd: remove every source · 3rd: restore",
 		onClick: () => {
 			cycleSceneLight(w());
+			remember();
 			refreshLighting();
 		},
 	}));
@@ -181,6 +185,7 @@ function refreshLighting() {
 		s.input.value = v;
 		s.fmt();
 	}
+	refreshLightDock();
 }
 
 function refreshLightRange(n) {

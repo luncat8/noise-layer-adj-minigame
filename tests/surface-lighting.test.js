@@ -234,7 +234,7 @@ test('rimShape is bounded, directional, rim 0 is neutral and the boosted sheet s
 	assert.equal(surface.rimShape(1, 1, 1, 0, 1, 0), 1 + 2 * (1 - surface.SURFACE_RIM_DIRECTIONAL), 'far contour keeps a bounded residual rim');
 	assert.equal(surface.rimShape(1, 1, 0, 0, 1, 0), 3, 'symmetric coverage has no directional bias');
 	assert.equal(surface.SURFACE_RIM_OFFSETS.length, 8, 'radial probe has eight ring taps');
-	for (const [x, y] of surface.SURFACE_RIM_OFFSETS) assert.equal(Math.max(Math.abs(x), Math.abs(y)), 1, 'ring taps stay on the probe square');
+	for (const [x, y] of surface.SURFACE_RIM_OFFSETS) assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-12, 'ring taps stay on a unit circle');
 	const out = [0, 0, 0];
 	const incident = [1, 1, 1];
 	surface.surfaceRadiance([1, 1, 1], 0.5, 0, [0, 0, 0], 1, 0, 0, 1, incident, out, 1, 1);
@@ -303,6 +303,7 @@ test('v5 scenes persist lighting settings, lights and materials; v3 and v4 scene
 	w.lighting.softness = 0.4;
 	w.lighting.quality = 'high';
 	w.lighting.indirect = 0.2;
+	w.lighting.rimWidth = 7.5;
 	lighting.spawnLight(w, 0.25, 0.75, 1.5, 0.6, [1, 0.5, 0.25], 0.5);
 	w.layers[1].material = { roughness: 0.15, metallic: 0.3, emissive: '#0080ff', emissiveStrength: 0.8, transmission: 0.1, rim: 0.7 };
 	const captured = scene.captureWorldScene(w);
@@ -321,10 +322,11 @@ test('v5 scenes persist lighting settings, lights and materials; v3 and v4 scene
 	// Drop the new fields entirely, as a v3 file would.
 	delete legacy.world.lights;
 	delete legacy.world.layers[1].material;
-	for (const key of ['mode', 'ambient', 'depthScale', 'softness', 'quality', 'indirect']) delete legacy.world.lighting[key];
+	for (const key of ['mode', 'ambient', 'depthScale', 'softness', 'quality', 'indirect', 'rimWidth']) delete legacy.world.lighting[key];
 	const legacyPrepared = scene.prepareScene(legacy);
 	assert.equal(legacyPrepared.world.lighting.mode, 'emission');
 	assert.equal(legacyPrepared.world.lighting.ambient, 0);
+	assert.equal(legacyPrepared.world.lighting.rimWidth, world.DEFAULT_RIM_WIDTH);
 	assert.deepEqual(legacyPrepared.world.lights, []);
 	assert.deepEqual(legacyPrepared.world.layers[1].material, world.defaultMaterial());
 
