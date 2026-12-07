@@ -204,6 +204,85 @@ const { launch } = require('./chromium-launch.cjs');
 			front.visible = false;
 			await check('bounce after layer hide', 8, 64);
 			front.visible = true;
+			// Solid SDF bevel receivers, height-aware slab occlusion, self-shadow and dynamic rebuild.
+			const disk = (radiusCss, hole = false) => tile((u, v, p, o) => {
+				const inside = (Math.hypot(u + 0.5 / TILE - 0.5, v + 0.5 / TILE - 0.5) < radiusCss / size) !== hole;
+				p[o] = 200; p[o + 1] = 120; p[o + 2] = 60; p[o + 3] = inside ? 255 : 0;
+			});
+			scene.lighting.indirect = 0; scene.lighting.softness = 0; scene.lighting.background = false; scene.lighting.deep = false;
+			const solidDisk = plane(disk(38), { thickness: 0.5, edge: 'chamfer', edgeWidth: 8, roughness: 0.4, metallic: 0.1 });
+			const backFull = plane(solid(180, 120, 80), { roughness: 0.8 });
+			scene.layers = [solidDisk];
+			scene.lights = [{ x: -0.3, y: 0.5, z: 0, i: 4, color: [1, 1, 1], radius: 0.02 }];
+			const tBuild = performance.now();
+			out.solidChamferNear = await check('solid chamfer lit bevel', 30, 64, 0.02);
+			const sdfUploadMs = performance.now() - tBuild;
+			out.solidChamferFar = await check('solid chamfer dark far bevel', 98, 64);
+			out.solidChamferCenter = await check('solid chamfer flat interior', 64, 64);
+			if (!(out.solidChamferNear[0] > 0.05 && out.solidChamferFar[0] === 0)) throw Error(`chamfer facing mismatch: ${JSON.stringify({ near: out.solidChamferNear, far: out.solidChamferFar })}`);
+			solidDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'rounded', edgeWidth: 8, roughness: 0.25, metallic: 0.5 };
+			out.solidRoundedSpec = await check('solid rounded metallic bevel', 30, 64, 0.02);
+			out.solidRoundedGrazing = await check('solid rounded contour grazing', 27, 64, 0.05);
+			solidDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'flat', edgeWidth: 8 };
+			out.solidFlatEdge = await check('solid flat edge stays front-facing', 30, 64);
+			// Solid ignores thin rim and transmission under a back light.
+			solidDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'chamfer', edgeWidth: 8, rim: 1, transmission: 0.8 };
+			scene.lights = [{ x: 0.5, y: 0.5, z: 1.8, i: 2, color: [1, 1, 1], radius: 0.02 }];
+			out.solidNoRim = await check('solid suppresses thin rim/transmission', 27, 64);
+			if (Math.max(...out.solidNoRim) > 1e-6) throw Error(`solid leaked thin rim/transmission: ${out.solidNoRim}`);
+			// Height-aware slab occlusion: source at z = 0.8 inside front slab [0.5, 1.1] shadows back.
+			solidDisk.material = { ...defaultMaterial(), thickness: 0.6, edge: 'chamfer', edgeWidth: 8 };
+			scene.layers = [solidDisk, backFull];
+			scene.lights = [{ x: 0.5, y: 0.5, z: 0.8, i: 2, color: [1, 1, 1], radius: 0.02 }];
+			out.solidSlabSwallow = await check('solid slab swallows interior light', 108, 64);
+			if (out.solidSlabSwallow[0] !== 0) throw Error(`slab must shadow interior light: ${out.solidSlabSwallow}`);
+			scene.lights = [{ x: 0.08, y: 0.5, z: 0.8, i: 2, color: [1, 1, 1], radius: 0.02 }];
+			out.solidSlabOpen = await check('solid slab side light open', 10, 64);
+			out.solidSlabFar = await check('solid slab side light shadowed', 117, 64);
+			if (!(out.solidSlabOpen[0] > 0.05 && out.solidSlabFar[0] === 0)) throw Error('slab side shadow mismatch');
+			// Mixed thin + solid stack: thin front stripe still shadows solid back layer.
+			front.pix = stripe(230, 230, 230); front.sdf = null; front.dirty = true;
+			front.material = defaultMaterial();
+			backFull.material = { ...defaultMaterial(), thickness: 0.4, edge: 'chamfer', edgeWidth: 6 };
+			scene.layers = [front, backFull];
+			scene.lights = [{ x: 0.5, y: 0.5, z: 0, i: 2, color: [1, 1, 1], radius: 0.02 }];
+			out.mixedThinShadow = await check('thin caster shadows solid receiver', 30, 64);
+			out.mixedThinOpen = await check('thin caster open beside stripe', 8, 64);
+			if (out.mixedThinShadow[0] !== 0 || out.mixedThinOpen[0] <= 0.05) throw Error('mixed stack shadow mismatch');
+			// Concave hole wall facing + self-shadow from opposite lip.
+			const solidHole = plane(disk(20, true), { thickness: 0.6, edge: 'chamfer', edgeWidth: 8 });
+			scene.layers = [solidHole];
+			scene.lights = [{ x: 0.5, y: 0.5, z: 0, i: 2, color: [1, 1, 1], radius: 0.02 }];
+			out.solidHoleSteep = await check('solid hole lit by overhead light', 85, 64, 0.02);
+			scene.lights = [{ x: 0, y: 0.5, z: 0.45, i: 4, color: [1, 1, 1], radius: 0.02 }];
+			out.solidHoleSelfShadow = await check('solid hole self-shadowed by opposite lip', 85, 64);
+			if (!(out.solidHoleSteep[0] > 0.02 && out.solidHoleSelfShadow[0] === 0)) throw Error('hole self-shadow mismatch');
+			// Dynamic SDF rebuild after alpha edit updates the GPU SDF slot on the next frame.
+			solidDisk.pix = disk(20); solidDisk.sdf = null; solidDisk.dirty = true;
+			scene.layers = [solidDisk];
+			scene.lights = [{ x: -0.3, y: 0.5, z: 0, i: 4, color: [1, 1, 1], radius: 0.02 }];
+			out.solidRebuiltOld = await check('rebuilt SDF clears old bevel to background', 30, 64);
+			out.solidRebuiltNew = await check('rebuilt SDF lights new bevel', 48, 64, 0.02);
+			if (!(out.solidRebuiltOld[2] > out.solidRebuiltOld[0] && out.solidRebuiltNew[0] > out.solidRebuiltNew[2] && out.solidRebuiltNew[0] > 0.05)) {
+				throw Error(`rebuilt SDF mismatch: ${JSON.stringify({ old: out.solidRebuiltOld, cur: out.solidRebuiltNew })}`);
+			}
+			// Thin-to-solid toggle without dirty=true uploads the lazy SDF on the first solid frame.
+			const toggleDisk = plane(disk(38), {});
+			scene.layers = [toggleDisk];
+			await check('thin disk before toggle', 30, 64);
+			toggleDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'chamfer', edgeWidth: 8 };
+			out.solidToggled = await check('thin-to-solid lazy upload bevel', 30, 64, 0.02);
+			if (!(out.solidToggled[0] > 0.05)) throw Error(`thin-to-solid bevel dark: ${out.solidToggled}`);
+			// Solid diffuse feeds one-bounce gather consistently with CPU.
+			solidDisk.pix = disk(38); solidDisk.sdf = null; solidDisk.dirty = true;
+			solidDisk.material = { ...defaultMaterial(), thickness: 0.4, edge: 'chamfer', edgeWidth: 8, roughness: 1 };
+			backFull.material = { ...defaultMaterial(), roughness: 1 };
+			scene.layers = [solidDisk, backFull];
+			scene.lights = [{ x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 1, 1], radius: 0.05 }, { x: 0.1, y: 0.5, z: 1, i: 1, color: [1, 1, 1], radius: 0.05 }];
+			scene.lighting.indirect = 1;
+			out.solidBounce = await check('solid bounce parity', 8, 64, 0.02);
+			const sdfArrayBytes = MAX_LAYERS * TILE * TILE * 2;
+			scene.layers = [back, front];
 			scene.lighting.background = true; scene.lighting.deep = true;
 			gpu.render(scene);
 			const emission = live().slice(2, 4);
@@ -216,10 +295,10 @@ const { launch } = require('./chromium-launch.cjs');
 			gpu.dispose();
 			canvas.remove();
 			if (gpuErrors.length) throw Error(gpuErrors.join('\n'));
-			return { worst, centre: Array.from(centre), out };
+			return { worst, centre: Array.from(centre), sdfArrayBytes, sdfUploadMs, out };
 		});
 		assert.deepEqual(errors, []);
-		console.log(JSON.stringify({ worst_rel_err: result.worst, snapshot_centre: result.centre }));
+		console.log(JSON.stringify({ worst_rel_err: result.worst, snapshot_centre: result.centre, sdf_array_bytes: result.sdfArrayBytes, sdf_first_frame_ms: Number(result.sdfUploadMs.toFixed(1)) }));
 		for (const [k, v] of Object.entries(result.out)) console.log(`fixture=${k} r=${v[0].toFixed(5)} g=${v[1].toFixed(5)} b=${v[2].toFixed(5)}`);
 	} finally {
 		await browser.close();

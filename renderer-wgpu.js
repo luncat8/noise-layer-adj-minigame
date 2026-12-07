@@ -180,7 +180,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let pointTarget = null, pointView = null, pointGroup = null;
-		let layerStage, mipStage, layerArray, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass;
+	let layerStage, mipStage, layerArray, sdfArray, sdfArrayView, sdfSampler, sdfScratch = null, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass;
 	let bounceTargets = null, bounceViews = null, bounceWidth = 0, bounceHeight = 0;
 	let bounceAvailable = true;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
@@ -216,6 +216,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		disposed = true;
 		if (media && mediaChange) media.removeEventListener('change', mediaChange);
 		layers.clear();
+		sdfScratch = null;
 		clearMatch();
 		releaseBounce();
 		targets.forEach((t) => t.destroy());
@@ -238,7 +239,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const adapter = await navigator.gpu.requestAdapter();
 		if (!adapter) return null;
 		device = await adapter.requestDevice();
-		bounceAvailable = device.limits.maxTextureArrayLayers >= MAX_LAYERS + 1 && device.limits.maxSampledTexturesPerShaderStage >= 2;
+		bounceAvailable = device.limits.maxTextureArrayLayers >= MAX_LAYERS + 1 && device.limits.maxSampledTexturesPerShaderStage >= 3;
 		const fail = (info) => {
 			if (disposed || lost) return;
 			lost = true;
@@ -323,6 +324,8 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			surfaceBuffer = makeBuffer(surfaceUniformBytes());
 			// One bounded array holds every layer: Emission binds per-slot 2D views, Surface traces the whole array.
 			layerArray = own(device.createTexture({ size: [tileSize, tileSize, MAX_LAYERS], format: 'rgba16float', usage: textureUsage, mipLevelCount: mipLevels }));
+			// Core filterable r16float alpha SDF per slot (signed source texels); uploaded directly via writeTexture.
+			sdfArray = own(device.createTexture({ size: [tileSize, tileSize, MAX_LAYERS], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }));
 			layerStage = own(makeTexture(tileSize, tileSize, 'rgba8unorm-srgb', textureUsage));
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
@@ -364,14 +367,17 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			attachment.clearValue[2] = b;
 			encoder.beginRenderPass(passDescriptor).end();
 		};
+		sdfArrayView = sdfArray.createView({ dimension: '2d-array' });
+		sdfSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		surfacePass = await scoped(() => createWgpuSurfacePass({
 			device, makeGroup, surfaceBuffer, draw,
 			layerArrayView: layerArray.createView({ dimension: '2d-array' }),
-			sampler, slotOf: (l) => layers.get(l).slot, lodOf,
+			sampler, sdfArrayView, sdfSampler, slotOf: (l) => layers.get(l).slot, lodOf,
 		}));
 		bouncePass = await scoped(() => createWgpuBouncePass({
 			device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw,
 			layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler,
+			sdfArrayView, sdfSampler,
 		}));
 		const rebuildLayerGroups = (entry) => {
 			entry.groups = targetViews.map((view) => makeGroup(pipelines.compose, [
@@ -416,11 +422,12 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			if (!entry) {
 				const slot = freeSlots.pop();
 				const slotView = (level, count) => layerArray.createView({ dimension: '2d', baseArrayLayer: slot, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: count });
-				entry = { slot, view: slotView(0, mipLevels), groups: null, mips: [] };
+				entry = { slot, view: slotView(0, mipLevels), groups: null, mips: [], sdf: null };
 				for (let level = 0; level < mipLevels - 1; level++) entry.mips.push(makeGroup(pipelines.mip, [{ binding: 0, resource: slotView(level, 1) }]));
 				layers.set(l, entry);
 				rebuildLayerGroups(entry);
 			}
+			entry.sdf = null;
 			l.lightAnchor = lightAnchorFor(l.pix, tileSize, l.lightAnchor);
 			device.queue.writeTexture({ texture: layerStage }, l.pix, { bytesPerRow: tileSize * 4 }, [tileSize, tileSize]);
 			const encoder = device.createCommandEncoder();
@@ -537,10 +544,24 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				return false;
 			}
 		};
+		// Sync lazily built alpha SDFs after buildSurfaceFrame so thin-to-solid switches and alpha edits upload on the same frame.
+		const syncSdf = (world) => {
+			for (let i = 0; i < world.layers.length; i++) {
+				const l = world.layers[i];
+				if (!l.visible || !l.sdf) continue;
+				const entry = layers.get(l);
+				if (!entry || entry.sdf === l.sdf) continue;
+				if (!sdfScratch) sdfScratch = new Uint16Array(tileSize * tileSize);
+				surfaceSdfTextureData(l.sdf, sdfScratch);
+				device.queue.writeTexture({ texture: sdfArray, origin: { x: 0, y: 0, z: entry.slot } }, sdfScratch, { bytesPerRow: tileSize * 2 }, [tileSize, tileSize]);
+				entry.sdf = l.sdf;
+			}
+		};
 		// Surface writes only the image target; the cleared emission targets present as zero.
 		const renderSurface = (encoder, world, dpr) => {
 			lightCount = gatherLights(world, scratchLights);
 			const bounceCount = surfacePass.update(world, width / dpr, height / dpr, dpr, scratchLights, lightCount);
+			syncSdf(world);
 			if (!bounceCount) releaseBounce();
 			else if (ensureBounce()) bouncePass.render(encoder, bounceCount);
 			surfacePass.render(encoder, targetViews[0]);

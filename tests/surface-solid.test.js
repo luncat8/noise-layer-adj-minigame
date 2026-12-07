@@ -148,3 +148,107 @@ test('wrapped bilinear SDF sampling agrees across the seam and at texel centres'
 	assert.equal(surfaceSdfSample(sdf, 4, 0, 1.5), surfaceSdfSample(sdf, 4, 4, 1.5));
 	assert.equal(surfaceSdfSample(sdf, 4, 0.25, 1.5), surfaceSdfSample(sdf, 4, 4.25, 1.5));
 });
+
+const full = () => {
+	const pix = new Uint8ClampedArray(TILE * TILE * 4);
+	for (let i = 0; i < pix.length; i += 4) { pix[i] = 200; pix[i + 1] = 120; pix[i + 2] = 60; pix[i + 3] = 255; }
+	return pix;
+};
+
+const stripe = (u0, u1) => {
+	const pix = new Uint8ClampedArray(TILE * TILE * 4);
+	for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+		const o = (y * TILE + x) * 4, u = (x + 0.5) / TILE;
+		pix[o] = 200; pix[o + 1] = 120; pix[o + 2] = 60; pix[o + 3] = u >= u0 && u < u1 ? 255 : 0;
+	}
+	return pix;
+};
+
+test('a source inside a solid slab is occluded across the slab volume while thin sheets ignore it', () => {
+	// layers[0] is front (z = 0.5..1.1 when thickness = 0.6 at depthScale 1); layers[1] is back (z = 1.5).
+	// A light at z = 0.8 sits behind the front plane: thin visibility ignores it, a solid slab swallows it.
+	const inside = light({ x: 0.5, y: 0.5, z: 0.8, i: 2 });
+	const back = plane(full(), {});
+	const thinScene = scene([plane(disk(RADIUS), {}), back], [inside]);
+	const solidScene = scene([plane(disk(RADIUS), { thickness: 0.6, edge: 'chamfer', edgeWidth: 8 }), back], [inside]);
+	const besideThin = sample(thinScene, CENTER + RADIUS + 6.5, CENTER + 0.5);
+	const besideSolid = sample(solidScene, CENTER + RADIUS + 6.5, CENTER + 0.5);
+	assert.ok(besideThin[0] > 0.05, `thin sheet does not block a light behind its plane, got ${besideThin[0]}`);
+	assert.equal(besideSolid[0], 0, `solid slab swallows a light inside its volume, got ${besideSolid[0]}`);
+	// Moving the light outside the disk lights the open side and shadows the far side across the slab.
+	const outside = light({ x: 0.08, y: 0.5, z: 0.8, i: 2 });
+	const sideScene = scene([plane(disk(RADIUS), { thickness: 0.6, edge: 'flat' }), back], [outside]);
+	assert.ok(sample(sideScene, 10.5, CENTER + 0.5)[0] > 0.05, 'open side sees light beside slab');
+	assert.equal(sample(sideScene, SIZE - 10.5, CENTER + 0.5)[0], 0, 'far side is shadowed by slab');
+});
+
+test('vertical rays through a bevel clear the open space above it and block below its height', () => {
+	// Disk radius 38, chamfer width 8, thickness 0.6 -> at s = 2 CSS px (x = 64 + 36), u = 0.25, zTop = 0.5 + 0.45 = 0.95.
+	const front = plane(disk(RADIUS), { thickness: 0.6, edge: 'chamfer', edgeWidth: 8 });
+	const s = scene([front, plane(full(), {})], []);
+	buildSurfaceFrame(s, SIZE, SIZE, scratch, 0, frame);
+	const x = (CENTER + 36) / SIZE, y = (CENTER + 0.5) / SIZE;
+	assert.equal(shadowOcclusion(x, y, 0.2, x, y, 0.7, frame.planes, SIZE, surfaceAlpha, -1), 1, 'above bevel top clears');
+	assert.equal(shadowOcclusion(x, y, 0.2, x, y, 1.0, frame.planes, SIZE, surfaceAlpha, -1), 0, 'below bevel top blocks');
+	const rimX = (CENTER + 37.2) / SIZE;
+	assert.equal(shadowOcclusion(rimX, y, 1.5, rimX, y, 0.0, frame.planes, SIZE, surfaceAlpha, -1), 0, 'near-rim full crossing blocks');
+	// Horizontal coplanar ray across the slab interior is also occluded.
+	assert.equal(shadowOcclusion(0.1, 0.5, 0.8, 0.9, 0.5, 0.8, frame.planes, SIZE, surfaceAlpha, -1), 0, 'dz=0 across slab blocks');
+});
+
+test('concave hole bevel catches self-shadow from its opposite lip while steep light stays lit', () => {
+	const hole = plane(disk(20, true), { thickness: 0.6, edge: 'chamfer', edgeWidth: 8 });
+	const rx = CENTER + 21.5, ry = CENTER + 0.5;
+	const steep = sample(scene([hole], [light({ x: 0.5, y: 0.5, z: 0, i: 2 })]), rx, ry);
+	assert.ok(steep[0] > 0.02, `overhead hole light reaches the bevel, got ${steep[0]}`);
+	const grazing = light({ x: 0, y: 0.5, z: 0.45, i: 4 });
+	const low = sample(scene([hole], [grazing]), rx, ry);
+	assert.equal(low[0], 0, `opposite hole lip self-shadows a grazing light, got ${low[0]}`);
+});
+
+test('convex outer bevels never falsely self-shadow under front-facing lights', () => {
+	for (const edge of ['chamfer', 'rounded']) {
+		const layer = plane(disk(RADIUS), { thickness: 0.15, edge, edgeWidth: 12 });
+		const s = scene([layer], []);
+		buildSurfaceFrame(s, SIZE, SIZE, scratch, 0, frame);
+		const pl = frame.planes[0];
+		const out = { depth: 0, nx: 0, ny: 0, nz: -1 };
+		const probes = [[0.5, 0.5, 0], [0.1, 0.5, 0], [0.9, 0.2, 0.1], [0.0, 0.5, 0.52]];
+		let checked = 0;
+		for (let y = 2; y < SIZE; y += 4) for (let x = 2; x < SIZE; x += 4) {
+			const fx = (x + 0.5) / SIZE * TILE, fy = (y + 0.5) / SIZE * TILE;
+			if (layer.pix[(Math.floor(fy) * TILE + Math.floor(fx)) * 4 + 3] < 255) continue;
+			surfaceSolidSurface(pl.sdf, TILE, fx, fy, SIZE / TILE, SIZE, pl, out);
+			if (out.depth <= 0) continue;
+			const px = (x + 0.5) / SIZE, py = (y + 0.5) / SIZE, pz = pl.z + out.depth;
+			for (const [sx, sy, sz] of probes) {
+				if (out.nx * (sx - px) + out.ny * (sy - py) + out.nz * (sz - pz) <= 0.05) continue;
+				checked++;
+				const vis = shadowOcclusion(px, py, pz, sx, sy, sz, frame.planes, SIZE, surfaceAlpha, 0);
+				assert.equal(vis, 1, `${edge} false self-shadow at ${x},${y} to ${sx},${sy},${sz}: ${vis}`);
+			}
+		}
+		assert.ok(checked > 50, `checked ${checked} bevel rays`);
+	}
+});
+
+test('thin casters still cast hard shadows inside mixed thin-and-solid stacks', () => {
+	const thinFront = plane(stripe(0.375, 0.625), {});
+	const solidBack = plane(full(), { thickness: 0.4, edge: 'chamfer', edgeWidth: 6 });
+	const s = scene([thinFront, solidBack], [light({ x: 0.5, y: 0.5, z: 0, i: 2 })]);
+	assert.equal(sample(s, 30.5, CENTER + 0.5)[0], 0, 'thin stripe must shadow the solid back layer');
+	assert.ok(sample(s, 8.5, CENTER + 0.5)[0] > 0.05, 'unblocked area beside thin stripe stays lit');
+});
+
+test('thin stacks keep the plane-stub shadow and never build an SDF', () => {
+	const thin = scene([plane(disk(RADIUS), { rim: 1 })], [light({ x: 0.2, y: 0.5, z: 1, i: 2 })]);
+	buildSurfaceFrame(thin, SIZE, SIZE, scratch, gatherLights(thin, scratch), frame);
+	assert.equal(frame.heightShadows, false);
+	assert.equal(frame.planes[0].sdf, null);
+	assert.equal(frame.planes[0].z1, frame.planes[0].z);
+	const solid = scene([plane(disk(RADIUS), { thickness: 0.4 })], [light({ x: 0.2, y: 0.5, z: 1, i: 2 })]);
+	buildSurfaceFrame(solid, SIZE, SIZE, scratch, gatherLights(solid, scratch), frame);
+	assert.equal(frame.heightShadows, true);
+	assert.ok(frame.planes[0].z1 > frame.planes[0].z);
+	assert.ok(frame.planes[0].sdf instanceof Float32Array);
+});

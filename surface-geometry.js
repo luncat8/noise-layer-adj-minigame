@@ -2,6 +2,9 @@
 // edit for: contour distances, bevel depth profiles, geometry normals, and SDF cache invalidation
 
 const SURFACE_EDGE_PROFILES = Object.freeze({ flat: 0, chamfer: 1, rounded: 2 });
+const surfaceGradient = { x: 0, y: 0 };
+// Cached field magnitude cap in source texels; stored directly in r16float on the GPU.
+const SURFACE_SDF_LIMIT = 64;
 
 const SURFACE_DISTANCE_INFINITY = 1e20;
 
@@ -121,7 +124,7 @@ function surfaceGeometryProfile(edge, u, thickness, bevelWidth, nx, ny, out) {
 		const t = 1 - u;
 		const root = Math.sqrt(Math.max(0, 1 - t * t));
 		depth = thickness * (1 - root);
-		slope = u === 0 ? -Infinity : -(thickness / bevelWidth) * t / root;
+		slope = root <= 1e-12 ? -Infinity : -(thickness / bevelWidth) * t / root;
 	} else {
 		return false;
 	}
@@ -152,11 +155,39 @@ function surfaceSdfSample(sdf, size, fx, fy) {
 	const gx = fx - 0.5, gy = fy - 0.5;
 	const x0 = Math.floor(gx), y0 = Math.floor(gy);
 	const tx = gx - x0, ty = gy - y0;
-	const xa = surfaceWrapTexel(x0, size), xb = surfaceWrapTexel(x0 + 1, size);
-	const ya = surfaceWrapTexel(y0, size) * size, yb = surfaceWrapTexel(y0 + 1, size) * size;
+	let xa, xb, ya, yb;
+	if ((size & (size - 1)) === 0) {
+		const mask = size - 1;
+		xa = x0 & mask; xb = (x0 + 1) & mask;
+		ya = (y0 & mask) * size; yb = ((y0 + 1) & mask) * size;
+	} else {
+		xa = surfaceWrapTexel(x0, size); xb = surfaceWrapTexel(x0 + 1, size);
+		ya = surfaceWrapTexel(y0, size) * size; yb = surfaceWrapTexel(y0 + 1, size) * size;
+	}
 	const top = sdf[ya + xa] + (sdf[ya + xb] - sdf[ya + xa]) * tx;
 	const bottom = sdf[yb + xa] + (sdf[yb + xb] - sdf[yb + xa]) * tx;
 	return top + (bottom - top) * ty;
+}
+
+// Two-texel central difference of the wrapped field, normalized to a unit inward contour normal.
+function surfaceSdfGradient(sdf, size, fx, fy, out) {
+	const gx = surfaceSdfSample(sdf, size, fx + 1, fy) - surfaceSdfSample(sdf, size, fx - 1, fy);
+	const gy = surfaceSdfSample(sdf, size, fx, fy + 1) - surfaceSdfSample(sdf, size, fx, fy - 1);
+	const length = Math.hypot(gx, gy);
+	if (!(length > 1e-8)) return false;
+	out.x = gx / length;
+	out.y = gy / length;
+	return true;
+}
+
+// Top-surface depth below the front face at band position u (0 = contour, 1 = front face).
+// A flat edge keeps the front face everywhere; its side wall is vertical and only shadows.
+function surfaceEdgeHeight(profile, u, thickness) {
+	if (!(u > 0) || u >= 1) return u >= 1 ? 0 : profile === 'flat' ? 0 : thickness;
+	if (profile === 'flat') return 0;
+	if (profile === 'chamfer') return thickness * (1 - u);
+	const t = 1 - u;
+	return thickness * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
 }
 
 // Solid surface at one covered texel: depth below the front face (world z) and the normal facing the viewer.
@@ -167,12 +198,10 @@ function surfaceSolidSurface(sdf, size, fx, fy, texelCss, minDim, mat, out) {
 	if (mat.profile === 'flat' || !(mat.edgeWidth > 0) || !(mat.thickness > 0)) return out;
 	const s = surfaceSdfSample(sdf, size, fx, fy) * texelCss;
 	if (!(s < mat.edgeWidth)) return out;
-	const gx = surfaceSdfSample(sdf, size, fx + 1, fy) - surfaceSdfSample(sdf, size, fx - 1, fy);
-	const gy = surfaceSdfSample(sdf, size, fx, fy + 1) - surfaceSdfSample(sdf, size, fx, fy - 1);
-	const gl = Math.hypot(gx, gy);
-	if (!(gl > 1e-8)) return out;
+	const g = surfaceGradient;
+	if (!surfaceSdfGradient(sdf, size, fx, fy, g)) return out;
 	const u = s < 0 ? 0 : s / mat.edgeWidth;
-	surfaceGeometryProfile(mat.profile, u, mat.thickness, mat.edgeWidth / minDim, -gx / gl, -gy / gl, out);
+	surfaceGeometryProfile(mat.profile, u, mat.thickness, mat.edgeWidth / minDim, -g.x, -g.y, out);
 	return out;
 }
 
@@ -184,15 +213,15 @@ function surfaceLayerSdf(l) {
 	const n = TILE * TILE;
 	const alpha = new Uint8Array(n);
 	for (let i = 0; i < n; i++) alpha[i] = l.pix[i * 4 + 3];
-	l.sdf = surfaceSignedDistance(alpha, TILE, TILE, new Float32Array(n), 64);
+	l.sdf = surfaceSignedDistance(alpha, TILE, TILE, new Float32Array(n), SURFACE_SDF_LIMIT);
 	return l.sdf;
 }
 
 if (typeof module !== 'undefined') module.exports = {
-	SURFACE_EDGE_PROFILES,
+	SURFACE_EDGE_PROFILES, SURFACE_SDF_LIMIT,
 	surfaceSignedDistance,
 	surfaceGeometryProfile,
-	surfaceSdfSample,
+	surfaceSdfSample, surfaceSdfGradient, surfaceEdgeHeight,
 	surfaceSolidSurface,
 	surfaceLayerSdf
 };

@@ -82,6 +82,89 @@ function casterUV(caster, qx, qy, minDim, out) {
 
 const surfaceUV = { u: 0, v: 0 };
 const surfaceRimUV = { u: 0, v: 0 };
+const surfaceShadowUV = { u: 0, v: 0 };
+
+// Bounded height-aware occlusion through one solid slab [c.z, c.z1] over parameter range [lo, hi].
+// Self-shadowing skips the first two source texels and adds a small depth bias so a convex bevel
+// never hits its own bilinear stencil, while concave hole walls still catch grazing opposite lips.
+function shadowSlabBlock(c, px, py, pz, sx, sy, sz, dz, lo, hi, minDim, isSelf) {
+	const dx = sx - px, dy = sy - py;
+	const texPerCss = TILE / c.period;
+	const scale = minDim * texPerCss;
+	let span = Math.sqrt(dx * dx + dy * dy) * (hi - lo) * scale;
+	if (isSelf) {
+		if (!(span > 2)) return 0;
+		lo += (hi - lo) * (2 / span);
+		span -= 2;
+	}
+	const band = c.profile === 'flat' ? 0 : c.edgeWidth * texPerCss;
+	const bias = isSelf ? c.thickness * 0.02 : 0;
+	const taps = span > 1 ? SURFACE_SHADOW_STEPS : 1;
+	const step = (hi - lo) / taps;
+	const k0 = lo + step * 0.5;
+	let fx = (px + k0 * dx) * scale - c.ox * texPerCss;
+	let fy = (py + k0 * dy) * scale - c.oy * texPerCss;
+	const dfx = step * dx * scale, dfy = step * dy * scale;
+	let zRay = taps === 1 ? Math.max(pz + lo * dz, pz + hi * dz) : pz + k0 * dz;
+	const dzStep = taps === 1 ? 0 : step * dz;
+	const sdf = c.sdf;
+	let block = 0;
+	for (let s = 0; s < taps; s++, fx += dfx, fy += dfy, zRay += dzStep) {
+		const texels = surfaceSdfSample(sdf, TILE, fx, fy);
+		if (texels <= -0.5) continue;
+		if (band > 0 && texels < band) {
+			const u = texels <= 0 ? 0 : texels / band;
+			if (zRay - c.z <= surfaceEdgeHeight(c.profile, u, c.thickness) + bias) continue;
+		} else if (isSelf && zRay - c.z <= bias) {
+			continue;
+		}
+		const hit = texels >= 0.5 ? 1 : texels + 0.5;
+		if (hit > block) {
+			block = hit;
+			if (block >= 1) return 1;
+		}
+	}
+	return block;
+}
+
+// Height-aware occluders for stacks containing at least one solid layer. Thin sheets keep their
+// exact single-tap plane test; solid slabs march the segment slice inside [z, z1].
+function shadowOcclusion(px, py, pz, sx, sy, sz, casters, minDim, sampleAlpha, self = -1) {
+	const dz = sz - pz;
+	let t = 1;
+	for (let i = 0; i < casters.length; i++) {
+		const c = casters[i];
+		if (!c.visible || !c.opacity) continue;
+		const isSelf = i === self;
+		if (!(c.z1 > c.z)) {
+			if (isSelf || dz === 0) continue;
+			const k = (c.z - pz) / dz;
+			if (k <= 0 || k >= 1) continue;
+			casterUV(c, px + k * (sx - px), py + k * (sy - py), minDim, surfaceShadowUV);
+			const cov = sampleAlpha(c, surfaceShadowUV.u, surfaceShadowUV.v) * c.opacity;
+			t *= 1 - (cov < 0 ? 0 : cov > 1 ? 1 : cov);
+			if (t === 0) return 0;
+			continue;
+		}
+		if (isSelf && pz <= c.z && sz <= c.z) continue;
+		let lo = 0, hi = 1;
+		if (dz === 0) {
+			if (pz < c.z || pz > c.z1) continue;
+		} else {
+			lo = (c.z - pz) / dz; hi = (c.z1 - pz) / dz;
+			if (lo > hi) { const tmp = lo; lo = hi; hi = tmp; }
+			if (hi <= 0 || lo >= 1) continue;
+			if (lo < 0) lo = 0;
+			if (hi > 1) hi = 1;
+			if (!(hi > lo)) continue;
+		}
+		const block = shadowSlabBlock(c, px, py, pz, sx, sy, sz, dz, lo, hi, minDim, isSelf);
+		if (block <= 0) continue;
+		t *= 1 - block * c.opacity;
+		if (t === 0) return 0;
+	}
+	return t;
+}
 
 // Visibility through planes strictly between receiver and source; endpoints never occlude.
 // A solid bevel sits behind its own front plane, so its own layer is skipped by index.
@@ -278,6 +361,9 @@ const SURFACE_DISK_OFFSETS = [
 ];
 // Remaining transmittance below which deeper receivers cannot change an SDR/HDR pixel.
 const SURFACE_OPAQUE = 1 / 4096;
+// Height-aware solid shadows: every crossing is free; only a covering crossing needs the z-visibility
+// march, and it shares one fixed step budget so a bevel shadow costs at most SHADOW_STEPS taps.
+const SURFACE_SHADOW_STEPS = 6;
 const SURFACE_SRGB_LUT = new Float32Array(256);
 for (let i = 0; i < 256; i++) SURFACE_SRGB_LUT[i] = srgbToLinear(i / 255);
 const SURFACE_NO_EMISSION = [0, 0, 0];
@@ -306,10 +392,10 @@ function emitterStrength(radius) { return SURFACE_EMITTER_PEAK / 6 * radius * ra
 function createSurfaceFrame() {
 	const planes = [], sources = [];
 	for (let i = 0; i < MAX_LAYERS; i++) {
-		planes.push({ layer: null, visible: false, index: 0, z: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
+		planes.push({ layer: null, visible: false, index: 0, z: 0, z1: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
-	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, heightShadows: false, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
 function texelOffset(u, v) {
@@ -332,6 +418,7 @@ function fillPlane(p, l, i, ds) {
 	// Solids have no transmission or additive rim: their thin-sheet terms are off, not merely hidden.
 	const thickness = m ? m.thickness ?? 0 : 0;
 	const solid = thickness > 0;
+	p.z1 = solid ? p.z + thickness * ds : p.z;
 	p.thickness = solid ? thickness * ds : 0;
 	p.edgeWidth = m ? m.edgeWidth ?? 0 : 0;
 	p.profile = m ? m.edge ?? 'flat' : 'flat';
@@ -379,7 +466,11 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 		k++;
 	}
 	frame.planeCount = k;
-	for (; k < frame.planes.length; k++) { frame.planes[k].visible = false; frame.planes[k].layer = null; }
+	// Height-aware occlusion only pays off when a solid is in the stack; thin scenes keep the one-tap segment.
+	let volumes = 0;
+	for (let j = 0; j < k; j++) if (frame.planes[j].z1 > frame.planes[j].z) volumes = 1;
+	frame.heightShadows = Boolean(volumes);
+	for (; k < frame.planes.length; k++) { frame.planes[k].visible = false; frame.planes[k].layer = null; frame.planes[k].z1 = frame.planes[k].z; }
 	frame.sourceCount = lightCount;
 	for (let s = 0; s < lightCount; s++) {
 		const light = lights[s], src = frame.sources[s];
@@ -401,8 +492,12 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, self, out,
 	const dx = sx - P.x, dy = sy - P.y, dz = sz - P.z;
 	const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 	const inv = 1 / Math.max(dist, 1e-6);
-	// A solid bevel can face a source that lies behind its front plane, so only thin receivers take this shortcut.
-	if (dz >= 0 && !(mat.transmission > 0) && !(mat.rim > 0 && mat.edge > 0) && !(mat.thickness > 0)) return;
+	// Solids carry no transmission or rim, so back-facing bevels skip the shadow march.
+	if (mat.thickness > 0) {
+		if (mat.nx * dx + mat.ny * dy + mat.nz * dz <= 0) return;
+	} else if (dz >= 0 && !(mat.transmission > 0) && !(mat.rim > 0 && mat.edge > 0)) {
+		return;
+	}
 	const reach = radius * frame.softness;
 	let kr = 0, kg = 0, kb = 0;
 	for (let i = 0; i < frame.sampleCount; i++) {
@@ -410,7 +505,10 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, self, out,
 		surfaceS.x = sx + o[0] * reach; surfaceS.y = sy + o[1] * reach; surfaceS.z = sz;
 		const edx = surfaceS.x - P.x, edy = surfaceS.y - P.y;
 		const edist = Math.sqrt(edx * edx + edy * edy + dz * dz);
-		const k = SURFACE_LIGHT_SCALE * distanceFalloff(edist, radius) * segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha, self);
+		const vis = frame.heightShadows
+			? shadowOcclusion(P.x, P.y, P.z, surfaceS.x, surfaceS.y, surfaceS.z, frame.planes, frame.minDim, surfaceAlpha, self)
+			: segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha, self);
+		const k = SURFACE_LIGHT_SCALE * distanceFalloff(edist, radius) * vis;
 		kr += r * k; kg += g * k; kb += b * k;
 	}
 	if (kr <= 0 && kg <= 0 && kb <= 0) return;
@@ -658,7 +756,7 @@ if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
 	SURFACE_RIM_PLATEAU, SURFACE_RIM_POWER, SURFACE_RIM_CORE, SURFACE_RIM_CORE_PX, SURFACE_RIM_BOOST, SURFACE_RIM_SPREAD,
 	SURFACE_RIM_FACING_FLOOR, SURFACE_RIM_TINT, rimShape, rimTint, rimProfile, rimEdge, surfaceAlphaLinear,
-	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, surfaceShadowLabel,
+	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, SURFACE_SHADOW_STEPS, surfaceShadowLabel,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,
 	srgbToLinear, linearToSrgb, hexToLinear, fresnelSchlick, ggxDistribution, smithG1, smithG,
@@ -666,5 +764,5 @@ if (typeof module !== 'undefined') module.exports = {
 	SURFACE_LIGHT_SCALE, SURFACE_EMITTER_PEAK, SURFACE_BACKGROUND_RGB, SURFACE_BACKGROUND_RADIUS,
 	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_OPAQUE, radialProfile, emitterStrength,
 	createSurfaceFrame, buildSurfaceFrame, shadeSurfaceReceiver, shadeSurfaceBackground, shadeSurfaceSample, shadeSurfaceImage,
-	surfaceAlpha, surfaceShadowLabel
+	surfaceAlpha, shadowOcclusion
 };

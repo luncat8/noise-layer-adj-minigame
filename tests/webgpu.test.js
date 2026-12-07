@@ -2,7 +2,7 @@
 // edit for: GPU uploads, uniform isolation, resize, fallback and disposal checks
 const test = require('node:test');
 const assert = require('node:assert/strict');
-Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'));
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-geometry.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'));
 const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, wgpuCommon, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
 globalThis.wgpuCommon = wgpuCommon;
 
@@ -69,7 +69,10 @@ function gpuHarness(opts = {}) {
 		}),
 		queue: {
 			writeBuffer(buffer, offset, data, start = 0, size = data.length) { calls.writes.push({ buffer, offset, data: Array.from(data.subarray(start, start + size)) }); },
-			writeTexture(dst, data, layout, size) { calls.uploads.push({ dst, data, layout, size }); },
+			writeTexture(dst, data, layout, size) {
+				assert.ok(dst.texture.usage & GPUTextureUsage.COPY_DST, 'writeTexture target requires COPY_DST');
+				calls.uploads.push({ dst, data, layout, size });
+			},
 			submit(commands) { calls.submitted.push(commands); },
 		},
 	};
@@ -385,6 +388,7 @@ test('Surface mode draws one lit compose into the image target and never writes 
 		assert.ok(draws.every((d) => !emissionViews.includes(d.view.texture)), 'emission targets are only cleared, never drawn into');
 		assert.equal(surface[0].view.texture, sized[0], 'Surface writes the image target');
 		assert.equal(surface[0].group.entries[0].resource.dimension, '2d-array');
+		assert.ok(surface[0].group.entries.some((e) => e.binding === 4), 'Surface binds the SDF array');
 		const present = draws.at(-1);
 		assert.equal(present.group.entries[0].resource.texture, surface[0].view.texture);
 		assert.ok(emissionViews.includes(present.group.entries[1].resource.texture));
@@ -441,7 +445,7 @@ test('Surface bounce allocates reduced arrays once, draws all direct passes befo
 		assert.ok(draws.slice(0, 3).every((d) => !d.pipeline.fragment.module.code.includes('directBounce')));
 		assert.ok(draws.slice(3).every((d) => d.pipeline.fragment.module.code.includes('directBounce')));
 		const compose = surfaceDraws(h).at(-1);
-		assert.equal(compose.group.entries.length, 4, 'bounce compose binds the gathered array');
+		assert.equal(compose.group.entries.length, 6, 'bounce compose binds the gathered array plus the SDF field');
 		assert.equal(compose.group.entries[3].resource.dimension, '2d-array');
 		const uniform = h.calls.writes.filter((w) => w.buffer.size === surfaceUniformBytes()).at(-1).data;
 		assert.deepEqual([uniform[18], uniform[19]], [3, 1]);
@@ -451,7 +455,7 @@ test('Surface bounce allocates reduced arrays once, draws all direct passes befo
 		scene.lighting.indirect = 0;
 		r.render(scene);
 		assert.ok(small().every((t) => t.destroyed), 'disabled bounce releases optional targets');
-		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 3, 'direct compose has no bounce binding');
+		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 5, 'direct compose has no bounce binding');
 		scene.lighting.indirect = 1;
 		r.render(scene);
 		assert.ok(small().some((t) => !t.destroyed), 're-enabling recreates the tier');
@@ -475,7 +479,7 @@ test('Surface reports bounce unavailable on devices below the array limit', asyn
 		r.render(scene);
 		assert.equal(h.calls.textures.filter((t) => t.size[2] === MAX_LAYERS + 1).length, 0);
 		assert.match(r.surfaceStatus(scene.lighting), /bounce unavailable/);
-		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 3, 'unavailable bounce uses the direct pipeline');
+		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 5, 'unavailable bounce uses the direct pipeline');
 	} finally {
 		r.dispose();
 	}
@@ -499,7 +503,10 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(code, /rimTint\(albedo\) \* shape/, 'rim radiance is independent of flat transmission');
 	assert.doesNotMatch(code, /RIM_OFFSETS|RIM_CONSTANT_WIDTH|RIM_DIRECTIONAL/, 'the old eight-ray ring probe is gone');
 	assert.match(code, /mat\.w <= 0\.0 && \(probe\.w <= 0\.0 \|\| probe\.x <= 0\.0\)/, 'opaque materials still receive a valid rim edge');
-	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f \}/);
+	assert.match(code, /struct Plane \{ geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f, solid: vec4f \}/);
+	assert.match(code, /let rec = solidReceiver\(pl, p\.xy\)/, 'Surface compose evaluates solid bevel receiver');
+	assert.match(code, /shadowOcclusion\(P, Ss, own\)/, 'direct rays pass own plane index into height-aware shadow march');
+	assert.match(code, /fn brdf\(albedo: vec3f, mat: vec4f, N: vec3f/, 'BRDF accepts a general receiver normal');
 	assert.match(code, /const DISK: array<vec2f, 8>/, 'source-disk sample pattern');
 	assert.match(code, /f\.sample\.x/, 'sample count drives the disk loop');
 	assert.match(code, /f\.sample\.y/, 'softness scales the disk reach');
@@ -508,10 +515,54 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.match(bounceCode, /var bounce: texture_2d_array<f32>/);
 	assert.match(bounceCode, /f\.bounce\.y/, 'indirect strength drives the compose');
 	assert.match(bounceCode, /min\(albedo \/ PI \* incoming \* f\.bounce\.y, directDiffuse\)/, 'indirect energy is capped');
+	const directCode = wgpuSurfaceBounceShader('direct');
+	assert.match(directCode, /let rec = solidReceiver\(pl, q\)/, 'bounce direct diffuse evaluates solid receiver normals');
 	const gatherCode = wgpuSurfaceBounceShader('gather');
 	assert.match(gatherCode, /var directBounce: texture_2d_array<f32>/);
 	assert.match(gatherCode, /textureLoad\(directBounce/, 'gather reads direct-only buffers');
 	assert.match(gatherCode, /visibility\(P, Q\)/, 'bounce segments are occluded');
 	assert.doesNotMatch(gatherCode, /\btarget\b/, 'WGSL reserves target');
-	assert.equal(surfaceUniformBytes(), (20 + MAX_LAYERS * 20 + (MAX_LIGHTS + 1) * 8) * 4);
+	assert.equal(surfaceUniformBytes(), (SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS + (MAX_LIGHTS + 1) * SURFACE_SOURCE_FLOATS) * 4);
+});
+
+test('Surface SDF array uses core r16float and syncs lazily on thin-to-solid and rebuild', async () => {
+	const halfDecode = (v) => (v & 32768 ? -1 : 1) * ((v >> 10 & 31) ? 2 ** ((v >> 10 & 31) - 15) * (1 + (v & 1023) / 1024) : 2 ** -14 * (v & 1023) / 1024);
+	const samples = new Float32Array([0, 0.01, -0.01, 0.5, -1, 12.25, 64, -64, 120, -200]);
+	const packed = surfaceSdfTextureData(samples);
+	assert.ok(packed instanceof Uint16Array);
+	const expected = [0, 0.01, -0.01, 0.5, -1, 12.25, 64, -64, SURFACE_SDF_LIMIT, -SURFACE_SDF_LIMIT];
+	for (let i = 0; i < expected.length; i++) {
+		assert.ok(Math.abs(halfDecode(packed[i]) - expected[i]) <= Math.max(1e-4, Math.abs(expected[i]) * 1e-3), `idx ${i}: ${halfDecode(packed[i])} vs ${expected[i]}`);
+	}
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas);
+	const l = layer(10);
+	l.material = { ...defaultMaterial() };
+	const scene = world([l]);
+	scene.lighting = { ...defaultLighting(), mode: 'surface', depthScale: 2 };
+	const sdfTex = h.calls.textures.find((t) => t.size[2] === MAX_LAYERS && t.format === 'r16float');
+	const sdfUploads = () => h.calls.uploads.filter((u) => u.dst.texture === sdfTex);
+	try {
+		assert.ok(sdfTex, 'SDF texture array uses core filterable r16float');
+		assert.equal(h.calls.textures.filter((t) => t.format === 'r16snorm').length, 0, 'never uses optional r16snorm');
+		r.render(scene);
+		assert.equal(sdfUploads().length, 0, 'thin frames never upload an SDF');
+		// Toggle solid without marking pix dirty: SDF builds lazily and uploads on the same frame.
+		l.material = { ...defaultMaterial(), thickness: 0.4, edge: 'rounded', edgeWidth: 10 };
+		r.render(scene);
+		assert.equal(sdfUploads().length, 1, 'thin-to-solid uploads SDF immediately');
+		assert.equal(sdfUploads()[0].dst.origin.z, 0, 'uploaded to the layer array slot');
+		assert.equal(sdfUploads()[0].layout.bytesPerRow, TILE * 2);
+		const u = h.calls.writes.filter((w) => w.buffer.size === surfaceUniformBytes()).at(-1).data;
+		const p0 = u.slice(SURFACE_HEADER_FLOATS, SURFACE_HEADER_FLOATS + SURFACE_PLANE_FLOATS);
+		assert.ok(Math.abs(p0[20] - 0.8) < 1e-6 && p0[21] === 10 && p0[22] === 2 && Math.abs(p0[23] - 1.8) < 1e-6, `packed solid vec4f: ${p0.slice(20, 24)}`);
+		r.render(scene);
+		assert.equal(sdfUploads().length, 1, 'steady solid frame skips redundant SDF upload');
+		l.sdf = null;
+		r.render(scene);
+		assert.equal(sdfUploads().length, 2, 'cleared SDF triggers rebuild and re-upload');
+	} finally {
+		r.dispose();
+	}
+	assert.ok(sdfTex.destroyed, 'dispose releases SDF array');
 });

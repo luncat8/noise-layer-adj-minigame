@@ -1,10 +1,11 @@
 // owns: WebGPU Surface pipelines, shared WGSL lighting, uniform packing and lit compose
 // edit for: Surface GPU shading, bounce binding, uniform layout and resource lifecycle
 
-const SURFACE_PLANE_FLOATS = 20;
+const SURFACE_PLANE_FLOATS = 24;
 const SURFACE_SOURCE_FLOATS = 8;
-// Frame reserves carrier.zw for rim width in device pixels and the device scale. The sample
-// pair lives at 16/17 and the bounce count/strength pair at 18/19; planes start at 20.
+// Frame reserves carrier.zw for rim width and device scale, sample pair at 16/17, bounce at 18/19;
+// planes start at 20 and carry six vec4f (geo/mat/emit/extra/srf/solid). WGSL pads every member
+// to 16 bytes, so the JS packer must write the same 24 floats per plane.
 const SURFACE_HEADER_FLOATS = 20;
 
 function wgpuSurfaceLightingShader() {
@@ -31,13 +32,18 @@ const RIM_BOOST: f32 = ${SURFACE_RIM_BOOST};
 const RIM_SPREAD: f32 = ${SURFACE_RIM_SPREAD};
 const RIM_FACING_FLOOR: f32 = ${SURFACE_RIM_FACING_FLOOR};
 const RIM_TINT: f32 = ${SURFACE_RIM_TINT};
+const SHADOW_STEPS: i32 = ${SURFACE_SHADOW_STEPS};
+const EDGE_FLAT: f32 = ${SURFACE_EDGE_PROFILES.flat}.0;
+const EDGE_CHAMFER: f32 = ${SURFACE_EDGE_PROFILES.chamfer}.0;
+const EDGE_ROUNDED: f32 = ${SURFACE_EDGE_PROFILES.rounded}.0;
 const RIM_CARDINALS: array<vec2f, 4> = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0), vec2f(0.0, -1.0));
 const DISK: array<vec2f, 8> = array<vec2f, 8>(
 	vec2f(0.0, 0.0), vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5),
 	vec2f(0.35, 0.0), vec2f(-0.35, 0.0), vec2f(0.0, 0.35));
 // geo: ox, oy, period (device px), z (world) | mat: opacity, roughness, metallic, transmission
 // emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v | srf: rim
-struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f };
+// solid: thickness (world), bevel width (CSS px), profile index, back z (world, = front when thin)
+struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f, solid: vec4f };
 struct Source { pos: vec4f, rgb: vec4f };
 // carrier.zw carry rim width (device px) and device scale alongside emitter metadata.
 struct Frame {
@@ -49,6 +55,9 @@ struct LightResult { total: vec3f, diffuse: vec3f };
 @group(0) @binding(0) var layers: texture_2d_array<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> f: Frame;
+// r16float wrapped alpha SDF per layer (source texels), same slot as the layer array.
+@group(0) @binding(4) var sdfField: texture_2d_array<f32>;
+@group(0) @binding(5) var sdfSamp: sampler;
 
 fn tap(pl: Plane, q: vec2f) -> vec4f {
 	return textureSampleLevel(layers, samp, (q - pl.geo.xy) / pl.geo.z, i32(pl.extra.x), pl.emit.w);
@@ -134,6 +143,134 @@ fn rimShape(probe: vec4f, L: vec2f) -> f32 {
 
 fn rimTint(albedo: vec3f) -> vec3f { return albedo + (vec3f(1.0) - albedo) * RIM_TINT; }
 
+// Wrapped r16float field sample: alpha-0.5 distance in source texels, positive in material.
+fn sdfUV(pl: Plane, q: vec2f) -> vec2f {
+	return (q - pl.geo.xy) / pl.geo.z;
+}
+
+fn sdfTap(pl: Plane, q: vec2f) -> f32 {
+	return textureSampleLevel(sdfField, sdfSamp, sdfUV(pl, q), i32(pl.extra.x), 0.0).r;
+}
+
+fn sdfAt(pl: Plane, q: vec2f, dx: f32, dy: f32) -> f32 {
+	return textureSampleLevel(sdfField, sdfSamp, sdfUV(pl, q) + vec2f(dx, dy) / ${TILE}.0, i32(pl.extra.x), 0.0).r;
+}
+
+// Bevel top-surface depth below the front face at band position u (0 = contour, 1 = front face).
+fn edgeHeight(profile: f32, u: f32, thickness: f32) -> f32 {
+	if (u >= 1.0 || profile < EDGE_FLAT + 0.5) { return 0.0; }
+	if (u <= 0.0) { return thickness; }
+	if (profile < EDGE_CHAMFER + 0.5) { return thickness * (1.0 - u); }
+	let t = 1.0 - u;
+	return thickness * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
+}
+
+// Solid receiver at one covered point: (depth below front face, viewer-facing unit normal).
+fn solidReceiver(pl: Plane, q: vec2f) -> vec4f {
+	let thickness = pl.solid.x;
+	let width = pl.solid.y;
+	if (pl.solid.z < EDGE_FLAT + 0.5 || thickness <= 0.0 || width <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+	let texelCss = pl.geo.z / f.carrier.w / ${TILE}.0;
+	let s = sdfTap(pl, q) * texelCss;
+	if (s >= width) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+	let gx = sdfAt(pl, q, 1.0, 0.0) - sdfAt(pl, q, -1.0, 0.0);
+	let gy = sdfAt(pl, q, 0.0, 1.0) - sdfAt(pl, q, 0.0, -1.0);
+	let gl = length(vec2f(gx, gy));
+	if (gl <= 1e-8) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+	let u = clamp(s / width, 0.0, 1.0);
+	let ox = -gx / gl;
+	let oy = -gy / gl;
+	let bevel = width * f.carrier.w / f.view.x;
+	if (pl.solid.z < EDGE_CHAMFER + 0.5) {
+		let slope = -thickness / bevel;
+		let g = normalize(vec3f(-slope * ox, -slope * oy, -1.0));
+		return vec4f(thickness * (1.0 - u), g);
+	}
+	let t = 1.0 - u;
+	let root = sqrt(max(0.0, 1.0 - t * t));
+	if (u <= 0.0 || root <= 1e-6) { return vec4f(thickness, ox, oy, 0.0); }
+	let slope = -(thickness / bevel) * t / root;
+	let g = normalize(vec3f(-slope * ox, -slope * oy, -1.0));
+	return vec4f(thickness * (1.0 - root), g);
+}
+
+// Bounded height-aware occlusion through one solid slab [z, z1], mirroring shadowSlabBlock.
+fn shadowSlabBlock(pl: Plane, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, isSelf: bool) -> f32 {
+	var lo = loIn;
+	let q0 = P.xy * f.view.x;
+	let qs = S.xy * f.view.x;
+	var span = length(qs - q0) * (hi - lo) * ${TILE}.0 / pl.geo.z;
+	if (isSelf) {
+		if (!(span > 2.0)) { return 0.0; }
+		lo += (hi - lo) * (2.0 / span);
+		span -= 2.0;
+	}
+	var band = 0.0;
+	if (pl.solid.z >= EDGE_FLAT + 0.5) {
+		band = pl.solid.y * f.carrier.w * ${TILE}.0 / pl.geo.z;
+	}
+	let bias = select(0.0, pl.solid.x * 0.02, isSelf);
+	let taps = select(1i, SHADOW_STEPS, span > 1.0);
+	let stepK = (hi - lo) / f32(taps);
+	let zEnd = select(0.0, max(P.z + lo * dz, P.z + hi * dz), taps == 1i);
+	var block = 0.0;
+	for (var si = 0i; si < taps; si++) {
+		let k = lo + stepK * (f32(si) + 0.5);
+		let q = q0 + k * (qs - q0);
+		let texels = sdfTap(pl, q);
+		if (texels <= -0.5) { continue; }
+		let zRay = select(P.z + k * dz, zEnd, taps == 1i);
+		if (band > 0.0 && texels < band) {
+			let u = max(texels, 0.0) / band;
+			if (zRay - pl.geo.w <= edgeHeight(pl.solid.z, u, pl.solid.x) + bias) { continue; }
+		} else if (isSelf && zRay - pl.geo.w <= bias) {
+			continue;
+		}
+		let hit = min(texels + 0.5, 1.0);
+		if (hit > block) {
+			block = hit;
+			if (block >= 1.0) { return 1.0; }
+		}
+	}
+	return block;
+}
+
+// Height-aware occluders for stacks containing a solid layer; thin sheets keep one alpha tap.
+fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
+	let dz = S.z - P.z;
+	var t = 1.0;
+	for (var j = 0u; j < u32(f.view.w); j++) {
+		let pl = f.planes[j];
+		let isSelf = i32(j) == own;
+		if (!(pl.solid.w > pl.geo.w)) {
+			if (isSelf || dz == 0.0) { continue; }
+			let k = (pl.geo.w - P.z) / dz;
+			if (k <= 0.0 || k >= 1.0) { continue; }
+			let q = (P.xy + k * (S.xy - P.xy)) * f.view.x;
+			t *= 1.0 - clamp(tap(pl, q).a * pl.mat.x, 0.0, 1.0);
+			if (t == 0.0) { return 0.0; }
+			continue;
+		}
+		if (isSelf && P.z <= pl.geo.w && S.z <= pl.geo.w) { continue; }
+		var lo = 0.0;
+		var hi = 1.0;
+		if (dz == 0.0) {
+			if (P.z < pl.geo.w || P.z > pl.solid.w) { continue; }
+		} else {
+			let lo0 = (pl.geo.w - P.z) / dz;
+			let hi0 = (pl.solid.w - P.z) / dz;
+			lo = clamp(min(lo0, hi0), 0.0, 1.0);
+			hi = clamp(max(lo0, hi0), 0.0, 1.0);
+			if (hi <= lo || max(lo0, hi0) <= 0.0 || min(lo0, hi0) >= 1.0) { continue; }
+		}
+		let block = shadowSlabBlock(pl, P, S, dz, lo, hi, isSelf);
+		if (block <= 0.0) { continue; }
+		t *= 1.0 - block * pl.mat.x;
+		if (t == 0.0) { return 0.0; }
+	}
+	return t;
+}
+
 // Planes strictly between receiver and source attenuate by their wrapped coverage.
 fn visibility(P: vec3f, S: vec3f) -> f32 {
 	let dz = S.z - P.z;
@@ -149,41 +286,56 @@ fn visibility(P: vec3f, S: vec3f) -> f32 {
 	return t;
 }
 
-fn diffuseBRDF(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
-	let NdotL = -L.z;
+fn diffuseBRDF(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
+	let NdotL = dot(N, L);
 	if (NdotL <= 0.0) {
 		let shape = rimShape(probe, L.xy);
 		return (albedo * clamp(mat.w, 0.0, 1.0) * -NdotL + rimTint(albedo) * shape) * incident / PI;
 	}
 	let h = vec3f(L.xy, L.z - 1.0);
-	let NdotH = clamp(-h.z / max(length(h), 1e-6), 0.0, 1.0);
+	let VdotH = clamp(-h.z / max(length(h), 1e-6), 0.0, 1.0);
 	let metal = clamp(mat.z, 0.0, 1.0);
 	let f0 = mix(vec3f(F0), albedo, metal);
-	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - NdotH, 5.0);
+	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - VdotH, 5.0);
 	return albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident;
 }
 
-fn brdf(albedo: vec3f, mat: vec4f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
-	let NdotL = -L.z;
-	if (NdotL <= 0.0) { return diffuseBRDF(albedo, mat, L, incident, probe); }
+fn brdf(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
+	let NdotL = dot(N, L);
+	let diff = diffuseBRDF(albedo, mat, N, L, incident, probe);
+	if (NdotL <= 0.0) { return diff; }
+	let NdotV = -N.z;
+	if (NdotV <= 0.0) { return diff; }
 	let h = vec3f(L.xy, L.z - 1.0);
-	let NdotH = -h.z / max(length(h), 1e-6);
+	let invH = 1.0 / max(length(h), 1e-6);
+	let NdotH = dot(N, h) * invH;
+	if (NdotH <= 0.0) { return diff; }
+	let nH = min(NdotH, 1.0);
+	let VdotH = clamp(-h.z * invH, 0.0, 1.0);
 	let r = clamp(mat.y, MIN_ROUGH, 1.0);
 	let a2 = r * r * r * r;
-	let dd = NdotH * NdotH * (a2 - 1.0) + 1.0;
+	let dd = nH * nH * (a2 - 1.0) + 1.0;
 	let D = a2 / (PI * dd * dd);
 	let kk = (r + 1.0) * (r + 1.0) / 8.0;
-	let G = NdotL / (NdotL * (1.0 - kk) + kk);
+	let G = (NdotV / (NdotV * (1.0 - kk) + kk)) * (NdotL / (NdotL * (1.0 - kk) + kk));
 	let metal = clamp(mat.z, 0.0, 1.0);
 	let f0 = mix(vec3f(F0), albedo, metal);
-	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - clamp(NdotH, 0.0, 1.0), 5.0);
-	return diffuseBRDF(albedo, mat, L, incident, probe) + D * F * G / 4.0 * incident;
+	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - VdotH, 5.0);
+	return diff + D * F * G / 4.0 / NdotV * incident;
 }
 
 // Finite-source diffusion averages incident radiance before one BRDF evaluation at the centre.
-fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, probe: vec4f) -> vec3f {
+fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, probe: vec4f) -> vec3f {
 	let d = S - P;
-	if (d.z >= 0.0 && mat.w <= 0.0 && (probe.w <= 0.0 || probe.x <= 0.0)) { return vec3f(0.0); }
+	if (solid) {
+		if (dot(N, d) <= 0.0) { return vec3f(0.0); }
+	} else if (d.z >= 0.0 && mat.w <= 0.0 && (probe.w <= 0.0 || probe.x <= 0.0)) {
+		return vec3f(0.0);
+	}
+	var hasSolid = false;
+	for (var j = 0u; j < u32(f.view.w); j++) {
+		if (f.planes[j].solid.w > f.planes[j].geo.w) { hasSolid = true; break; }
+	}
 	let r = max(radius, MIN_RADIUS);
 	let reach = radius * f.sample.y;
 	let n = i32(f.sample.x);
@@ -192,27 +344,29 @@ fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, probe: vec4
 		let o = DISK[i];
 		let Ss = S + vec3f(o.x * reach, o.y * reach, 0.0);
 		let ds = length(Ss - P);
-		sum += rgb * (SCALE / (ds * ds + r * r) * visibility(P, Ss));
+		var vis = 1.0;
+		if (hasSolid) { vis = shadowOcclusion(P, Ss, own); } else { vis = visibility(P, Ss); }
+		sum += rgb * (SCALE / (ds * ds + r * r) * vis);
 	}
 	return sum / f32(max(n, 1));
 }
 
-fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f, probe: vec4f) -> LightResult {
+fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, probe: vec4f) -> LightResult {
 	let d = S - P;
-	let direct = incident(P, S, radius, rgb, mat, probe);
+	let direct = incident(P, S, radius, rgb, mat, N, own, solid, probe);
 	let L = d / max(length(d), 1e-6);
-	return LightResult(brdf(albedo, mat, L, direct, probe), diffuseBRDF(albedo, mat, L, direct, probe));
+	return LightResult(brdf(albedo, mat, N, L, direct, probe), diffuseBRDF(albedo, mat, N, L, direct, probe));
 }
 
-fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32, probe: vec4f) -> LightResult {
+fn lights(P: vec3f, albedo: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, probe: vec4f) -> LightResult {
 	var sum = LightResult(vec3f(0.0), vec3f(0.0));
 	for (var s = 0u; s < u32(f.bg.w); s++) {
 		let src = f.sources[s];
-		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat, probe);
+		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat, N, own, solid, probe);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	if (f.bgLight.w > 0.5) {
-		let shaded = shade(P, f.bgLight.xyz, BG_R, BG_RGB * strength(BG_R), albedo, mat, probe);
+		let shaded = shade(P, f.bgLight.xyz, BG_R, BG_RGB * strength(BG_R), albedo, mat, N, own, solid, probe);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	let ci = i32(f.carrier.x);
@@ -224,7 +378,7 @@ fn lights(P: vec3f, albedo: vec3f, mat: vec4f, own: i32, probe: vec4f) -> LightR
 	let rgb = CARRIER_RGB * (strength(re) * f.carrier.y);
 	for (var k = 0u; k < 4u; k++) {
 		let cell = base + vec2f(f32(k & 1u), f32(k >> 1u)) + pl.extra.zw;
-		let shaded = shade(P, vec3f((pl.geo.xy + cell * period) / f.view.x, pl.geo.w), re, rgb, albedo, mat, probe);
+		let shaded = shade(P, vec3f((pl.geo.xy + cell * period) / f.view.x, pl.geo.w), re, rgb, albedo, mat, N, own, solid, probe);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	return sum;
@@ -262,8 +416,18 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 		let cov = clamp(texel.a * pl.mat.x, 0.0, 1.0);
 		if (cov <= 0.0) { continue; }
 		let albedo = texel.rgb / max(texel.a, 1e-4);
+		let solid = pl.solid.x > 0.0;
+		var N = vec3f(0.0, 0.0, -1.0);
+		var probe = vec4f(0.0);
 		P.z = pl.geo.w;
-		let lit = lights(P, albedo, pl.mat, k, rimProbe(pl, p.xy, texel.a));
+		if (solid) {
+			let rec = solidReceiver(pl, p.xy);
+			P.z = pl.geo.w + rec.x;
+			N = rec.yzw;
+		} else {
+			probe = rimProbe(pl, p.xy, texel.a);
+		}
+		let lit = lights(P, albedo, pl.mat, N, k, solid, probe);
 		var rad = albedo * ambient + pl.emit.rgb + lit.total;
 		if (pl.extra.y > 0.5) {
 			let delta = fract((p.xy - pl.geo.xy) / pl.geo.z - pl.extra.zw + vec2f(0.5)) - vec2f(0.5);
@@ -276,13 +440,47 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 	if (T <= OPAQUE) { return vec4f(c, 1.0); }
 	while (s >= 0) { c += T * sprite(u32(s), P.xy); s--; }
 	P.z = f.bgLight.z;
-	let lit = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), i32(f.view.w), vec4f(0.0));
+	let lit = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), vec3f(0.0, 0.0, -1.0), -1, false, vec4f(0.0));
 	var bgRad = f.bg.rgb * ambient + lit.total;
 	if (f.bgLight.w > 0.5) { bgRad += BG_RGB * PEAK * profile(distance(P.xy, f.bgLight.xy) / BG_R); }
 	${withBounce ? 'bgRad += reflected(P, i32(f.view.w), f.bg.rgb, lit.diffuse);' : ''}
 	return vec4f(c + bgRad * T, 1.0);
 }
 `;
+}
+
+const sdfFloatScratch = new Float32Array(1);
+const sdfUintScratch = new Uint32Array(sdfFloatScratch.buffer);
+
+function floatToHalf(v) {
+	sdfFloatScratch[0] = v;
+	const x = sdfUintScratch[0];
+	const sign = (x >>> 16) & 0x8000;
+	let exp = ((x >>> 23) & 0xff) - 112;
+	let mant = x & 0x7fffff;
+	if (exp <= 0) {
+		if (exp < -10) return sign;
+		mant = (mant | 0x800000) >>> (1 - exp);
+		return sign | ((mant + 0x1000) >>> 13);
+	}
+	if (exp >= 31) return sign | 0x7bff;
+	const rounded = mant + 0x1000;
+	if (rounded & 0x800000) {
+		exp++;
+		return exp >= 31 ? sign | 0x7bff : sign | (exp << 10);
+	}
+	return sign | (exp << 10) | (rounded >>> 13);
+}
+
+// Core WebGPU r16float SDF packing: filterable on every adapter without optional snorm16 formats,
+// storing signed source-texel distances directly for high precision near the zero contour.
+function surfaceSdfTextureData(sdf, out, limit = SURFACE_SDF_LIMIT) {
+	const target = out && out.length === sdf.length ? out : new Uint16Array(sdf.length);
+	for (let i = 0; i < sdf.length; i++) {
+		const v = sdf[i];
+		target[i] = floatToHalf(v > limit ? limit : v < -limit ? -limit : v);
+	}
+	return target;
 }
 
 function surfaceUniformBytes() {
@@ -309,6 +507,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 			data[o + 8] = pl.emissive[0]; data[o + 9] = pl.emissive[1]; data[o + 10] = pl.emissive[2]; data[o + 11] = lodOf(pl.period * dpr);
 			data[o + 12] = slotOf(pl.layer); data[o + 13] = k === frame.carrier ? 1 : 0; data[o + 14] = pl.ax; data[o + 15] = pl.ay;
 			data[o + 16] = pl.rim;
+			data[o + 20] = pl.thickness; data[o + 21] = pl.edgeWidth; data[o + 22] = SURFACE_EDGE_PROFILES[pl.profile] ?? 0; data[o + 23] = pl.z1;
 		}
 		const base = SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS;
 		for (let s = 0; s < frame.sourceCount; s++) {
@@ -321,7 +520,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 	return { pack, frame };
 }
 
-async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, layerArrayView, sampler, slotOf, lodOf }) {
+async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, layerArrayView, sampler, sdfArrayView, sdfSampler, slotOf, lodOf }) {
 	const makePipeline = async (code) => {
 		const shader = device.createShaderModule({ code });
 		return device.createRenderPipelineAsync({
@@ -334,6 +533,7 @@ async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, l
 	const group = makeGroup(pipeline, [
 		{ binding: 0, resource: layerArrayView },
 		{ binding: 1, resource: sampler }, { binding: 2, resource: { buffer: surfaceBuffer } },
+		{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler },
 	]);
 	const packer = createWgpuSurfacePacker(slotOf, lodOf);
 	let bounceGroup = null, bounceView = null;
@@ -348,6 +548,7 @@ async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, l
 			bounceGroup = view ? makeGroup(bouncePipeline, [
 				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
 				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: view },
+				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler },
 			]) : null;
 		},
 		render(encoder, targetView) {
@@ -358,5 +559,5 @@ async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, l
 
 if (typeof module !== 'undefined') module.exports = {
 	wgpuSurfaceShader, wgpuSurfaceLightingShader, surfaceUniformBytes, createWgpuSurfacePacker, createWgpuSurfacePass,
-	SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS,
+	SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS, surfaceSdfTextureData,
 };

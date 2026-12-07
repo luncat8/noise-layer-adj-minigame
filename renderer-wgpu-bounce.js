@@ -5,8 +5,7 @@ function wgpuSurfaceBounceShader(kind) {
 	const gather = kind === 'gather';
 	return wgpuCommon + wgpuSurfaceLightingShader() + `
 struct Target { plane: vec4f };
-@group(0) @binding(${gather ? 4 : 3}) var<uniform> targetPlane: Target;
-${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;' : ''}
+${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;\n@group(0) @binding(6) var<uniform> targetPlane: Target;' : '@group(0) @binding(3) var<uniform> targetPlane: Target;'}
 @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
 	let own = i32(targetPlane.plane.x);
 	if (own < 0 || own >= i32(f.bounce.x)) { return vec4f(0.0); }
@@ -38,7 +37,7 @@ ${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;' : ''
 	var P = vec3f(q / f.view.x, f.bgLight.z);
 	if (own < i32(f.view.w)) { P.z = f.planes[own].geo.w; }
 	if (own == i32(f.view.w)) {
-		let diffuse = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), own, vec4f(0.0)).diffuse;
+		let diffuse = lights(P, f.bg.rgb, vec4f(1.0, 0.5, 0.0, 0.0), vec3f(0.0, 0.0, -1.0), -1, false, vec4f(0.0)).diffuse;
 		return vec4f(diffuse, 1.0);
 	}
 	let pl = f.planes[own];
@@ -46,23 +45,35 @@ ${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;' : ''
 	let cov = clamp(texel.a * pl.mat.x, 0.0, 1.0);
 	if (cov <= 0.0) { return vec4f(0.0); }
 	let albedo = texel.rgb / max(texel.a, 1e-4);
-	let diffuse = lights(P, albedo, pl.mat, own, rimProbe(pl, q, texel.a)).diffuse;
+	let solid = pl.solid.x > 0.0;
+	var N = vec3f(0.0, 0.0, -1.0);
+	var probe = vec4f(0.0);
+	if (solid) {
+		let rec = solidReceiver(pl, q);
+		P.z = pl.geo.w + rec.x;
+		N = rec.yzw;
+	} else {
+		probe = rimProbe(pl, q, texel.a);
+	}
+	let diffuse = lights(P, albedo, pl.mat, N, own, solid, probe).diffuse;
 	return vec4f(diffuse * cov, cov);
 	`}
 }
 `;
 }
 
-async function createWgpuBouncePass({ device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw, layerArrayView, sampler }) {
+async function createWgpuBouncePass({ device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw, layerArrayView, sampler, sdfArrayView, sdfSampler }) {
 	const arrayTexture = { visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } };
 	const samplerBinding = { visibility: GPUShaderStage.FRAGMENT, sampler: {} };
 	const uniform = { visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } };
 	const target = { visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 } };
 	const directLayout = device.createBindGroupLayout({ entries: [
 		{ binding: 0, ...arrayTexture }, { binding: 1, ...samplerBinding }, { binding: 2, ...uniform }, { binding: 3, ...target },
+		{ binding: 4, ...arrayTexture }, { binding: 5, ...samplerBinding },
 	] });
 	const gatherLayout = device.createBindGroupLayout({ entries: [
-		{ binding: 0, ...arrayTexture }, { binding: 1, ...samplerBinding }, { binding: 2, ...uniform }, { binding: 3, ...arrayTexture }, { binding: 4, ...target },
+		{ binding: 0, ...arrayTexture }, { binding: 1, ...samplerBinding }, { binding: 2, ...uniform }, { binding: 3, ...arrayTexture },
+		{ binding: 4, ...arrayTexture }, { binding: 5, ...samplerBinding }, { binding: 6, ...target },
 	] });
 	const makePipeline = async (kind) => {
 		const shader = device.createShaderModule({ code: wgpuSurfaceBounceShader(kind) });
@@ -86,10 +97,12 @@ async function createWgpuBouncePass({ device, makeGroup, makeBuffer, surfaceBuff
 			directGroup = makeGroup(directPipeline, [
 				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
 				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: { buffer: targetBuffer, size: 16 } },
+				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler },
 			]);
 			gatherGroup = makeGroup(gatherPipeline, [
 				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
-				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: directArrayView }, { binding: 4, resource: { buffer: targetBuffer, size: 16 } },
+				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: directArrayView },
+				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler }, { binding: 6, resource: { buffer: targetBuffer, size: 16 } },
 			]);
 		},
 		render(encoder, count) {
