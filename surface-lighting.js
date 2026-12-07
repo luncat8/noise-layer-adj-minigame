@@ -4,17 +4,21 @@ const SURFACE_REFERENCE_DISTANCE = 1;
 const SURFACE_MIN_ROUGHNESS = 0.08;
 const SURFACE_F0_DIELECTRIC = 0.04;
 const SURFACE_MIN_RADIUS = 0.02;
-// Narrow rims stay a full-strength boundary pixel; wider rims fade from the border.
-const SURFACE_RIM_CONSTANT_WIDTH = 2;
-// Rim adds a strong HDR edge lift, independently of transmission; the UI controls its material strength.
-const SURFACE_RIM_BOOST = 4;
-// Contours facing the lateral source direction keep the full rim; the far side retains 65%.
-const SURFACE_RIM_DIRECTIONAL = 0.7;
-const SURFACE_RIM_DIAGONAL = Math.SQRT1_2;
-const SURFACE_RIM_OFFSETS = [
-	[1, 0], [SURFACE_RIM_DIAGONAL, SURFACE_RIM_DIAGONAL], [0, 1], [-SURFACE_RIM_DIAGONAL, SURFACE_RIM_DIAGONAL],
-	[-1, 0], [-SURFACE_RIM_DIAGONAL, -SURFACE_RIM_DIAGONAL], [0, -1], [SURFACE_RIM_DIAGONAL, -SURFACE_RIM_DIAGONAL],
-];
+// Rim band profile: flat-bright within the plateau, then a power falloff to the set width.
+const SURFACE_RIM_PLATEAU = 2;
+const SURFACE_RIM_POWER = 1.5;
+// First-pixel core above the plateau: the first covered pixel stays the brightest in the band.
+const SURFACE_RIM_CORE = 0.55;
+const SURFACE_RIM_CORE_PX = 0.9;
+// Rim radiance before attenuation and facing: a full-strength rim reaches this in HDR.
+const SURFACE_RIM_BOOST = 4.5;
+const SURFACE_RIM_SPREAD = 0.5;
+// Walls turned away from a backlight keep a dim silhouette instead of going black.
+const SURFACE_RIM_FACING_FLOOR = 0.06;
+// Rim tint lifted toward white by this fraction so dark sheets still read as glass.
+const SURFACE_RIM_TINT = 0.12;
+const SURFACE_RIM_CARDINALS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const SURFACE_RIM_RADII = [0.25, 0.5, 1];
 
 function layerZ(i) { return i + 0.5; }
 function backgroundZ(n) { return n + 0.5; }
@@ -142,20 +146,44 @@ function specularBRDF(NdotL, NdotV, NdotH, VdotH, roughness, F0) {
 	return v < 0 || !Number.isFinite(v) ? 0 : v;
 }
 
-// Rim shape factor for sources behind a two-sided sheet. The coverage gradient points into
-// the sheet, so its outward normal is -gradient; source-facing contours carry the stronger rim.
+// Additive rim coefficient for sources behind a two-sided sheet. edgeX/edgeY are the unit
+// outward contour normal (out of the material, into the hole); facing follows that normal
+// against the lateral light direction, with a dim floor on the far wall.
 function rimShape(rim, edge, edgeX = 0, edgeY = 0, lx = 0, ly = 0) {
 	const r = rim < 0 ? 0 : rim > 1 ? 1 : rim;
-	const e = edge < 0 ? 0 : edge > 1 ? 1 : edge;
-	if (r === 0 || e === 0) return 1;
-	const gradient = Math.hypot(edgeX, edgeY);
+	const e = edge < 0 ? 0 : edge > 2 ? 2 : edge;
+	if (r === 0 || e === 0) return 0;
+	const normal = Math.hypot(edgeX, edgeY);
 	const lateral = Math.hypot(lx, ly);
 	let facing = 1;
-	if (gradient > 1e-6 && lateral > 1e-6) {
-		const dot = Math.max(-1, Math.min(1, (-edgeX * lx - edgeY * ly) / (gradient * lateral)));
-		facing = 1 - SURFACE_RIM_DIRECTIONAL * (1 - dot) * 0.5;
+	if (normal > 1e-6 && lateral > 1e-6) {
+		const lobe = (edgeX * lx + edgeY * ly) / (normal * lateral * SURFACE_RIM_SPREAD);
+		const c = lobe < 0 ? 0 : lobe > 1 ? 1 : lobe;
+		facing = SURFACE_RIM_FACING_FLOOR + (1 - SURFACE_RIM_FACING_FLOOR) * c;
 	}
-	return 1 + SURFACE_RIM_BOOST * r * e * facing;
+	return SURFACE_RIM_BOOST * r * e * facing;
+}
+
+// Rim colour is the sheet material seen edge-on: albedo lifted toward white, independent of
+// how dark the flat transmission term is.
+function rimTint(a) {
+	const t = a + (1 - a) * SURFACE_RIM_TINT;
+	return t < 0 ? 0 : t > 1 ? 1 : t;
+}
+
+// Border-distance profile in CSS pixels: constant-bright plateau with a hot first pixel,
+// then a power falloff that reaches 0 at the set width (half-pixel smooth tail).
+function rimProfile(dist, width) {
+	if (!(width > 0) || !(dist >= 0)) return 0;
+	let body = 1;
+	if (width > SURFACE_RIM_PLATEAU && dist > SURFACE_RIM_PLATEAU) {
+		const t = (width - dist) / (width - SURFACE_RIM_PLATEAU);
+		body = t <= 0 ? 0 : t ** SURFACE_RIM_POWER;
+	}
+	let outer = width + 0.5 - dist;
+	outer = outer < 0 ? 0 : outer > 1 ? 1 : outer;
+	outer = outer * outer * (3 - 2 * outer);
+	return (1 + SURFACE_RIM_CORE * Math.exp(-dist / SURFACE_RIM_CORE_PX)) * body * outer;
 }
 
 // Straight radiance before coverage premultiply; N = V = (0,0,-1), L is normalized source direction.
@@ -171,7 +199,7 @@ function surfaceRadiance(albedo, roughness, metallic, emissive, transmission, lx
 	if (NdotL <= 0) {
 		const shape = rimShape(rim, edge, edgeX, edgeY, lx, ly);
 		for (let i = 0; i < 3; i++) {
-			const back = (albedo[i] / Math.PI) * -NdotL * incident[i] * (tr + shape - 1);
+			const back = (albedo[i] * tr * -NdotL + rimTint(albedo[i]) * shape) * incident[i] / Math.PI;
 			out[i] = (back > 0 ? back : 0) + emissive[i];
 		}
 		return out;
@@ -197,7 +225,7 @@ function surfaceDiffuse(albedo, metallic, transmission, lx, ly, lz, incident, ou
 	const tr = transmission < 0 ? 0 : transmission > 1 ? 1 : transmission;
 	if (NdotL <= 0) {
 		const shape = rimShape(rim, edge, edgeX, edgeY, lx, ly);
-		for (let i = 0; i < 3; i++) out[i] = albedo[i] / Math.PI * -NdotL * incident[i] * (tr + shape - 1);
+		for (let i = 0; i < 3; i++) out[i] = (albedo[i] * tr * -NdotL + rimTint(albedo[i]) * shape) * incident[i] / Math.PI;
 		return out;
 	}
 	for (let i = 0; i < 3; i++) {
@@ -448,46 +476,80 @@ function sampleAlbedo(pl, x, y, out) {
 	return pix[o + 3] / 255 * pl.opacity;
 }
 
-// A narrow rim uses a constant-bright covered-side boundary; wide rims estimate nearest-border
-// distance along radial alpha probes and smoothly fade inward from the first pixel.
-function rimEdge(pl, x, y, width) {
-	if (!(pl.rim > 0) || !(width > 0)) return 0;
+// Filtered tile alpha so the gradient reads the same soft edge the GPU sampler shows.
+function surfaceAlphaLinear(pl, u, v) {
+	const pix = pl.layer.pix;
+	const fx = u * TILE - 0.5, fy = v * TILE - 0.5;
+	const x0 = Math.floor(fx), y0 = Math.floor(fy);
+	const tx = fx - x0, ty = fy - y0;
+	const xa = ((x0 % TILE) + TILE) % TILE, xb = (xa + 1) % TILE;
+	const ya = ((y0 % TILE) + TILE) % TILE, yb = (ya + 1) % TILE;
+	const o00 = (ya * TILE + xa) * 4 + 3, o10 = (ya * TILE + xb) * 4 + 3;
+	const o01 = (yb * TILE + xa) * 4 + 3, o11 = (yb * TILE + xb) * 4 + 3;
+	const top = pix[o00] + (pix[o10] - pix[o00]) * tx;
+	const bottom = pix[o01] + (pix[o11] - pix[o01]) * tx;
+	return (top + (bottom - top) * ty) / 255;
+}
+
+// Nearest texel alpha at float texel coordinates, wrapped; the CPU probe's cheap tap.
+function rimTexelAlpha(pl, fx, fy) {
+	let xi = Math.floor(fx) % TILE;
+	if (xi < 0) xi += TILE;
+	let yi = Math.floor(fy) % TILE;
+	if (yi < 0) yi += TILE;
+	return pl.layer.pix[(yi * TILE + xi) * 4 + 3] / 255;
+}
+
+// Border-distance rim probe. Cardinal taps at quarter/half/full width trigger the band test and
+// estimate the outward normal; a single march along that normal finds the alpha-0.5 crossing for
+// the distance. Near the border a one-pixel bilinear gradient supplies the exact normal.
+function rimEdge(pl, x, y, width, center) {
+	pl.edgeX = 0; pl.edgeY = 0;
+	if (!(pl.rim > 0) || !(width > 0) || !(center > 0)) return 0;
 	const uv = tileUV(pl, x, y, surfaceRimUV);
-	const center = surfaceAlpha(pl, uv.u, uv.v);
-	const pixelReach = 1 / pl.period;
-	let edgeX = 0, edgeY = 0;
-	for (let i = 0; i < SURFACE_RIM_OFFSETS.length; i++) {
-		const o = SURFACE_RIM_OFFSETS[i];
-		const alpha = surfaceAlpha(pl, wrap01(uv.u + o[0] * pixelReach), wrap01(uv.v + o[1] * pixelReach));
-		if (i === 0) edgeX += alpha;
-		else if (i === 4) edgeX -= alpha;
-		else if (i === 2) edgeY += alpha;
-		else if (i === 6) edgeY -= alpha;
-	}
-	pl.edgeX = edgeX; pl.edgeY = edgeY;
-	if (width <= SURFACE_RIM_CONSTANT_WIDTH) {
-		let blur = 0;
-		const reach = width / pl.period;
-		for (const [ox, oy] of SURFACE_RIM_OFFSETS) blur += surfaceAlpha(pl, wrap01(uv.u + ox * reach), wrap01(uv.v + oy * reach));
-		return center - blur / SURFACE_RIM_OFFSETS.length > 0 ? 1 : 0;
-	}
-	// Find the nearest covered-side border along the radial probes. The first crossing gives
-	// an approximate pixel distance, so a broad rim fades predictably instead of depending on
-	// how much of one distant ring happens to land outside the shape.
-	let borderDistance = width;
-	for (const [ox, oy] of SURFACE_RIM_OFFSETS) {
-		for (let step = 1; step <= 4; step++) {
-			const distance = width * step / 4;
-			const alpha = surfaceAlpha(pl, wrap01(uv.u + ox * distance / pl.period), wrap01(uv.v + oy * distance / pl.period));
-			if (alpha < center - 0.05) {
-				const estimate = Math.max(0, distance - width / 8);
-				if (estimate < borderDistance) borderDistance = estimate;
-				break;
+	const fx = uv.u * TILE, fy = uv.v * TILE;
+	const texScale = TILE / pl.period;
+	let dirX = 0, dirY = 0, best = 0, bestX = 1, bestY = 0, triggered = false;
+	for (let k = 0; k < SURFACE_RIM_RADII.length && !triggered; k++) {
+		const r = width * SURFACE_RIM_RADII[k] * texScale;
+		for (let i = 0; i < SURFACE_RIM_CARDINALS.length; i++) {
+			const d = SURFACE_RIM_CARDINALS[i];
+			const a = rimTexelAlpha(pl, fx + d[0] * r, fy + d[1] * r);
+			const deficit = center - a;
+			if (deficit > 0) {
+				dirX += d[0] * deficit; dirY += d[1] * deficit;
+				if (deficit > best) { best = deficit; bestX = d[0]; bestY = d[1]; }
 			}
+			if (a < 0.5) triggered = true;
 		}
 	}
-	const t = Math.max(0, Math.min(1, 1 - borderDistance / width));
-	return t * t * (3 - 2 * t);
+	if (!triggered && best <= 0.25) return 0;
+	let len = Math.hypot(dirX, dirY);
+	if (len < 1e-6) { dirX = bestX; dirY = bestY; len = best; }
+	if (!(len > 1e-6)) return 0;
+	dirX /= len; dirY /= len;
+	let step = width / 8;
+	if (step < 0.25) step = 0.25;
+	else if (step > 1.5) step = 1.5;
+	let prevR = 0, prevA = center, dist = -1;
+	for (let r = step; r <= width + step * 0.5; r += step) {
+		const a = rimTexelAlpha(pl, fx + dirX * r * texScale, fy + dirY * r * texScale);
+		if (a < 0.5) {
+			dist = prevA > 0.5 ? prevR + (r - prevR) * (prevA - 0.5) / Math.max(prevA - a, 0.004) : prevR;
+			break;
+		}
+		prevR = r; prevA = a;
+	}
+	if (dist < 0) return 0;
+	if (dist <= 2.5 || width <= SURFACE_RIM_PLATEAU) {
+		const inv = 1 / pl.period;
+		const gx = surfaceAlphaLinear(pl, wrap01(uv.u - inv), uv.v) - surfaceAlphaLinear(pl, wrap01(uv.u + inv), uv.v);
+		const gy = surfaceAlphaLinear(pl, uv.u, wrap01(uv.v - inv)) - surfaceAlphaLinear(pl, uv.u, wrap01(uv.v + inv));
+		const gl = Math.hypot(gx, gy);
+		if (gl > 1e-4) { dirX = gx / gl; dirY = gy / gl; }
+	}
+	pl.edgeX = dirX; pl.edgeY = dirY;
+	return rimProfile(dist, width);
 }
 
 function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
@@ -496,10 +558,11 @@ function shadeSurfaceReceiver(frame, x, y, k, out, diffuseOut) {
 	const cov = sampleAlbedo(pl, x, y, surfaceAlbedo);
 	if (cov <= 0) {
 		out[0] = out[1] = out[2] = 0;
+		pl.edge = 0; pl.edgeX = 0; pl.edgeY = 0;
 		if (diffuseOut) diffuseOut[0] = diffuseOut[1] = diffuseOut[2] = 0;
 		return 0;
 	}
-	pl.edge = rimEdge(pl, x, y, frame.rimWidth);
+	pl.edge = rimEdge(pl, x, y, frame.rimWidth, pl.opacity > 0 ? cov / pl.opacity : cov);
 	surfaceLightSum(frame, surfaceAlbedo, pl, k, out, diffuseOut);
 	return cov;
 }
@@ -568,7 +631,8 @@ function surfaceShadowLabel(L) {
 
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_REFERENCE_DISTANCE, SURFACE_MIN_ROUGHNESS, SURFACE_F0_DIELECTRIC, SURFACE_MIN_RADIUS,
-	SURFACE_RIM_CONSTANT_WIDTH, SURFACE_RIM_BOOST, SURFACE_RIM_DIRECTIONAL, SURFACE_RIM_OFFSETS, rimShape, rimEdge,
+	SURFACE_RIM_PLATEAU, SURFACE_RIM_POWER, SURFACE_RIM_CORE, SURFACE_RIM_CORE_PX, SURFACE_RIM_BOOST, SURFACE_RIM_SPREAD,
+	SURFACE_RIM_FACING_FLOOR, SURFACE_RIM_TINT, rimShape, rimTint, rimProfile, rimEdge, surfaceAlphaLinear,
 	SURFACE_DISK_SAMPLES, SURFACE_DISK_OFFSETS, surfaceShadowLabel,
 	layerZ, backgroundZ, clampLightZ, surfaceMin, sourceWorld, receiverWorld, backgroundWorld,
 	distanceFalloff, segmentT, segmentPoint, casterUV, segmentVisibility,
