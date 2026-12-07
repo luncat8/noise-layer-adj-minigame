@@ -154,3 +154,9 @@ my idea - create smooth geometry of holes or islands and do by them: separate mo
 possible to select flat | "<" triangle | or sooth rounded borders between front and back surfaces.
 
 think what files we can share, write new plan for this.
+
+## real geometry
+
+create new mode with real geometry and perspective camera.
+make plan, commit to github, start to implement
+no need CPU render fallback for this
