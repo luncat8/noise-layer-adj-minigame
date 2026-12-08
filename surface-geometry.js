@@ -219,7 +219,7 @@ function surfaceLayerSdf(l) {
 
 if (typeof module !== 'undefined') module.exports = {
 	SURFACE_EDGE_PROFILES, SURFACE_SDF_LIMIT,
-	surfaceSignedDistance,
+	surfaceSignedDistance, surfaceEdtLine,
 	surfaceGeometryProfile,
 	surfaceSdfSample, surfaceSdfGradient, surfaceEdgeHeight,
 	surfaceSolidSurface,

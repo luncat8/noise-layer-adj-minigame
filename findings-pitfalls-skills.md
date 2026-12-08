@@ -61,3 +61,10 @@
 - Unified thin+solid shadow loops must branch on `!(c.z1 > c.z)` before testing `!(hi > lo)`: a zero-thickness sheet has `lo === hi`, so an interval check silently skips every thin caster in mixed stacks. For vertical (`span <= 1`) slab rays, test bevel height at `max(z(lo), z(hi))` so rays grazing near a bevel's outer base cannot leak above the midpoint.
 - Node `vm.runInContext` arrays carry the sandbox `Array.prototype` and fail `assert.deepStrictEqual` against host array literals; compare via `Array.from` or `JSON.stringify`. For pure UI wiring tests inside `vm`, stub `app.renderer.render` so `loadBuiltinPreset` on Surface/solid recipes does not burn tens of seconds running CPU SDF transforms in V8 bytecode.
 - Binary alpha-0.5 EDT (`surfaceSignedDistance`) achieves `<= 0.5` source-texel distance error, but its `±1` texel central-difference gradient produces mild 1-texel normal ripples on curved low-roughness `rounded` diagonals near `u→0`. Sub-pixel contour extraction or filtered/antialiased distance gradients avoid staircase highlights on smooth 3D bevels.
+
+## Periodic 3D mesh extraction (geometry.2)
+
+- Weld positions and opposite periodic seams for topology assertions, not raw vertex indices: cap/wall creases intentionally duplicate vertices, and individual tile cuts are open until instanced.
+- Exact alpha=0.5 seeds need a finite float32-safe tie bias. A `1e-6` extraction-texel offset produced coincident uploaded vertices on a downsampled disk; `0.01` texel preserves half-edge twins and nonzero triangles.
+- Area-filtered samples sit at cell centers. Keep `mesh.originOffset = 0.5 / meshRes` in the world tile placement and in sampling UVs; omitting it shifts geometry relative to the alpha texture. Mesh slope is in tile UV units, so world normal scaling is `T / period`, not just `T`.
+- Binary EDT normals can show comb highlights even with valid self-shadow bias. Widening only the CPU/WGSL gradient stencil from ±1 to ±3 source texels reduced disk RMS angular-vector error 0.110 → 0.033 with the same four texture taps; contour distance and bevel depth stay unchanged.

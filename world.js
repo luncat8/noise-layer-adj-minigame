@@ -113,6 +113,7 @@ const PALETTES = [
 function regen(l) {
 	l.pix = generate(l.gen);
 	l.sdf = null;
+	l.mesh3d = null;
 	l.lightAnchor = null;
 	l.painted = false;
 	l.dirty = true;

@@ -60,7 +60,9 @@ Downsample the layer's `1024×1024` alpha channel (area-averaged box filter) ont
 
 - `MESH_QUALITY_RES = { low: 128, medium: 256, high: 512 }` (default `medium = 256`).
 
-Compute a wrapped signed distance `s` (in tile-normalized texels, positive inside material `alpha >= 0.5`, negative in holes) with sub-pixel boundary offset derived from the antialiased alpha ramp inside crossing cells (`(alpha - 0.5) / max(|grad(alpha)|, eps)` clamped to `[-0.5, 0.5]` along boundary cells before propagating Euclidean distance). Sub-pixel crossing refinement removes the 1-texel staircase normal ripples seen on binary-thresholded distance transforms along curved diagonal holes.
+Compute a wrapped signed distance `s` (in tile-normalized texels, positive inside material `alpha >= 0.5`, negative in holes) with sub-pixel boundary offset derived from the antialiased alpha ramp inside crossing cells (`(alpha - 0.5) / max(|grad(alpha)|, eps)` clamped to `[-0.5, 0.5]` along boundary cells before propagating Euclidean distance). Seed a wrapped separable squared-distance transform with those offsets. Clamp nonzero contour distances to at least `0.01` extraction texel so exact alpha ties cannot collapse triangles on float32 upload. Sub-pixel crossing refinement removes the 1-texel staircase normal ripples seen on binary-thresholded distance transforms along curved diagonal holes.
+
+The area-filtered samples lie at extraction-cell centers. Mesh-local nodes use integer grid coordinates; return `originOffset = 0.5 / meshRes` and place the tile at `(posH.xy + originOffset) * period + instanceOffset`. Texture UVs include the same offset (plus the inward wall pull), keeping the geometry aligned with the source texture without clipping contours a second time at tile boundaries. Sheet fallbacks use `originOffset = 0`.
 
 ### 2. Symmetric watertight bevel profiles
 
@@ -81,31 +83,31 @@ Because the perspective camera can orbit to low grazing angles and behind the st
 Avoid naive polygon normal-offsetting, which folds over and self-intersects whenever a strut or bridge is narrower than `2 * edgeWidth`. Use a **hybrid clipped height-shell with merged flat interiors**:
 
 1. **Empty culling:** cells whose 4 corners and center satisfy `s <= 0` emit zero triangles.
-2. **Flat interior quad merging:** mark cells with all 4 corners `s >= B` (for `flat`, all 4 corners `s > 0`). Merge contiguous power-of-two blocks (up to `32 × 32` grid cells) into single front + back quads (`2` triangles per face), reducing interior cap triangle counts by >90% while keeping identical geometry and UVs.
+2. **Flat interior quad merging:** mark cells with all 4 corners `s >= B` (for `flat`, all 4 corners `s > 0`). Merge contiguous power-of-two blocks (up to `32 × 32` grid cells) into single front + back quads (`2` triangles per face), reducing interior cap triangle counts by >90% while keeping identical geometry and UVs. A completely filled tile bypasses the block limit and emits one quad per cap (4 triangles total).
 3. **T-junction stitching:** where a merged interior quad borders a finer bevel cell, emit edge-midpoint fan triangles along the shared border so no hairline depth cracks open at oblique angles.
 4. **Bevel band cells (`0 < s < B`):** triangulate each active cell's front and back shells with `h_front(u)` and `h_back(u)`. On narrow struts where `max(s) < B`, opposite bevels meet naturally along the medial ridge (`s` maximum) with zero overlap or inverted triangles, and rectangular corners form clean miters (`chamfer`) or dome rounds (`rounded`) automatically.
-5. **Boundary clipping (Marching Squares):** crossing cells (`s` changes sign) use the asymptotic decider (bilinear center value) for saddle disambiguation so diagonal `squares` cells never falsely merge. Sub-pixel `s = 0` intersections clip each cell's covered polygon cleanly into 1–3 fan triangles terminating right on the smooth contour loop (paired with the vertical wall strip for `flat`).
+5. **Boundary clipping (Marching Squares):** crossing cells (`s` changes sign) use the asymptotic decider (`s00 * s11 - s10 * s01`, with disconnected material on exact ties) for saddle disambiguation so diagonal `squares` cells never falsely merge. Sub-pixel `s = 0` intersections clip each cell's covered polygon cleanly into 1–3 fan triangles terminating right on the smooth contour loop (paired with the vertical wall strip for `flat`).
 6. **Periodic seam invariance:** sample indices wrap modulo `N`, and edge intersection interpolation uses the exact canonical ordered endpoint pair `(min, max)` so adjacent tile instances share bit-identical seam coordinates and normals with zero cracks.
 
 ### 4. Vertex layout and live thickness scaling
 
-Store **normalized height `h ∈ [0, 1]`** and **unit lateral slope `(sx, sy)`** rather than baking `thickness * depthScale` into vertex positions:
+Store **normalized height `h ∈ [0, 1]`** and **lateral profile slope `(sx, sy)`** rather than baking `thickness * depthScale` into vertex positions:
 
 ```
 struct Vertex3D {
     posH:   vec3f, // tile UV (u, v) in [0, 1], normalized depth h in [0, 1]
-    slope:  vec3f, // lateral profile gradient (dh/du_world, dh/dv_world) + face sign (-1 front, +1 back, 0 vertical wall)
+    slope:  vec3f, // lateral profile slope in tile UV units + face sign (-1 front, +1 back, 0 vertical wall)
     uv:     vec2f, // texture sample UV (pulled 0.5 source texel inward on walls to prevent transparent-black bleed)
 }; // 32 bytes / vertex, indexed with uint32
 ```
 
-In the vertex shader, expand `z = planeZ + posH.z * T` and compute the exact world-space normal from `slope` scaled by `T` (for `faceSign == 0`, `N = normalize(vec3(slope.xy, 0))`; otherwise `N = normalize(vec3(-slope.x * T, -slope.y * T, faceSign))`). Dragging **Thickness** or **Depth scale** updates a single uniform at full frame rate with **zero mesh rebuilds**.
+In the vertex shader, expand `z = planeZ + posH.z * T` and compute the exact world-space normal from `slope` scaled by `T / period` (for `faceSign == 0`, `N = normalize(vec3(slope.xy, 0))`; otherwise `N = normalize(vec3(-slope.x * T / period, -slope.y * T / period, faceSign))`). For the front shell, store `-grad(h_front)` in `slope.xy`; for the back shell, store `grad(h_back)` (the same lateral slope). At a rounded contour, store a horizontal outward unit normal with `faceSign = 0`. Dragging **Thickness** or **Depth scale** updates a single uniform at full frame rate with **zero mesh rebuilds**.
 
 Note on `rounded` bevel smoothness: when `edge === 'rounded'` and `roughness < 0.4`, the fragment shader optionally evaluates the analytic bullnose normal from the layer's `r16float` SDF gradient inside the band `0 < s < B`, avoiding polygonal specular banding without raising grid density.
 
 ### 5. Cache lifecycle and adversarial triangle budget
 
-- Cache `{ key, vertices, indices, triCount, vtxCount, downgraded }` on `layer.mesh3d`.
+- Cache `{ key, vertices, indices, triCount, vtxCount, meshRes, originOffset, downgraded, sheet }` on `layer.mesh3d`.
 - Cache invalidation key: `(pix ref, edge, edgeWidth, layer.scale, meshRes)`. Note that `ox`, `oy`, `angle`, `speed`, `opacity`, `thickness`, `depthScale`, PBR shading params, lights, and camera transforms never rebuild the mesh.
 - Clear `layer.mesh3d = null` in every `layer.pix` writer (`regen`, `commitPix`, `prepareSceneLayer`, `prepareImageTextures`).
 - Coalesce rapid `Bevel` or `Scale` slider drags to at most one rebuild per animation frame.
@@ -216,10 +218,10 @@ Canvas controls when `app.mode === 'scene3d'`:
 
 - **Camera math (`tests/camera3d.test.js`):** finite orthonormal view basis, `det(R) = +1`, exact WebGPU `z ∈ [0, 1]` mapping at `near` and `far`, center ray passes through `target`, pitch clamp prevents pole flip, frustum tile range always contains projected target and stays capped at `MAX_TILE_INSTANCES`, zero allocations inside update/matrix calls.
 - **Mesh topology (`tests/mesh-extrude.test.js`):**
-  - Closed manifold test on disk, hole, square-window, thin-strut (`width < edgeWidth`), and seam-crossing fixtures: every directed half-edge has an opposite twin (0 open boundary edges, 0 non-manifold edges, 0 degenerate NaN vertices).
+  - Closed manifold test on disk, hole, square-window, thin-strut (`width < edgeWidth`), and seam-crossing fixtures: every directed half-edge has an opposite twin (0 open boundary edges after welding attributes and opposite periodic tile seams, 0 non-manifold edges, 0 degenerate NaN vertices).
   - Unit normals (`| |N| - 1 | < 1e-4`), outward orientation verified by signed volume `> 0` for islands and inward-facing normals inside holes.
   - Periodic seam test: vertex coordinates and normals along `u = 0` match `u = 1` (and `v = 0` matches `v = 1`) within `1e-6`.
-  - Interior merging test: solid full tile at `256²` merges flat caps below 256 triangles (vs 131,072 unmerged).
+  - Interior merging test: solid full tile at `256²` merges flat caps to 4 triangles (and at most 256 for uniform 32-cell blocks, vs 262,144 unmerged front + back).
   - Adversarial `1px` rain tile respects `MAX_LAYER_TRIS` without throwing or stalling.
   - `thickness` and `depthScale` changes leave `layer.mesh3d` cached (no rebuild).
 - **WebGPU lifecycle (`tests/webgpu-3d.test.js`):** layout byte-size assertion on 3D uniform struct, lazy upload once per mesh key, old `GPUBuffer` destroyed on rebuild/layer removal/device loss, depth/MSAA targets rebuilt cleanly on resize, CPU renderer exposes `has3D: false`.

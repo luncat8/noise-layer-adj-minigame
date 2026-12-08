@@ -278,7 +278,7 @@ function prepareSceneLayer(data, seenIds, textures) {
 		oy: (((sceneNumber(data.oy, -period * 4, period * 4) % period) + period) % period),
 		ex: 1, ey: 1, coh: 0, phase: 0,
 		material,
-		pix: decoded.pix, sdf: null, painted: decoded.painted, dirty: true,
+		pix: decoded.pix, sdf: null, mesh3d: null, painted: decoded.painted, dirty: true,
 		lightAnchor: lightAnchorFor(decoded.pix, TILE, anchor)
 	};
 }
@@ -440,7 +440,7 @@ function prepareImageTextures(world, pixels) {
 	return {
 		...world, solve: null, lock: 0,
 		layers: world.layers.map(layer => ({
-			...layer, pix: new Uint8ClampedArray(pixels), sdf: null, painted: true, dirty: true
+			...layer, pix: new Uint8ClampedArray(pixels), sdf: null, mesh3d: null, painted: true, dirty: true
 		}))
 	};
 }

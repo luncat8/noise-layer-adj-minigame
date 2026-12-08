@@ -6,3 +6,17 @@ changed: `tests/camera3d.test.js` — coverage: right-handed orthonormal basis, 
 validation: syntax checks pass; targeted camera tests 5/5 pass; final handoff suite 180/180 pass.
 decisions: camera matrix/ray/frustum updates mutate preallocated buffers; capture/validation may allocate. Frustum/slab intersections include all 12 frustum edges, not only screen-corner ray hits.
 next: Stage 2 standalone periodic mesh extraction, then Stage 3 GPU integration (no new page scripts until the renderer consumes them).
+
+## Stage 2: periodic extrusion foundations
+plan id: geometry.2
+changed: `mesh-extrude.js` — feature: area alpha filter, sub-pixel seeded periodic EDT, asymptotic Marching Squares, merged caps with stitched borders, symmetric normalized flat/chamfer/rounded shells, crease normals, capped downgrade/sheet fallback and lazy cache.
+changed: `surface-geometry.js` — shared ownership: export existing squared-distance line transform for reuse; no math change.
+changed: `world.js`, `ui/panel.js`, `scene.js` — fix: clear mesh cache on regeneration, in-place paint and scene/image preparation.
+changed: `tests/mesh-extrude.test.js`, `tests/scene.test.js` — topology/profile/UV/seam/alias/saddle/budget/cache and classic-script lifecycle coverage.
+changed: `geometry.2-plan.md`, `AGENTS.md`, `findings-pitfalls-skills.md` — clarify sample-center origin, UV-slope units, periodic topology, alpha tie bias and implemented owners.
+changed: `experiments/mesh-extrude-bench.cjs`, `.jsonl` — reproducible rounded-disk extraction benchmark and decision evidence.
+validation: syntax/diff checks pass; full suite 180/180 pass; final boundary-fan change and classic-script assertion pass in targeted mesh tests (14/14).
+validation: warm median build at 128/256/512 = 38.736/49.430/167.834 ms; triangles = 5336/15444/47520; 256 mesh = 452976 bytes; full opaque tile = 4 triangles.
+decisions: retain medium=256; sandbox measurement exceeds the 35 ms target, so extraction performance acceptance remains open before live slider rebuilding. No page boot, renderer or schema-version changes.
+pitfalls: shader must apply `originOffset` to mesh positions and scale UV slopes by `T / period`; periodic seam cuts are welded only across neighboring instances. See findings for float32 alpha ties.
+next: Stage 3 WebGPU mesh buffers/depth/MSAA/instancing/PBR and lifecycle tests; profile extraction before interactive integration, then Stage 4 shadows/sprites.

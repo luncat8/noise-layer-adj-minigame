@@ -201,6 +201,7 @@ test('custom image textures preserve preset settings, share storage and restore 
 	const w = world.newScene();
 	world.addLayer(w); world.addLayer(w);
 	const pixels = new Uint8ClampedArray(require('node:crypto').randomBytes(noise.TILE * noise.TILE * 4));
+	w.layers[0].mesh3d = { stale: true };
 	const imported = scene.prepareImageTextures(w, pixels);
 	assert.equal(imported.name, w.name);
 	assert.equal(imported.bg, w.bg);
@@ -212,6 +213,7 @@ test('custom image textures preserve preset settings, share storage and restore 
 			assert.equal(layer[key], w.layers[i][key], key);
 		}
 		assert.ok(layer.painted && layer.dirty);
+		assert.equal(layer.mesh3d, null);
 		assert.notEqual(layer.pix, pixels);
 		assert.notEqual(layer.pix, w.layers[i].pix);
 	}
@@ -221,7 +223,10 @@ test('custom image textures preserve preset settings, share storage and restore 
 	const bytes = png.embedPNGScene(tinyPng(), captured);
 	assert.ok(bytes.length < png.PNG_LIMIT);
 	const prepared = scene.prepareWorldScene(png.extractPNGScene(bytes));
-	for (const layer of prepared.layers) assert.deepEqual(layer.pix, pixels);
+	for (const layer of prepared.layers) {
+		assert.deepEqual(layer.pix, pixels);
+		assert.equal(layer.mesh3d, null);
+	}
 	prepared.layers[0].pix[0] ^= 255;
 	assert.equal(prepared.layers[1].pix[0], pixels[0]);
 	assert.equal(scene.captureWorldScene(prepared).textures.length, 2);
