@@ -397,7 +397,7 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 	if (f.bounce.y <= 0.0) { return vec3f(0.0); }
 	let dims = vec2f(textureDimensions(bounce));
 	let uv = clamp(P.xy * f.view.x / (BOUNCE_STEP * dims), vec2f(0.5) / dims, vec2f(1.0) - vec2f(0.5) / dims);
-	let bounceSample = textureSampleLevel(bounce, samp, uv, own, 0);
+	let bounceSample = textureSampleLevel(bounce, samp, uv, own, 0.0);
 	if (bounceSample.a <= 0.0) { return vec3f(0.0); }
 	let incoming = bounceSample.rgb;
 	return min(albedo / PI * incoming * f.bounce.y, directDiffuse);

@@ -132,8 +132,8 @@ struct MatchU { lx: f32, ly: f32, ux: f32, uy: f32, period: f32, pad0: f32, pad1
 @group(0) @binding(2) var samp: sampler;
 @group(0) @binding(3) var<uniform> u: MatchU;
 @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
-	let a = textureSampleLevel(lower, samp, (p.xy - vec2f(u.lx, u.ly)) / u.period, 0).r;
-	let b = textureSampleLevel(upper, samp, (p.xy - vec2f(u.ux, u.uy)) / u.period, 0).r;
+	let a = textureSampleLevel(lower, samp, (p.xy - vec2f(u.lx, u.ly)) / u.period, 0.0).r;
+	let b = textureSampleLevel(upper, samp, (p.xy - vec2f(u.ux, u.uy)) / u.period, 0.0).r;
 	return vec4f(decode(vec3f((a + b) * 0.5)), 1);
 }
 `,
@@ -334,10 +334,18 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		sdfArrayView = sdfArray.createView({ dimension: '2d-array' });
 		sdfSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
-		wgpu3dPass = await scoped(() => createWgpu3dPass({
-			device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler, sdfArrayView, sdfSampler,
-			slotOf: (l) => layers.get(l)?.slot ?? 0,
-		}));
+		let has3D = false;
+		try {
+			wgpu3dPass = await scoped(() => createWgpu3dPass({
+				device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler, sdfArrayView, sdfSampler,
+				slotOf: (l) => layers.get(l)?.slot ?? 0,
+			}));
+			has3D = Boolean(wgpu3dPass);
+		} catch (error) {
+			// A 3D-only pipeline failure must not drop the whole Surface renderer to CPU.
+			wgpu3dPass = null;
+			if (options.onSetupError) options.onSetupError(error, '3d');
+		}
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
 		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer, size: 32 } }]);
 		const lodOf = (period) => Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
@@ -681,7 +689,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			present(encoder, read * 2 + readE, false);
 		};
 		const render3D = (world, camera, options) => {
-			if (disposed || lost) return;
+			if (disposed || lost || !wgpu3dPass) return;
 			const dpr = resize();
 			for (const [l, entry] of layers) {
 				if (world.layers.includes(l)) continue;
@@ -794,7 +802,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		if (lost) throw Error('Device lost during setup');
 		return {
 			render, render3D, renderMatch, refreshMatch, dispose, snapshot,
-			has3D: true,
+			has3D,
 			wordMask: (size, word) => wordMask(size, word),
 			get presentation() { return extended ? 'hdr' : 'sdr'; },
 			get displayHint() { return Boolean(media?.matches); },
@@ -802,8 +810,9 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			get canSnapshot() { return true; },
 			surfaceStatus: (L) => 'WebGPU · full resolution · ' + surfaceShadowLabel(L) + ' · ' + surfaceBounceLabel(L, bounceAvailable),
 		};
-	} catch (_) {
+	} catch (error) {
 		dispose();
+		if (options.onSetupError) options.onSetupError(error, 'renderer');
 		return null;
 	}
 }
