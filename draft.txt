@@ -160,3 +160,8 @@ think what files we can share, write new plan for this.
 create new mode with real geometry and perspective camera.
 make plan, commit to github, start to implement
 no need CPU render fallback for this
+
+
+i tested Solid mode - it works but has some comb like shadows on top geometry.
+fix if not very complicated 
+previous attempt partially masked issue 31006ed3aa709d437e8899f87b45ee7d01a6f6d1
