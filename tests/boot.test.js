@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-geometry.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'light-presets.js', 'presets.js',
 	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'camera3d.js', 'mesh-extrude.js', 'renderer-wgpu-3d.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/light-dock.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
-	'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
+	'ui/camera-controls.js', 'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
 ];
 
 function ctxStub(counter) {
@@ -401,7 +401,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 
 	// Preset selector lists a dedicated Solid optgroup and every preset option.
 	const optgroups = byId['preset-select'].children.map(n => n.label);
-	assert.deepEqual(optgroups, ['Playground', 'Solid', 'Match']);
+	assert.deepEqual(optgroups, ['Playground', 'Solid', '3D', 'Match']);
 	const optionCount = byId['preset-select'].children.reduce((n, grp) => n + grp.children.length, 0);
 	assert.equal(optionCount, g('BUILTIN_PRESETS.length'));
 
@@ -489,4 +489,47 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => [l.material.thickness, l.material.edge])')), JSON.stringify([[0.6, 'flat'], [0.65, 'flat'], [0.7, 'flat']]));
 	g("app.setMode('match')");
 	assert.equal(byId['btn-solid'].hidden, true);
+});
+
+test('3D mode button sits by Solid, stays disabled without WebGPU, and opens the Camera panel with a 3D renderer', async () => {
+	const { sandbox, byId } = boot();
+	const g = code => vm.runInContext(code, sandbox);
+	// CPU renderer: no 3D, button disabled, entering 3D falls back to Playground.
+	assert.equal(g('app.renderer.has3D'), false);
+	assert.equal(byId['mode-3d'].disabled, true);
+	assert.equal(byId['mode-3d'].title, 'Requires WebGPU');
+	assert.equal(byId['btn-camera'].hidden, true);
+	g("app.setMode('scene3d')");
+	assert.equal(g('app.mode'), 'playground');
+	assert.match(byId['hud-status'].textContent, /WebGPU/);
+	// A 3D preset on CPU loads its layers into Playground.
+	g("loadBuiltinPreset('3d-flat-canyon')");
+	assert.equal(g('app.mode'), 'playground');
+	assert.ok(g('app.world.layers.every(l => l.material.thickness > 0)'));
+
+	// WebGPU renderer: button enabled, mode routes to render3D, Camera panel opens.
+	const gpu = boot({ navigator: { gpu: {} }, setup: (s) => {
+		s.createWgpuRenderer = async () => ({ presentation: 'sdr', has3D: true, render() {}, render3D() {}, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() {}, surfaceStatus: () => '' });
+	} });
+	await new Promise(setImmediate);
+	const gg = code => vm.runInContext(code, gpu.sandbox);
+	const gb = gpu.byId;
+	gg('app.setMode("scene3d")');
+	assert.equal(gg('app.mode'), 'scene3d');
+	assert.equal(gb['mode-3d'].disabled, false);
+	assert.equal(gb['mode-3d'].classList.contains('on'), true);
+	assert.equal(gb['btn-camera'].hidden, false);
+	assert.equal(gb['camera-panel'].hidden, true);
+	gg('app.toggleControls("camera")');
+	assert.equal(gb['camera-panel'].hidden, false);
+	assert.equal(gb['btn-camera'].classList.contains('on'), true);
+	gg('app.toggleControls("camera")');
+	assert.equal(gb['camera-panel'].hidden, true);
+	gg('app.setMode("playground")');
+	assert.equal(gb['btn-camera'].hidden, true);
+	assert.equal(gb['camera-panel'].hidden, true);
+	gg("loadBuiltinPreset('3d-ceramic-lattice')");
+	assert.equal(gg('app.mode'), 'scene3d');
+	assert.equal(gg('app.camera.yaw'), 0.42);
+	assert.equal(gg('app.camera.meshQuality'), 'medium');
 });

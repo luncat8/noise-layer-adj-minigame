@@ -331,7 +331,7 @@ test('scene layer validation bounds materials and rejects malformed values', () 
 	}
 });
 
-test('v6 scenes persist lighting settings, lights and solid materials; v3, v4 and v5 scenes stay compatible', () => {
+test('v7 scenes persist lighting settings, lights and solid materials; v3-v6 scenes stay compatible', () => {
 	const w = world.newScene();
 	w.lighting.mode = 'surface';
 	w.lighting.ambient = 0.3;
@@ -347,7 +347,7 @@ test('v6 scenes persist lighting settings, lights and solid materials; v3, v4 an
 	assert.deepEqual(captured.lights, [{ x: 0.25, y: 0.75, z: 1.5, i: 0.6, color: [1, 0.5, 0.25], radius: 0.5 }]);
 	assert.deepEqual(captured.layers[1].material, w.layers[1].material);
 	const fullCaptured = scene.captureScene({ mode: 'playground', paused: false, world: w, match: matchState(), controls: { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true } });
-	assert.equal(fullCaptured.version, 6);
+	assert.equal(fullCaptured.version, 7);
 	const prepared = scene.prepareScene(fullCaptured);
 	assert.deepEqual(prepared.world.lighting, w.lighting);
 	assert.deepEqual(prepared.world.lights, captured.lights);
@@ -387,7 +387,7 @@ test('v6 scenes persist lighting settings, lights and solid materials; v3, v4 an
 	assert.equal(v5Prepared.world.layers[1].material.edgeWidth, 8);
 
 	// Reject unknown future versions atomically.
-	assert.throws(() => scene.prepareScene({ ...fullCaptured, version: 7 }), /version/);
+	assert.throws(() => scene.prepareScene({ ...fullCaptured, version: 8 }), /version/);
 
 	// Selecting surface mode never rewrites material fields.
 	const before = JSON.stringify(prepared.world.layers[1].material);

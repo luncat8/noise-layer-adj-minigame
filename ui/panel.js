@@ -486,7 +486,7 @@ function syncMaterial() {
 	r.thinNote.hidden = !solid;
 	r.edgeWidth.setDisabled(!solid || edge === "flat");
 	const notes = [];
-	if (edge === "flat") notes.push("Flat is a sharp, shadow-only edge at this top-down view.");
+	if (edge === "flat") notes.push(typeof app !== "undefined" && app.mode === "scene3d" ? "Flat produces sharp vertical extruded walls." : "Flat is a sharp, shadow-only edge at this top-down view.");
 	if (solid && panel.world.lighting?.mode !== "surface") notes.push("Switch Light mode to Surface to shade solid thickness and bevels.");
 	r.edgeNote.textContent = notes.join(" ");
 	r.edgeNote.hidden = !notes.length;

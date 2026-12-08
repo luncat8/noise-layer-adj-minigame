@@ -92,7 +92,7 @@ test('rim scenes isolate background and cursor light and persist their layered m
 	Object.assign(cursorLight, prior);
 });
 
-test('solid presets cover rounded, chamfer, cursor and flat profiles and round-trip through v6', () => {
+test('solid presets cover rounded, chamfer, cursor and flat profiles and round-trip through v7', () => {
 	const ids = ['solid-rounded-ceramic', 'solid-chamfer-slate', 'solid-cursor-relief', 'solid-flat-slabs'];
 	const prior = { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, radius: cursorLight.radius, color: cursorLight.color };
 	for (const id of ids) {

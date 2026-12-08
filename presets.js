@@ -207,6 +207,66 @@ const BUILTIN_PRESETS = [
 		]
 	},
 	{
+		id: '3d-ceramic-lattice', name: '3D · ceramic lattice', mode: 'scene3d', seed: 61907, stack: 'solid', pal: 3, bg: '#080c10', depth: 0,
+		description: 'Glossy rounded ceramic plates in perspective with a warm front key and cool mid-stack light.',
+		camera: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.21], fov: 45, meshQuality: 'medium', fog: 0.35 },
+		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.14, softness: 0.25, quality: 'medium', indirect: 0.2 },
+		lights: [
+			{ x: 0.32, y: 0.34, z: 0, i: 0.85, color: [1, 0.82, 0.62], radius: 0.32 },
+			{ x: 0.74, y: 0.66, z: 1.3, i: 0.75, color: [0.42, 0.82, 1], radius: 0.32 }
+		],
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'cells', amount: 0.56, hsize: 0.72, slope: 2.1, a: '#efe5d4', b: '#c9b89f' }, angle: 0.35, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.24, metallic: 0.08, thickness: 0.42, edge: 'rounded', edgeWidth: 12 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1.1, slope: 1.9, a: '#d27c54', b: '#7b3c27' }, angle: 2.05, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.3, metallic: 0.12, thickness: 0.48, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'dots', amount: 0.4, hsize: 0.72, slope: 2.2, a: '#4a8f96', b: '#183b44' }, angle: -0.95, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.36, metallic: 0.14, thickness: 0.54, edge: 'rounded', edgeWidth: 10 } }
+		]
+	},
+	{
+		id: '3d-chamfer-vault', name: '3D · chamfer vault', mode: 'scene3d', seed: 53129, stack: 'solid', pal: 7, bg: '#06070a', depth: 0,
+		description: 'Sharp chamfered slate and brass windows viewed diagonally into deep light shafts.',
+		camera: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.18], fov: 45, meshQuality: 'medium', fog: 0.35 },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.12, softness: 0.2, quality: 'medium' },
+		lights: [
+			{ x: 0.28, y: 0.38, z: 0, i: 0.9, color: [1, 0.72, 0.42], radius: 0.3 },
+			{ x: 0.72, y: 0.58, z: 1.2, i: 0.7, color: [0.52, 0.76, 1], radius: 0.32 }
+		],
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'squares', amount: 0.55, hsize: 4 / 6, slope: 1.8, a: '#b5bec9', b: '#5c6673' }, angle: 0.18, speed: 6, scale: 0.95, opacity: 1, material: { roughness: 0.32, metallic: 0.35, thickness: 0.38, edge: 'chamfer', edgeWidth: 10 } },
+			{ gen: { holes: 'cells', amount: 0.5, hsize: 0.7, slope: 2, dist: 'ridged', a: '#d8b475', b: '#73572a' }, angle: 1.72, speed: 4, scale: 1.2, opacity: 1, material: { roughness: 0.28, metallic: 0.55, thickness: 0.46, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'squares', amount: 0.42, hsize: 5 / 6, slope: 1.6, a: '#5d6b8a', b: '#232a3d' }, angle: -1.1, speed: 3, scale: 1.45, opacity: 1, material: { roughness: 0.38, metallic: 0.25, thickness: 0.55, edge: 'chamfer', edgeWidth: 8 } }
+		]
+	},
+	{
+		id: '3d-flat-canyon', name: '3D · flat canyon', mode: 'scene3d', seed: 39443, stack: 'solid', pal: 6, bg: '#090706', depth: 0,
+		description: 'Thick flat slabs with true vertical extruded walls, seen from a low oblique angle.',
+		camera: { yaw: 1.05, pitch: 0.92, distance: 1.65, target: [0, 0, 0.27], fov: 45, meshQuality: 'medium', fog: 0.35 },
+		lighting: { mode: 'surface', ambient: 0.09, depthScale: 0.18, softness: 0.2, quality: 'medium' },
+		lights: [
+			{ x: 0.34, y: 0.32, z: 0, i: 0.72, color: [1, 0.84, 0.66], radius: 0.32 },
+			{ x: 0.68, y: 0.62, z: 1.35, i: 0.95, color: [1, 0.54, 0.28], radius: 0.28 }
+		],
+		cursor: { on: false },
+		layers: [
+			{ gen: { holes: 'squares', amount: 0.56, hsize: 5 / 6, slope: 1.9, a: '#e2cba5', b: '#8f724d' }, angle: 0.12, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.55, metallic: 0.05, thickness: 0.6, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1, slope: 1.7, a: '#ad7a52', b: '#543522' }, angle: 2.2, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.6, metallic: 0.05, thickness: 0.65, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'dots', amount: 0.36, hsize: 0.7, slope: 2, a: '#6b5344', b: '#2b1e16' }, angle: -0.9, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.68, metallic: 0, thickness: 0.7, edge: 'flat', edgeWidth: 8 } }
+		]
+	},
+	{
+		id: '3d-gilded-orbit', name: '3D · gilded orbit', mode: 'scene3d', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0,
+		description: 'Metallic gold and copper cutouts with a cursor light gliding between the layers.',
+		camera: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.21], fov: 45, meshQuality: 'medium', fog: 0.35 },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.18, quality: 'medium' },
+		cursor: { on: true, z: 0.15, i: 1.15, radius: 0.26, color: [1, 0.88, 0.66] },
+		layers: [
+			{ gen: { holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.42, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.48, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.55, edge: 'rounded', edgeWidth: 10 } }
+		]
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -346,6 +406,7 @@ function buildPresetScene(id, current, maskFn) {
 		return scene;
 	}
 	scene.world = buildPresetWorld(recipe);
+	if (recipe.camera) scene.camera = { ...recipe.camera, target: recipe.camera.target.slice() };
 	return scene;
 }
 
@@ -364,7 +425,11 @@ function loadBuiltinPreset(id) {
 	const recipe = BUILTIN_PRESETS.find(p => p.id === id);
 	if (!recipe) throw Error('Unknown built-in preset.');
 	const scene = buildPresetScene(id);
-	if (recipe.mode === 'playground') {
+	if (recipe.mode === 'scene3d' && !(app.renderer && app.renderer.has3D)) {
+		scene.mode = 'playground';
+		delete scene.camera;
+	}
+	if (recipe.mode !== 'match') {
 		applyPresetCursor(recipe);
 		applySceneLightPreset(scene.world, recipe.cursor ? recipe.cursor.on : cursorLight.on);
 	}
@@ -378,6 +443,7 @@ function initPresets(select, onStatus) {
 	const groups = [
 		{ label: 'Playground', match: (r) => r.mode === 'playground' && r.stack !== 'solid' },
 		{ label: 'Solid', match: (r) => r.mode === 'playground' && r.stack === 'solid' },
+		{ label: '3D', match: (r) => r.mode === 'scene3d' },
 		{ label: 'Match', match: (r) => r.mode === 'match' }
 	];
 	for (const spec of groups) {
@@ -397,7 +463,7 @@ function initPresets(select, onStatus) {
 		const id = select.value;
 		if (!id) return;
 		const recipe = BUILTIN_PRESETS.find(p => p.id === id);
-		if (recipe && recipe.mode === 'playground') {
+		if (recipe && recipe.mode !== 'match') {
 			app.runBusy('Loading ' + recipe.name + '…', () => {
 				try {
 					loadBuiltinPreset(id);

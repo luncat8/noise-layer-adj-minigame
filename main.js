@@ -20,6 +20,8 @@ function rendererFallback(renderer) {
 	const cpu = createRenderer(canvas);
 	app.replaceRenderer(cpu);
 	rendererLabel(cpu);
+	if (app.mode === "scene3d") app.setMode("playground");
+	app.syncUi();
 	app.setStatus("WebGPU device lost; switched to CPU.", true);
 }
 
@@ -40,27 +42,83 @@ function wireAndStart(renderer, fallback) {
 		app.runBusy("Building solids…", () => app.toggleSolid(true));
 	});
 	$("mode-play").addEventListener("click", () => app.setMode("playground"));
+	$("mode-3d").addEventListener("click", () => app.setMode("scene3d"));
 	$("mode-match").addEventListener("click", () => app.setMode("match"));
+	$("btn-camera").addEventListener("click", () => app.toggleControls("camera"));
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));
 	$("hud-show").addEventListener("click", () => app.toggleUi(true));
 
 	const canv = $("canv");
-	canv.addEventListener("click", (e) => {
-		if (app.mode !== "playground") return;
+	const drag = { down: false, button: 0, x: 0, y: 0, travel: 0, pointers: new Map() };
+	const norm = (e) => {
 		const r = canv.getBoundingClientRect();
-		if (!r.width || !r.height) return;
-		app.lightSpawnAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+		if (!r.width || !r.height) return null;
+		return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+	};
+	canv.addEventListener("pointerdown", (e) => {
+		if (app.mode !== "scene3d") return;
+		drag.pointers.set(e.pointerId, [e.clientX, e.clientY]);
+		if (drag.pointers.size === 1) {
+			drag.down = true; drag.button = e.button; drag.x = e.clientX; drag.y = e.clientY; drag.travel = 0;
+			canv.setPointerCapture(e.pointerId);
+		}
 	});
 	canv.addEventListener("pointermove", (e) => {
-		const r = canv.getBoundingClientRect();
-		if (!r.width || !r.height) return;
-		cursorLight.x = (e.clientX - r.left) / r.width;
-		cursorLight.y = (e.clientY - r.top) / r.height;
+		const p = norm(e);
+		if (!p) return;
+		if (app.mode === "scene3d") {
+			app.cameraPointer(p[0], p[1]);
+			if (!drag.down || !drag.pointers.has(e.pointerId)) return;
+			drag.pointers.set(e.pointerId, [e.clientX, e.clientY]);
+			if (drag.pointers.size === 2) {
+				const pts = [...drag.pointers.values()];
+				const mid = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+				const dist = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
+				if (drag.pinch) app.cameraDolly(drag.pinch / Math.max(1, dist));
+				drag.pinch = dist; drag.x = mid[0]; drag.y = mid[1];
+				return;
+			}
+			const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+			drag.travel += Math.abs(dx) + Math.abs(dy);
+			drag.x = e.clientX; drag.y = e.clientY;
+			if (drag.button === 2 || drag.button === 1 || e.shiftKey) app.cameraPan(dx, dy);
+			else app.cameraOrbit(dx, dy);
+			return;
+		}
+		if (app.mode !== "playground") return;
+		cursorLight.x = p[0];
+		cursorLight.y = p[1];
+	});
+	const endDrag = (e) => {
+		if (app.mode !== "scene3d") return;
+		const wasSingle = drag.pointers.size === 1 && drag.pointers.has(e.pointerId);
+		drag.pointers.delete(e.pointerId);
+		if (drag.pointers.size < 2) drag.pinch = 0;
+		if (!wasSingle) { drag.down = drag.pointers.size > 0; return; }
+		drag.down = false;
+		if (drag.travel < 4 && drag.button === 0 && !e.shiftKey) {
+			const p = norm(e);
+			if (p) app.cameraSpawn(p[0], p[1]);
+		}
+	};
+	canv.addEventListener("pointerup", endDrag);
+	canv.addEventListener("pointercancel", endDrag);
+	canv.addEventListener("contextmenu", (e) => { if (app.mode === "scene3d" && drag.down) e.preventDefault(); });
+	canv.addEventListener("click", (e) => {
+		if (app.mode !== "playground") return;
+		const p = norm(e);
+		if (!p) return;
+		app.lightSpawnAt(p[0], p[1]);
 	});
 	canv.addEventListener("wheel", (e) => {
 		e.preventDefault();
-		if (app.mode !== "playground") return;
 		const unit = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 16 : 100;
+		if (app.mode === "scene3d") {
+			if (e.altKey) app.lightWheel(e.deltaY / unit, e.shiftKey);
+			else app.cameraDolly(Math.exp(e.deltaY / unit * 0.14));
+			return;
+		}
+		if (app.mode !== "playground") return;
 		app.lightWheel(e.deltaY / unit, e.shiftKey);
 	}, { passive: false });
 
@@ -68,6 +126,7 @@ function wireAndStart(renderer, fallback) {
 		const t = e.target;
 		if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
 		if (e.key === "h" || e.key === "H") app.toggleUi();
+		else if ((e.key === "r" || e.key === "R") && app.mode === "scene3d") app.cameraReset();
 		else if (e.key === " " && (!t || t === document.body || t.id === "canv")) {
 			e.preventDefault();
 			app.togglePause();
@@ -79,6 +138,7 @@ function wireAndStart(renderer, fallback) {
 		close: () => app.toggleEditor(false),
 	});
 	initSceneControls({ scene: $("scene-panel"), light: $("light-panel") }, () => app.toggleControls(app.controls), (L) => app.renderer.surfaceStatus(L));
+	initCameraControls($("camera-panel"), () => app.toggleControls(app.controls));
 	initLightDock($("light-dock"));
 	initCompass($("compass-box"), {
 		select: (i) => app.selectLayer(i),

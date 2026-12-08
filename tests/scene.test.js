@@ -15,6 +15,7 @@ const png = require('../png.js');
 Object.assign(globalThis, png);
 const scene = require('../scene.js');
 Object.assign(globalThis, scene);
+Object.assign(globalThis, require('../camera3d.js'));
 const presets = require('../presets.js');
 
 function pngChunk(type, data = Buffer.alloc(0)) {
@@ -70,7 +71,7 @@ test('v3 scene round-trips unedited and painted 1024px layers losslessly inside 
 	const m = makeMatchState(256, 'speed');
 	const controls = { dial: 'polar', assist: 'distance', fine: true, autoPrecision: true, adaptiveTime: false };
 	const captured = scene.captureScene({ mode: 'playground', paused: true, world: w, match: m, controls });
-	assert.equal(captured.version, 6);
+	assert.equal(captured.version, 7);
 	assert.equal(captured.world.layers[0].paint, null);
 	assert.equal(typeof captured.world.layers[1].paint, 'number');
 	assert.equal(typeof captured.world.layers[2].paint, 'number');
@@ -233,4 +234,27 @@ test('custom image textures preserve preset settings, share storage and restore 
 	assert.throws(() => scene.prepareImageTextures(w, new Uint8ClampedArray(4)), /pixels/);
 	assert.throws(() => scene.prepareWorldScene({ ...captured, textures: [] }), /integer/);
 	assert.throws(() => scene.prepareWorldScene({ ...captured, textures: [null] }), /texture table/);
+});
+
+test('v7 scene3d round-trips the camera, v6 scenes default it, and malformed cameras fail atomically', () => {
+	const w = world.newScene();
+	const m = makeMatchState(128, 'direction');
+	const controls = { dial: 'follow', assist: 'radar', fine: false, autoPrecision: false, adaptiveTime: true };
+	const camera = { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.3], fov: 45, meshQuality: 'medium', fog: 0.35 };
+	const captured = scene.captureScene({ mode: 'scene3d', paused: false, world: w, match: m, controls, camera });
+	assert.equal(captured.version, 7);
+	assert.deepEqual(captured.camera, camera);
+	const prepared = scene.prepareScene(captured);
+	assert.equal(prepared.mode, 'scene3d');
+	assert.deepEqual(prepared.camera, camera);
+
+	const legacy = { ...captured, version: 6 };
+	delete legacy.camera;
+	const migrated = scene.prepareScene(legacy);
+	assert.equal(migrated.mode, 'scene3d');
+	assert.deepEqual(migrated.camera, { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, w.layers.length * 0.5 * (w.lighting.depthScale ?? 0.2)], fov: 45, meshQuality: 'medium', fog: 0.35 });
+
+	assert.throws(() => scene.prepareScene({ ...captured, camera: { ...camera, fov: 200 } }), /Invalid camera/);
+	assert.throws(() => scene.prepareScene({ ...captured, camera: { ...camera, meshQuality: 'ultra' } }), /Invalid camera/);
+	assert.throws(() => scene.prepareScene({ ...captured, camera: { ...camera, target: [0, 0] } }), /Invalid camera/);
 });

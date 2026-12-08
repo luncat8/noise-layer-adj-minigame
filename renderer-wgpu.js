@@ -332,8 +332,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+		sdfArrayView = sdfArray.createView({ dimension: '2d-array' });
+		sdfSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		wgpu3dPass = await scoped(() => createWgpu3dPass({
-			device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler,
+			device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler, sdfArrayView, sdfSampler,
 			slotOf: (l) => layers.get(l)?.slot ?? 0,
 		}));
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
@@ -373,8 +375,6 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			attachment.clearValue[2] = b;
 			encoder.beginRenderPass(passDescriptor).end();
 		};
-		sdfArrayView = sdfArray.createView({ dimension: '2d-array' });
-		sdfSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		surfacePass = await scoped(() => createWgpuSurfacePass({
 			device, makeGroup, surfaceBuffer, draw,
 			layerArrayView: layerArray.createView({ dimension: '2d-array' }),
@@ -690,6 +690,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			}
 			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
 			updateBackground(world.bg);
+			syncSdf(world);
 			const encoder = device.createCommandEncoder();
 			clearEmission(encoder);
 			render3dOptions.width = width;

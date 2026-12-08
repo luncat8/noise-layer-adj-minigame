@@ -14,11 +14,14 @@ const app = {
 	lastTime: 0,
 	compassClock: 0,
 	statusTimer: 0,
+	camera: null,
+	cameraOptions: { msaa: false, wireframe: false },
 };
 
 const selLayer = () => Math.min(app.sel, app.world.layers.length - 1);
 const solidLayerMemory = new WeakMap();
 const solidWorldMemory = new WeakMap();
+const scene3dWorldMemory = new WeakMap();
 const DEFAULT_SOLID_THICKNESS = 0.45;
 
 function isWorldSolid(world) {
@@ -69,6 +72,7 @@ app.newScene = function () {
 	applyKeptLightSettings(app.world);
 	app.sel = 0;
 	resetLightOff();
+	if (app.camera) app.camera.target[2] = app.world.layers.length * 0.5 * (app.world.lighting.depthScale ?? 0.2);
 	$("preset-select").value = "";
 	updateCompass(app.world, 0);
 	if (app.edit && app.ui && app.mode === "playground") openPanel(app.world, 0);
@@ -119,7 +123,7 @@ app.syncSolidButton = function () {
 
 app.toggleSolid = function (force) {
 	const w = app.world;
-	if (!w || app.mode !== "playground") return false;
+	if (!w || app.mode === "match") return false;
 	const visible = w.layers.filter((l) => l.visible);
 	const enable = force === undefined ? !isWorldSolid(w) : Boolean(force);
 	if (enable) {
@@ -199,16 +203,113 @@ app.toggleUi = function (force) {
 	app.syncUi();
 };
 
+app.ensureCamera = function () {
+	if (!app.camera) app.camera = createCamera3d(app.world);
+	return app.camera;
+};
+
+app.restoreCamera = function (saved) {
+	if (!saved) return;
+	const cam = app.ensureCamera();
+	cam.yaw = saved.yaw; cam.pitch = saved.pitch; cam.distance = saved.distance;
+	cam.target = saved.target.slice(); cam.fov = saved.fov;
+	cam.meshQuality = saved.meshQuality; cam.fog = saved.fog;
+	updateCamera3d(cam, 1);
+};
+
+app.enterScene3d = function () {
+	const w = app.world;
+	app.ensureCamera();
+	const hadSurface = w.lighting.mode === "surface";
+	const dark = !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
+	if (!hadSurface || dark) {
+		scene3dWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
+		w.lighting.mode = "surface";
+		if (dark) {
+			w.lighting.ambient = 0.14;
+			w.lighting.depthScale = 0.2;
+			spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
+		}
+		rememberKeptLightSettings(w);
+	}
+	resetLightOff();
+	if (!isWorldSolid(w)) app.setStatus("3D planes are thin — turn on Solid or raise Thickness to extrude.", false);
+};
+
+app.leaveScene3d = function () {
+	const w = app.world;
+	const prev = scene3dWorldMemory.get(w);
+	if (prev && lightPresetState.selected === "scene" && !lightKeepState.enabled) {
+		w.lighting = prepareLighting(prev.lighting);
+		w.lights = prepareLights(prev.lights);
+		cursorLight.on = prev.cursorOn;
+		scene3dWorldMemory.delete(w);
+	}
+	resetLightOff();
+};
+
 app.setMode = function (mode) {
+	if (mode === "scene3d" && !(app.renderer && app.renderer.has3D)) {
+		mode = "playground";
+		app.setStatus("3D requires WebGPU.", true);
+	}
+	if (app.mode === "scene3d" && mode !== "scene3d") app.leaveScene3d();
 	app.mode = mode;
 	document.body.dataset.mode = mode;
 	if (mode === "match" && !matchScene.generated) app.matchGenerate();
+	if (mode === "scene3d") app.enterScene3d();
 	app.syncUi();
-	if (mode === "playground" && app.edit && app.ui) openPanel(app.world, selLayer());
+	if ((mode === "playground" || mode === "scene3d") && app.edit && app.ui) openPanel(app.world, selLayer());
+};
+
+app.cameraOrbit = function (dx, dy) {
+	const cam = app.ensureCamera();
+	cam.yaw += dx * 0.008;
+	cam.pitch += dy * 0.008;
+	cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch));
+	app.renderNow();
+};
+
+app.cameraPan = function (dx, dy) {
+	const cam = app.ensureCamera();
+	const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+	const sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
+	const k = cam.distance * 0.0016;
+	cam.target[0] += (-cy * dx + sp * sy * dy) * k;
+	cam.target[1] += (-cp * dy) * k;
+	cam.target[2] += (-sy * dx - sp * cy * dy) * k;
+	app.renderNow();
+};
+
+app.cameraDolly = function (factor) {
+	const cam = app.ensureCamera();
+	cam.distance = Math.max(0.25, Math.min(18, cam.distance * factor));
+	app.renderNow();
+};
+
+app.cameraReset = function () {
+	camera3dPreset(app.ensureCamera(), "hero");
+	app.renderNow();
+};
+
+app.cameraPointer = function (u, v) {
+	const cam = app.ensureCamera();
+	const ray = camera3dRay(cam, u, v);
+	const hit = { x: 0, y: 0, z: 0 };
+	if (!camera3dPlaneHit(ray, cursorLight.z * (app.world.lighting.depthScale ?? 0.2), hit)) return false;
+	const minDim = Math.min(window.innerWidth || 800, window.innerHeight || 400);
+	cursorLight.x = (hit.x * minDim + (window.innerWidth || 800) * 0.5) / (window.innerWidth || 800);
+	cursorLight.y = (hit.y * minDim + (window.innerHeight || 400) * 0.5) / (window.innerHeight || 400);
+	return true;
+};
+
+app.cameraSpawn = function (u, v) {
+	if (app.cameraPointer(u, v)) app.lightSpawnAt(cursorLight.x, cursorLight.y);
 };
 
 app.syncUi = function () {
 	const match = app.mode === "match";
+	const scene3d = app.mode === "scene3d";
 	document.body.dataset.ui = app.ui ? "shown" : "hidden";
 	$("hud").hidden = !app.ui;
 	$("hud-show").hidden = app.ui;
@@ -223,20 +324,33 @@ app.syncUi = function () {
 		button.classList.toggle("on", active);
 		button.setAttribute("aria-expanded", String(app.ui && !match && active));
 	}
+	const cameraButton = $("btn-camera");
+	if (cameraButton) {
+		cameraButton.hidden = !app.ui || !scene3d;
+		cameraButton.classList.toggle("on", app.controls === "camera");
+		cameraButton.setAttribute("aria-expanded", String(app.ui && scene3d && app.controls === "camera"));
+	}
 	const quickLight = $("btn-quick-light");
 	quickLight.hidden = match;
 	quickLight.classList.toggle("on", lightDockState.open);
 	quickLight.setAttribute("aria-expanded", String(app.ui && !match && lightDockState.open));
 	syncLightDock(app.world, app.ui && !match);
 	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
+	if (typeof syncCameraControls === "function") syncCameraControls(app.world, app.ui && scene3d ? app.controls : null);
 	app.syncSolidButton();
 	$("light-preset-select").hidden = match;
 	$("btn-realign").hidden = !match;
 	$("btn-new").textContent = match ? "Generate" : "New scene";
 	$("btn-new").title = match ? "New word, seed and hidden target" : "Generate a new scene";
-	$("mode-play").classList.toggle("on", !match);
+	$("mode-play").classList.toggle("on", app.mode === "playground");
 	$("mode-match").classList.toggle("on", match);
-	$("scene-name").textContent = match ? "· match" : (app.world ? "· " + app.world.name : "");
+	const mode3d = $("mode-3d");
+	if (mode3d) {
+		mode3d.classList.toggle("on", scene3d);
+		mode3d.disabled = !(app.renderer && app.renderer.has3D);
+		mode3d.title = mode3d.disabled ? "Requires WebGPU" : "Perspective 3D view of extruded layers";
+	}
+	$("scene-name").textContent = match ? "· match" : scene3d ? "· 3d" : (app.world ? "· " + app.world.name : "");
 	if (!app.ui || match) closePanel();
 };
 
@@ -280,7 +394,8 @@ app.matchRealign = function () {
 
 app.renderNow = function () {
 	if (!app.renderer) return;
-	if (app.mode === "playground") app.renderer.render(app.world);
+	if (app.mode === "scene3d" && app.renderer.has3D) app.renderer.render3D(app.world, app.ensureCamera(), app.cameraOptions);
+	else if (app.mode === "playground") app.renderer.render(app.world);
 	else app.renderer.renderMatch(matchScene);
 };
 
@@ -296,6 +411,7 @@ app.applyPreparedScene = function (prepared) {
 	if (app.renderer) app.renderer.refreshMatch();
 	app.syncPause();
 	updateCompass(app.world, 0);
+	if (prepared.camera) app.restoreCamera(prepared.camera);
 	app.setMode(prepared.mode);
 };
 
@@ -332,7 +448,18 @@ app.startLoop = function (renderer) {
 	const frame = (now) => {
 		const dt = Math.min(0.1, Math.max(0, (now - app.lastTime) / 1000));
 		app.lastTime = now;
-		if (app.mode === "playground") {
+		if (app.mode === "scene3d") {
+			if (!app.paused) step(app.world, dt);
+			const canv = $("canv");
+			const rect = canv && typeof canv.getBoundingClientRect === "function" ? canv.getBoundingClientRect() : null;
+			const aspect = rect && rect.height ? rect.width / rect.height : 1;
+			updateCamera3d(app.ensureCamera(), aspect, dt);
+			app.renderer.render3D(app.world, app.camera, app.cameraOptions);
+			if (app.ui && now - app.compassClock > 66) {
+				app.compassClock = now;
+				updateCompass(app.world, selLayer());
+			}
+		} else if (app.mode === "playground") {
 			if (!app.paused) step(app.world, dt);
 			app.renderer.render(app.world);
 			if (app.ui && now - app.compassClock > 66) {

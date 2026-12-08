@@ -31,3 +31,35 @@ validation: `node --check` on touched JavaScript; `node --test tests/*.test.js` 
 decisions: 4× pipeline/targets are optional and fall back to single-sample; pass uniforms, tile offsets and descriptors are reused in the frame loop. Layer alpha stays premultiplied through the target blend.
 coverage: mocked WebGPU only; Playwright/Chromium was not installed, so no browser adapter verification. Stage 4 owns real-browser pixel checks; hardware timing/display checks remain open.
 next: Stage 4 periodic SDF slab shadows and depth-tested point-light sprites, then Stage 5 app mode/camera controls.
+
+## Stage 4: periodic slab shadows and light sprites
+plan id: geometry.2
+changed: `renderer-wgpu-3d.js` — feature: periodic `r16float` SDF slab shadow march with symmetric front/back bevel intervals, thin-sheet alpha casters, 5-tap finite-source soft shadows, depth-tested additive point-light billboards.
+changed: `renderer-wgpu.js` — integration: pass shared SDF array/sampler to the 3D pass and `syncSdf` before every 3D frame.
+changed: `tests/webgpu-3d.test.js` — coverage: shadow/sprite WGSL contracts, sprite pipeline depth state, one sprite draw per light after mesh draws.
+validation: `node --check` on touched files; targeted WebGPU 3D tests 4/4 pass; full suite 187/187 pass after the v7 version fix.
+decisions: casters ride in the frame uniform (6 slabs × 12 floats) so one fragment marches every layer; sprites reuse the frame lights with camera right/up packed per frame.
+coverage: mocked WebGPU only; no browser adapter pixel checks in this sandbox.
+next: Stage 5 HUD switch and camera controls, then Stage 6 scene v7 and presets.
+
+## Stage 5: HUD switch, canvas controls and Camera panel
+plan id: geometry.2
+changed: `index.html` — feature: `#mode-3d` in the Playground | 3D | Match selector, `#btn-camera` beside Solid, `#camera-panel` aside, `ui/camera-controls.js` script.
+changed: `ui/camera-controls.js` — feature: Hero/Top/Side/Back views, FOV, Fog, Detail, 4× MSAA, Wireframe and the orbit/pan/zoom hint.
+changed: `app.js` — feature: `scene3d` mode routing, camera state, unlit-emission default lighting snapshot/restore, orbit/pan/dolly/reset helpers, `render3D` frame loop with camera damping.
+changed: `main.js` — feature: mode/camera wiring, orbit/pan/dolly/touch/`R`/click-spawn canvas routing, device-loss drop to Playground with `#mode-3d` disabled.
+changed: `ui/panel.js` — fix: Flat edge note reads as extruded walls in 3D.
+changed: `tests/boot.test.js` — coverage: disabled 3D button on CPU, fallback to Playground, Camera panel lifecycle, 3D preset camera restore.
+validation: `node --check` on touched files; boot tests 10/10 pass; full suite 187/187 pass.
+decisions: Solid stays live in 3D (thickness drives the mesh); camera orbit stays active while drift is paused.
+next: Stage 6 scene v7 persistence, 3D presets and hardware evidence.
+
+## Stage 6: scene v7, 3D presets and evidence
+plan id: geometry.2
+changed: `scene.js` — feature: `SCENE_VERSION` 7, `mode: 'scene3d'`, validated optional `camera` block with v3–v6 default migration.
+changed: `presets.js` — feature: 4 `scene3d` presets (ceramic lattice, chamfer vault, flat canyon, gilded orbit) under a `3D` optgroup; CPU loads them into Playground.
+changed: `tests/scene.test.js`, `tests/surface-lighting.test.js`, `tests/light-presets.test.js` — coverage: v7 camera round-trip, malformed camera rejection, v3–v6 compatibility, version assertions.
+validation: `node --test tests/*.test.js` 187/187 pass.
+decisions: camera block is captured only when a camera exists; older files default via `defaultCamera(world)`.
+coverage: no real-adapter benchmark or DPR/HDR manual pass in this sandbox; `surface-smoke.js` 3D fixture remains open.
+next: real-hardware pass (orbit/pan/touch, DPR 1/2, HDR, save/reopen v7 PNG) and the `surface-smoke.js` 3D benchmark fixture.

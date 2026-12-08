@@ -1,7 +1,7 @@
-// owns: versioned v6 scene schema (accepts v3-v5), lossless tile paint codec, validation and atomic preparation
+// owns: versioned v7 scene schema (accepts v3-v6), lossless tile paint codec, validation and atomic preparation
 // edit for: serialized scene fields, bounds checks, tile encoding
 const SCENE_FORMAT = 'noise-field/scene';
-const SCENE_VERSION = 6;
+const SCENE_VERSION = 7;
 const GEN_MODES = ['grey', 'rgb', 'duo'];
 const GEN_DISTS = ['gauss', 'uniform', 'bimodal', 'ridged', 'terrace'];
 const GEN_HOLES = ['none', 'blobs', 'veins', 'bands', 'cells', 'dots', 'squares', 'tone'];
@@ -407,30 +407,41 @@ function prepareControlData(data) {
 function captureScene(source) {
 	const s = source || {
 		mode: app.mode, paused: app.paused, world: app.world,
-		match: matchScene, controls: captureMatchControls()
+		match: matchScene, controls: captureMatchControls(), camera: app.camera
 	};
-	return {
+	const out = {
 		format: SCENE_FORMAT, version: SCENE_VERSION,
 		mode: s.mode, paused: Boolean(s.paused),
 		world: captureWorldScene(s.world),
 		match: captureMatchScene(s.match),
 		controls: { ...s.controls }
 	};
+	if (s.camera && typeof captureCamera3d === 'function') out.camera = captureCamera3d(s.camera);
+	return out;
 }
 
 // Validates and allocates everything in pure JS without mutating live state.
 function prepareScene(data) {
 	sceneObject(data);
-	if (data.format !== SCENE_FORMAT || (data.version !== 3 && data.version !== 4 && data.version !== 5 && data.version !== SCENE_VERSION)) {
+	if (data.format !== SCENE_FORMAT || (data.version !== 3 && data.version !== 4 && data.version !== 5 && data.version !== 6 && data.version !== SCENE_VERSION)) {
 		throw Error('Unsupported Noise Field scene version.');
 	}
-	const mode = sceneChoice(data.mode, ['playground', 'match']);
+	const mode = sceneChoice(data.mode, ['playground', 'match', 'scene3d']);
 	const paused = sceneBoolean(data.paused);
 	const world = prepareWorldScene(data.world);
 	const match = prepareMatchScene(data.match);
 	const controls = prepareControlData(data.controls);
 	if (mode === 'match' && !match.generated) throw Error('Missing match puzzle.');
-	return { mode, paused, world, match, controls };
+	let camera = null;
+	if (data.camera !== undefined) {
+		if (typeof validateCamera3d !== 'function') throw Error('Invalid camera.');
+		camera = validateCamera3d(data.camera);
+	} else if (mode === 'scene3d') {
+		camera = typeof defaultCamera === 'function'
+			? defaultCamera(world)
+			: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, world.layers.length * 0.5 * (world.lighting.depthScale ?? 0.2)], fov: 45, meshQuality: 'medium', fog: 0.35 };
+	}
+	return { mode, paused, world, match, controls, camera };
 }
 
 function prepareImageTextures(world, pixels) {

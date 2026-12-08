@@ -21,9 +21,11 @@ session/boot: app · main.
 		<span class="hud-title">Drift <span class="dim" id="scene-name"></span></span>
 		<span class="seg hud-seg" role="group" aria-label="Scene mode">
 			<button id="mode-play" type="button" class="on">Playground</button>
+			<button id="mode-3d" type="button" disabled title="Requires WebGPU">3D</button>
 			<button id="mode-match" type="button">Match</button>
 		</span>
 		<button id="btn-solid" class="btn" type="button" aria-pressed="false" title="Toggle solid thickness and beveled Surface shading on visible layers (keeps saved rim values)">Solid</button>
+		<button id="btn-camera" class="btn" type="button" hidden title="Camera view, FOV, fog and mesh detail" aria-expanded="false">Camera</button>
 		<select id="preset-select" class="pick hud-pick" aria-label="Built-in presets">
 			<option value="" disabled selected>Presets…</option>
 		</select>
@@ -50,6 +52,7 @@ session/boot: app · main.
 	<aside id="panel-box" class="panel thin" hidden></aside>
 	<aside id="scene-panel" class="panel thin" hidden></aside>
 	<aside id="light-panel" class="panel thin" hidden></aside>
+	<aside id="camera-panel" class="panel thin" hidden></aside>
 	<div id="match-dial" class="compass match-dial" hidden></div>
 	<aside id="match-panel" class="panel thin" hidden></aside>
 
@@ -77,6 +80,7 @@ session/boot: app · main.
 	<script src="ui/compass.js"></script>
 	<script src="ui/panel.js"></script>
 	<script src="ui/scene-controls.js"></script>
+	<script src="ui/camera-controls.js"></script>
 	<script src="ui/match-controls.js"></script>
 	<script src="ui/scene-file.js"></script>
 	<script src="app.js"></script>
