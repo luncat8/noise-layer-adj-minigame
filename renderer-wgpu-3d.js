@@ -183,7 +183,7 @@ struct Frame {
 	casters: array<Caster, 6>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
-struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @location(1) light: u32 };
+struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @location(1) @interpolate(flat) light: u32 };
 @vertex fn spriteVertex(@location(0) corner: vec2f, @builtin(instance_index) index: u32) -> SpriteOut {
 	var out: SpriteOut;
 	let light = frame.lights[index];
@@ -453,7 +453,7 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			layerData[base + 12] = layerData[base + 13] = layerData[base + 14] = layerData[base + 15] = 1;
 			wgpu3dColor(layer.material.emissive, layerData, base + 16);
 			layerData[base + 19] = layer.material.emissiveStrength || 0;
-			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base * 4, uniformStride);
+			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base, uniformStride);
 			const instanceOffset = layerIndex * WGPU3D_INSTANCE_CAP * 8;
 			device.queue.writeBuffer(tileBuffer, instanceOffset, tiles, 0, instanceCount * 2 * 4);
 			pass.setPipeline(useMsaa ? msaa : solid);

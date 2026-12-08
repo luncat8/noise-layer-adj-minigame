@@ -27,7 +27,7 @@ function harness() {
 		createShaderModule: (desc) => desc,
 		async createRenderPipelineAsync(desc) { calls.pipelines.push(desc); return { ...desc }; },
 		queue: {
-			writeBuffer(buffer, offset, data, dataOffset = 0, size = data.byteLength) { calls.writes.push({ buffer, offset, bytes: size }); },
+			writeBuffer(buffer, offset, data, dataOffset = 0, size = data.byteLength) { calls.writes.push({ buffer, offset, data, dataOffset, bytes: size }); },
 		},
 	};
 	const encoder = {
@@ -74,6 +74,7 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 	assert.match(wgpu3dShader, /edgeHeight3d/);
 	assert.match(wgpu3dSpriteShader, /spriteVertex/);
 	assert.match(wgpu3dSpriteShader, /instance_index/);
+	assert.match(wgpu3dSpriteShader, /@location\(1\) @interpolate\(flat\) light: u32/);
 	assert.deepEqual(h.calls.pipelines.map((v) => v.multisample.count).sort(), [1, 1, 1, 4, 4]);
 	assert.ok(h.calls.pipelines.every((v) => v.depthStencil.format === 'depth24plus'));
 	assert.ok(h.calls.pipelines[0].vertex.buffers[1].stepMode === 'instance');
@@ -93,6 +94,8 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 	const camera = createCamera3d(world);
 	camera.meshQuality = 'low'; camera.fog = 0.5;
 	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1, msaa: true, wireframe: true });
+	const layerUniformWrites = h.calls.writes.filter((write) => write.data.length === 384);
+	assert.deepEqual(layerUniformWrites.slice(0, 2).map(({ offset, dataOffset, bytes }) => [offset, dataOffset, bytes]), [[0, 0, 256], [256, 64, 256]]);
 	assert.equal(h.calls.passes[0].draws.length, 4);
 	assert.deepEqual(h.calls.passes[0].draws.map((d) => [d.indexCount, d.instanceCount]), [[3, 2], [6, 2], [3, 2], [6, 2]]);
 	assert.equal(h.calls.passes[0].desc.colorAttachments[0].resolveTarget !== undefined, true);
@@ -117,6 +120,21 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 	p.dispose(); p.dispose();
 	assert.ok(h.calls.buffers.every((v) => v.destroyed));
 	assert.ok(h.calls.textures.every((v) => v.destroyed));
+});
+
+test('layer uniform uploads use element offsets and stay in bounds across the full layer stack', async () => {
+	installFrameMath();
+	const h = harness();
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 1 });
+	const layers = [makeLayer(), makeLayer(), makeLayer()];
+	for (const layer of layers) layer.material.thickness = 0;
+	const world = { layers, lighting: { depthScale: 0.2 }, lights: [] };
+	const camera = createCamera3d(world);
+	p.render(h.encoder, {}, world, camera, { width: 200, height: 100, dpr: 1 });
+	const writes = h.calls.writes.filter((write) => write.data.length === 384);
+	assert.deepEqual(writes.map(({ offset, dataOffset, bytes }) => [offset, dataOffset, bytes]), [[0, 0, 256], [256, 64, 256], [512, 128, 256]]);
+	assert.ok(writes.every(({ data, dataOffset, bytes }) => dataOffset + bytes / Float32Array.BYTES_PER_ELEMENT <= data.length));
+	p.dispose();
 });
 
 test('zero-thickness layers draw alpha-tested instanced sheets without building mesh buffers', async () => {
