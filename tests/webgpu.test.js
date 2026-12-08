@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-geometry.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'));
+Object.assign(globalThis, require('../camera3d.js'), require('../mesh-extrude.js'), require('../renderer-wgpu-3d.js'));
 const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, wgpuCommon, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
 globalThis.wgpuCommon = wgpuCommon;
 
@@ -79,12 +80,12 @@ function gpuHarness(opts = {}) {
 	const media = { matches: true, addEventListener(_name, fn) { this.listener = fn; }, removeEventListener() { this.removed = true; } };
 	Object.defineProperty(global, 'navigator', { configurable: true, value: { gpu: { requestAdapter: async () => opts.noAdapter ? null : { requestDevice: async () => device }, getPreferredCanvasFormat: () => 'bgra8unorm' } } });
 	global.window = { matchMedia: () => media, devicePixelRatio: 1 };
-	global.GPUBufferUsage = { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4 };
+	global.GPUBufferUsage = { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4, VERTEX: 8, INDEX: 16 };
 	global.GPUMapMode = { READ: 1 };
 	global.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
 	global.document = { createElement: () => ({ getContext: () => ({ putImageData(image) { calls.image = image; } }) }) };
 	global.GPUTextureUsage = { RENDER_ATTACHMENT: 1, TEXTURE_BINDING: 2, COPY_DST: 4, COPY_SRC: 8 };
-	global.GPUShaderStage = { FRAGMENT: 2 };
+	global.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
 	global.createRenderer = () => { throw Error('GPU must not construct a CPU bridge'); };
 	return { calls, media, lose, canvas: { width: 0, height: 0, clientWidth: 10, clientHeight: 20, getContext: () => context } };
 }
@@ -92,6 +93,19 @@ function gpuHarness(opts = {}) {
 const world = (layers = []) => ({ layers, bg: '#000000', fade: 0.2, shadow: 0.3 });
 const layer = (ox = 0) => ({ pix: new Uint8ClampedArray(1024 * 1024 * 4), dirty: true, visible: true, opacity: 1, scale: 1, ox, oy: 0, blend: 'normal' });
 const match = (size = 128) => ({ generated: true, size, lower: new Uint8Array(size * size), upper: new Uint8Array(size * size), lx: 2, ly: 3, ux: 4, uy: 5 });
+
+test('GPU renderer exposes the shared HDR target through the native 3D route', async () => {
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas);
+	assert.equal(r.has3D, true);
+	const scene = world();
+	const camera = createCamera3d(scene);
+	r.render3D(scene, camera, { msaa: true });
+	assert.equal(h.calls.submitted.length, 1);
+	assert.equal(h.calls.draws.filter((d) => d.pipeline.fragment.module.code === wgpuShaders.present).length, 1);
+	assert.ok(h.calls.textures.some((t) => t.format === 'depth24plus'));
+	r.dispose();
+});
 
 test('shoulder preserves ratios, bounds, SDR encoding and exposure', () => {
 	assert.deepEqual(wgpuMapColor([0, 0, 0], 0, 4, true), [0, 0, 0]);

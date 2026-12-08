@@ -1,0 +1,124 @@
+// owns: WebGPU 3D pipeline, instancing, resize, mesh-cache and disposal regressions
+// edit for: 3D render contracts and GPU resource lifecycle
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createWgpu3dPass, wgpu3dShader, WGPU3D_UNIFORM_BYTES, WGPU3D_INSTANCE_CAP } = require('../renderer-wgpu-3d.js');
+Object.assign(globalThis, require('../camera3d.js'));
+
+globalThis.GPUBufferUsage = { UNIFORM: 1, COPY_DST: 2, VERTEX: 4, INDEX: 8 };
+globalThis.GPUTextureUsage = { RENDER_ATTACHMENT: 1 };
+globalThis.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+
+function harness() {
+	const calls = { buffers: [], textures: [], pipelines: [], passes: [], groups: [], writes: [] };
+	const device = {
+		limits: { minUniformBufferOffsetAlignment: 256 },
+		createBuffer(desc) {
+			const buffer = { ...desc, destroy() { buffer.destroyed = true; } };
+			calls.buffers.push(buffer); return buffer;
+		},
+		createTexture(desc) {
+			const texture = { ...desc, destroy() { texture.destroyed = true; }, createView() { return { texture }; } };
+			calls.textures.push(texture); return texture;
+		},
+		createBindGroupLayout: (desc) => desc,
+		createPipelineLayout: (desc) => desc,
+		createBindGroup: (desc) => { calls.groups.push(desc); return desc; },
+		createShaderModule: (desc) => desc,
+		async createRenderPipelineAsync(desc) { calls.pipelines.push(desc); return { ...desc }; },
+		queue: {
+			writeBuffer(buffer, offset, data, dataOffset = 0, size = data.byteLength) { calls.writes.push({ buffer, offset, bytes: size }); },
+		},
+	};
+	const encoder = {
+		beginRenderPass(desc) {
+			const draw = { desc, draws: [] }; calls.passes.push(draw);
+			return {
+				setPipeline(pipeline) { draw.pipeline = pipeline; },
+				setBindGroup(index, group, offsets) { draw.groups = draw.groups || []; draw.groups.push({ index, group, offsets }); },
+				setVertexBuffer(index, buffer, offset) { draw.vertexBuffers = draw.vertexBuffers || []; draw.vertexBuffers[index] = { buffer, offset }; },
+				setIndexBuffer(buffer, format) { draw.index = { buffer, format }; },
+				drawIndexed(indexCount, instanceCount) { draw.draws.push({ indexCount, instanceCount }); },
+				end() { draw.ended = true; },
+			};
+		},
+	};
+	return { calls, device, encoder };
+}
+
+const meshFor = () => ({
+	vertices: new Float32Array([0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1]),
+	indices: new Uint32Array([0, 1, 2]), triCount: 1, originOffset: 0.002, sheet: false,
+});
+const makeLayer = () => ({ visible: true, scale: 1, ox: 0, oy: 0, opacity: 1, material: { thickness: 0.5, roughness: 0.35, metallic: 0.2 }, mesh3d: meshFor(), pix: new Uint8ClampedArray(16) });
+
+function installFrameMath() {
+	globalThis.layerMesh3d = (layer) => layer.mesh3d;
+	globalThis.camera3dTileRange = (_camera, _z0, _z1, _period, _ox, _oy, _fog, out) => {
+		out.ixMin = -1; out.ixMax = 0; out.iyMin = 0; out.iyMax = 0; out.count = 2; return out;
+	};
+}
+
+test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', async () => {
+	installFrameMath();
+	const h = harness();
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 3 });
+	assert.equal(WGPU3D_UNIFORM_BYTES, 96);
+	assert.match(wgpu3dShader, /texture_2d_array/);
+	assert.match(wgpu3dShader, /normalize\(frame\.camera\.xyz - input\.world\)/);
+	assert.match(wgpu3dShader, /distribution\(nh, rough\)/);
+	assert.deepEqual(h.calls.pipelines.map((v) => v.multisample.count).sort(), [1, 1, 4]);
+	assert.ok(h.calls.pipelines.every((v) => v.depthStencil.format === 'depth24plus'));
+	assert.ok(h.calls.pipelines[0].vertex.buffers[1].stepMode === 'instance');
+	p.dispose();
+	assert.ok(h.calls.buffers.every((b) => b.destroyed));
+});
+
+test('mesh uploads are cached, one indexed instanced draw per layer, and removed meshes are evicted', async () => {
+	installFrameMath();
+	const h = harness();
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 2 });
+	const a = makeLayer(), b = makeLayer();
+	const world = { layers: [a, b], lights: [], lighting: { depthScale: 0.2, ambient: 0.1 } };
+	const camera = createCamera3d(world);
+	camera.meshQuality = 'low'; camera.fog = 0.5;
+	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1, msaa: true, wireframe: true });
+	assert.equal(h.calls.passes[0].draws.length, 4);
+	assert.deepEqual(h.calls.passes[0].draws.map((d) => [d.indexCount, d.instanceCount]), [[3, 2], [6, 2], [3, 2], [6, 2]]);
+	assert.equal(h.calls.passes[0].desc.colorAttachments[0].resolveTarget !== undefined, true);
+	assert.equal(h.calls.passes[0].desc.depthStencilAttachment.view.texture.sampleCount, 4);
+	const allMeshUsage = h.calls.buffers.filter((v) => v.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX));
+	const meshBuffers = allMeshUsage.slice(3);
+	assert.equal(allMeshUsage.length, 9, 'two cached mesh vertex/index/wire buffers plus shared instance/sheet buffers');
+	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1 });
+	assert.equal(h.calls.buffers.filter((v) => v.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)).length, 9);
+	const old = a.mesh3d;
+	a.mesh3d = meshFor();
+	p.render(h.encoder, {}, world, camera, { width: 900, height: 600, dpr: 1 });
+	assert.notEqual(old, a.mesh3d);
+	assert.equal(h.calls.textures.filter((t) => t.format === 'depth24plus').length, 3, 'resize rebuilds single-sample depth; MSAA depth is retained for reuse');
+	assert.ok(meshBuffers.slice(0, 3).every((v) => v.destroyed), 'replaced mesh GPU buffers are destroyed');
+	world.layers = [a];
+	p.render(h.encoder, {}, world, camera, { width: 900, height: 600, dpr: 1 });
+	assert.ok(meshBuffers.slice(3, 6).every((v) => v.destroyed), 'removed layer mesh buffers are destroyed');
+	assert.ok(h.calls.passes.every((v) => v.ended));
+	assert.ok(h.calls.writes.some((v) => v.bytes === 256), 'instance offset data is uploaded in a bounded layer region');
+	assert.ok(WGPU3D_INSTANCE_CAP >= 2);
+	p.dispose(); p.dispose();
+	assert.ok(h.calls.buffers.every((v) => v.destroyed));
+	assert.ok(h.calls.textures.every((v) => v.destroyed));
+});
+
+test('zero-thickness layers draw alpha-tested instanced sheets without building mesh buffers', async () => {
+	installFrameMath();
+	const h = harness();
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 1 });
+	const layer = makeLayer(); layer.material.thickness = 0;
+	const world = { layers: [layer], lighting: { depthScale: 0.2 }, lights: [] };
+	const camera = createCamera3d(world);
+	camera.meshQuality = 'medium'; camera.fog = 0;
+	p.render(h.encoder, {}, world, camera, { width: 200, height: 100, dpr: 1 });
+	assert.deepEqual(h.calls.passes[0].draws, [{ indexCount: 6, instanceCount: 2 }]);
+	assert.equal(p.meshCount, 0);
+	p.dispose();
+});

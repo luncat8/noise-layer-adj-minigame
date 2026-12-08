@@ -412,7 +412,7 @@ function createRenderer(canvas) {
 	};
 
 	const surfaceStatus = (L) => 'CPU reference · 1/' + (SURFACE_CPU_STEP[L.quality] ?? SURFACE_CPU_STEP.medium) + ' resolution · ' + surfaceShadowLabel(L) + ' · ' + surfaceBounceLabel(L);
-	return { render, renderMatch, refreshMatch, wordMask, surfaceStatus, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
+	return { render, renderMatch, refreshMatch, wordMask, surfaceStatus, has3D: false, dispose: () => tiles.clear(), get presentation() { return "cpu"; } };
 }
 
 if (typeof module !== 'undefined') module.exports = { createRenderer };

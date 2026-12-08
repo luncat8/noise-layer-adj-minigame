@@ -180,7 +180,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let pointTarget = null, pointView = null, pointGroup = null;
-	let layerStage, mipStage, layerArray, sdfArray, sdfArrayView, sdfSampler, sdfScratch = null, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass;
+	let layerStage, mipStage, layerArray, sdfArray, sdfArrayView, sdfSampler, sdfScratch = null, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass, wgpu3dPass;
 	let bounceTargets = null, bounceViews = null, bounceWidth = 0, bounceHeight = 0;
 	let bounceAvailable = true;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
@@ -191,6 +191,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	const settings = new Float32Array(8);
 	const matchU = new Float32Array(8);
 	const bg = new Float32Array(3);
+	const render3dOptions = { width: 0, height: 0, dpr: 1, msaa: false, wireframe: false, clear: bg };
 	const emitSourceData = new Float32Array(8);
 	const scratchLights = new Array(MAX_LIGHTS + 1).fill(null);
 	const shadowScratch = { dx: 0, dy: 0 };
@@ -216,6 +217,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		disposed = true;
 		if (media && mediaChange) media.removeEventListener('change', mediaChange);
 		layers.clear();
+		if (wgpu3dPass) wgpu3dPass.dispose();
 		sdfScratch = null;
 		clearMatch();
 		releaseBounce();
@@ -330,6 +332,10 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+		wgpu3dPass = await scoped(() => createWgpu3dPass({
+			device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler,
+			slotOf: (l) => layers.get(l)?.slot ?? 0,
+		}));
 		const uploadGroup = makeGroup(pipelines.upload, [{ binding: 0, resource: layerStage.createView() }]);
 		const emitSourceGroup = makeGroup(pipelines.emitSource, [{ binding: 0, resource: { buffer: emitSourceBuffer, size: 32 } }]);
 		const lodOf = (period) => Math.min(mipLevels - 1, Math.max(0, Math.log2(tileSize / period)));
@@ -674,6 +680,27 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			settings[6] = L.dim ? DIM_FACTOR : 1.0;
 			present(encoder, read * 2 + readE, false);
 		};
+		const render3D = (world, camera, options) => {
+			if (disposed || lost) return;
+			const dpr = resize();
+			for (const [l, entry] of layers) {
+				if (world.layers.includes(l)) continue;
+				freeSlots.push(entry.slot);
+				layers.delete(l);
+			}
+			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
+			updateBackground(world.bg);
+			const encoder = device.createCommandEncoder();
+			clearEmission(encoder);
+			render3dOptions.width = width;
+			render3dOptions.height = height;
+			render3dOptions.dpr = dpr;
+			render3dOptions.msaa = Boolean(options?.msaa);
+			render3dOptions.wireframe = Boolean(options?.wireframe);
+			wgpu3dPass.render(encoder, targetViews[0], world, camera, render3dOptions);
+			settings[6] = world.lighting?.dim ? DIM_FACTOR : 1;
+			present(encoder, 0, false);
+		};
 		const refreshMatch = (s) => {
 			if (disposed || lost) return;
 			if (!s && typeof matchScene !== 'undefined') s = matchScene;
@@ -765,7 +792,8 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 
 		if (lost) throw Error('Device lost during setup');
 		return {
-			render, renderMatch, refreshMatch, dispose, snapshot,
+			render, render3D, renderMatch, refreshMatch, dispose, snapshot,
+			has3D: true,
 			wordMask: (size, word) => wordMask(size, word),
 			get presentation() { return extended ? 'hdr' : 'sdr'; },
 			get displayHint() { return Boolean(media?.matches); },

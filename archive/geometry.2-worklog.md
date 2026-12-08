@@ -20,3 +20,14 @@ validation: warm median build at 128/256/512 = 38.736/49.430/167.834 ms; triangl
 decisions: retain medium=256; sandbox measurement exceeds the 35 ms target, so extraction performance acceptance remains open before live slider rebuilding. No page boot, renderer or schema-version changes.
 pitfalls: shader must apply `originOffset` to mesh positions and scale UV slopes by `T / period`; periodic seam cuts are welded only across neighboring instances. See findings for float32 alpha ties.
 next: Stage 3 WebGPU mesh buffers/depth/MSAA/instancing/PBR and lifecycle tests; profile extraction before interactive integration, then Stage 4 shadows/sprites.
+
+## Stage 3: WebGPU mesh render path
+plan id: geometry.2
+changed: `renderer-wgpu-3d.js` — feature: indexed 3D meshes, instanced periodic tiles, lazy keyed GPU buffers/eviction, shared `rgba16float` output, `depth24plus`, optional 4× resolve, direct PBR, emissive materials, alpha-tested thin sheets, border-clamped albedo, horizon fog and wire overlay.
+changed: `renderer-wgpu.js`, `renderer.js`, `index.html` — integration: GPU `render3D`/`has3D`, CPU `has3D: false`, load camera/mesh/3D owners; existing UI mode remains Stage 5.
+changed: `tests/webgpu-3d.test.js`, `tests/webgpu.test.js`, `tests/boot.test.js` — cover pass layout, instancing, MSAA/depth resize, mesh cache replacement/eviction/dispose, thin planes, HDR target delegation and script order.
+changed: `AGENTS.md` — owner map and current-stage handoff.
+validation: `node --check` on touched JavaScript; `node --test tests/*.test.js` 184/184 pass; targeted WebGPU tests 20/20 pass after the final renderer refinement; `git diff --check` clean.
+decisions: 4× pipeline/targets are optional and fall back to single-sample; pass uniforms, tile offsets and descriptors are reused in the frame loop. Layer alpha stays premultiplied through the target blend.
+coverage: mocked WebGPU only; Playwright/Chromium was not installed, so no browser adapter verification. Stage 4 owns real-browser pixel checks; hardware timing/display checks remain open.
+next: Stage 4 periodic SDF slab shadows and depth-tested point-light sprites, then Stage 5 app mode/camera controls.
