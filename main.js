@@ -174,8 +174,14 @@ async function bootRenderer() {
 		return;
 	}
 	const candidate = original.cloneNode(false);
-	let renderer, lost = false;
-	const options = { onDisplayChange: () => { if (renderer && app.renderer === renderer) rendererLabel(renderer); } };
+	let renderer, lost = false, setupError = null, setup3D = null;
+	const options = {
+		onDisplayChange: () => { if (renderer && app.renderer === renderer) rendererLabel(renderer); },
+		onSetupError: (error, stage) => {
+			if (stage === "3d") { setup3D = error; console.warn("WebGPU 3D setup failed; 3D stays off.", error); return; }
+			setupError = error;
+		},
+	};
 	if (query.has("headroom")) options.headroom = query.get("headroom");
 	if (query.has("exposure")) options.exposure = Number(query.get("exposure"));
 	renderer = await createWgpuRenderer(candidate, () => {
@@ -185,10 +191,12 @@ async function bootRenderer() {
 	if (!renderer || lost) {
 		if (renderer) renderer.dispose();
 		wireAndStart(createRenderer(original), true);
+		if (setupError) app.setStatus("WebGPU setup failed: " + (setupError.message || setupError) + " — using CPU.", true);
 		return;
 	}
 	original.replaceWith(candidate);
 	wireAndStart(renderer, false);
+	if (setup3D) app.setStatus("3D unavailable: " + (setup3D.message || setup3D), true);
 }
 
 bootRenderer();

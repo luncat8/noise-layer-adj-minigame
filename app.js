@@ -348,7 +348,8 @@ app.syncUi = function () {
 	if (mode3d) {
 		mode3d.classList.toggle("on", scene3d);
 		mode3d.disabled = !(app.renderer && app.renderer.has3D);
-		mode3d.title = mode3d.disabled ? "Requires WebGPU" : "Perspective 3D view of extruded layers";
+		const disabledHint = app.renderer && app.renderer.presentation !== "cpu" ? "3D pass unavailable on this device" : "Requires WebGPU";
+		mode3d.title = mode3d.disabled ? disabledHint : "Perspective 3D view of extruded layers";
 	}
 	$("scene-name").textContent = match ? "· match" : scene3d ? "· 3d" : (app.world ? "· " + app.world.name : "");
 	if (!app.ui || match) closePanel();
