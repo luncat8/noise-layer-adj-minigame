@@ -64,7 +64,7 @@ fn edgeHeight3d(profile: f32, u: f32, thickness: f32) -> f32 {
 fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, isSelf: bool) -> f32 {
 	var lo = loIn;
 	let thickness = c.c.y;
-	let span = length(S.xy - P.xy) * (hi - lo) * 1024.0 / c.a.z;
+	var span = length(S.xy - P.xy) * (hi - lo) * 1024.0 / c.a.z;
 	if (isSelf) {
 		if (!(span > 2.0)) { return 0.0; }
 		lo += (hi - lo) * (2.0 / span);
