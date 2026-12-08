@@ -25,7 +25,10 @@ function gpuHarness(opts = {}) {
 		createShaderModule: (d) => d,
 		createBindGroupLayout: (d) => d,
 		createPipelineLayout: (d) => d,
-		createRenderPipelineAsync: async (d) => { if (opts.pipelineFail) throw Error('pipeline'); return { ...d, getBindGroupLayout: () => ({}) }; },
+		createRenderPipelineAsync: async (d) => {
+			if (opts.pipelineFail || (opts.fail3d && d.vertex.module.code.includes('frame.casters'))) throw Error('pipeline');
+			return { ...d, getBindGroupLayout: () => ({}) };
+		},
 		createRenderPipeline: (d) => ({ ...d, getBindGroupLayout: () => ({}) }),
 		createBuffer: (d) => {
 			const b = {
@@ -105,6 +108,21 @@ test('GPU renderer exposes the shared HDR target through the native 3D route', a
 	assert.equal(h.calls.draws.filter((d) => d.pipeline.fragment.module.code === wgpuShaders.present).length, 1);
 	assert.ok(h.calls.textures.some((t) => t.format === 'depth24plus'));
 	r.dispose();
+});
+
+test('a 3D pipeline failure keeps WebGPU composition and disables only 3D', async () => {
+	const h = gpuHarness({ fail3d: true });
+	const stages = [];
+	const r = await createWgpuRenderer(h.canvas, null, { onSetupError: (_error, stage) => stages.push(stage) });
+	assert.ok(r);
+	assert.equal(r.has3D, false);
+	assert.deepEqual(stages, ['3d']);
+	r.render(world());
+	assert.equal(h.calls.submitted.length, 1);
+	r.render3D(world(), createCamera3d(world()));
+	assert.equal(h.calls.submitted.length, 1);
+	r.dispose();
+	assert.equal(h.calls.destroyed, 1);
 });
 
 test('shoulder preserves ratios, bounds, SDR encoding and exposure', () => {
@@ -239,10 +257,12 @@ test('SDR fallback and overridden headroom', async () => {
 	r.dispose();
 });
 
-test('partial setup failures clean up and return null', async () => {
+test('partial setup failures clean up and report the failing stage', async () => {
 	for (const options of [{ pipelineFail: true }, { validationFail: true }]) {
 		const h = gpuHarness(options);
-		assert.equal(await createWgpuRenderer(h.canvas), null);
+		const stages = [];
+		assert.equal(await createWgpuRenderer(h.canvas, null, { onSetupError: (_error, stage) => stages.push(stage) }), null);
+		assert.deepEqual(stages, ['renderer']);
 		assert.equal(h.calls.destroyed, 1);
 	}
 	const h = gpuHarness({ noAdapter: true });
