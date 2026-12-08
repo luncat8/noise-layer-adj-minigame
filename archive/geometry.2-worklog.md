@@ -63,3 +63,15 @@ validation: `node --test tests/*.test.js` 187/187 pass.
 decisions: camera block is captured only when a camera exists; older files default via `defaultCamera(world)`.
 coverage: no real-adapter benchmark or DPR/HDR manual pass in this sandbox; `surface-smoke.js` 3D fixture remains open.
 next: real-hardware pass (orbit/pan/touch, DPR 1/2, HDR, save/reopen v7 PNG) and the `surface-smoke.js` 3D benchmark fixture.
+
+## Stage 6 fix: real-adapter setup (2026-12-08)
+plan id: geometry.2
+changed: `renderer-wgpu-3d.js` — fix: `shadowSlabBlock` assigned to a `let span`; Tint rejects the module, so every 3D pipeline failed and real adapters booted CPU.
+changed: `renderer-wgpu.js` — fix: optional 3D pass setup is isolated (`has3D` from the pass, `onSetupError(error, stage)`), `render3D` no-ops without it; match/bounce sample levels use `0.0`.
+changed: `main.js`, `app.js` — fix: the caught setup error reaches the status line, and the disabled 3D button names its cause instead of always claiming `Requires WebGPU`.
+changed: `surface-smoke.js` — evidence: setup errors log their real message, `renderer 3d=ok|unavailable` is recorded, and a failing 3D pass fails the run after the Surface checks.
+changed: `tests/webgpu.test.js`, `tests/wgsl.test.js` — coverage: 3D-only failure keeps composition, fatal setup reports its stage, every shader module validated by naga when installed.
+validation: `node --test tests/*.test.js` 188 pass / 1 skip; with `naga-wasi-cli` 189/189; `node --check` on touched files.
+decisions: mocked devices never compile WGSL, so shader-source validation is a separate optional test, not a GPU-harness assertion.
+pitfalls: immutable `let`, integer sample level, swallowed optional-pass error; details in findings.
+next: rerun `python3 run_surface-smoke.py` on the NVIDIA adapter for the 3D benchmark fixture, then the DPR 1.25 manual pass.
