@@ -453,9 +453,11 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			layerData[base + 12] = layerData[base + 13] = layerData[base + 14] = layerData[base + 15] = 1;
 			wgpu3dColor(layer.material.emissive, layerData, base + 16);
 			layerData[base + 19] = layer.material.emissiveStrength || 0;
-			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base, uniformStride);
+			// For ArrayBufferView data, writeBuffer's dataOffset and size are in
+			// elements (Float32 values here), not bytes.
+			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base, uniformStride / 4);
 			const instanceOffset = layerIndex * WGPU3D_INSTANCE_CAP * 8;
-			device.queue.writeBuffer(tileBuffer, instanceOffset, tiles, 0, instanceCount * 2 * 4);
+			device.queue.writeBuffer(tileBuffer, instanceOffset, tiles, 0, instanceCount * 2);
 			pass.setPipeline(useMsaa ? msaa : solid);
 			pass.setBindGroup(0, frameGroup);
 			pass.setBindGroup(1, layerGroup, [layerIndex * uniformStride]);

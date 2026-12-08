@@ -27,7 +27,13 @@ function harness() {
 		createShaderModule: (desc) => desc,
 		async createRenderPipelineAsync(desc) { calls.pipelines.push(desc); return { ...desc }; },
 		queue: {
-			writeBuffer(buffer, offset, data, dataOffset = 0, size = data.byteLength) { calls.writes.push({ buffer, offset, data, dataOffset, bytes: size }); },
+			writeBuffer(buffer, offset, data, dataOffset = 0, size = data.length - dataOffset) {
+				const bytesPerElement = data.BYTES_PER_ELEMENT || 1;
+				if (dataOffset + size > data.length) throw new RangeError('writeBuffer source range exceeds the typed array');
+				const bytes = size * bytesPerElement;
+				if (offset + bytes > buffer.size) throw new RangeError('writeBuffer destination range exceeds the GPU buffer');
+				calls.writes.push({ buffer, offset, data, dataOffset, size, bytes });
+			},
 		},
 	};
 	const encoder = {
@@ -95,7 +101,9 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 	camera.meshQuality = 'low'; camera.fog = 0.5;
 	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1, msaa: true, wireframe: true });
 	const layerUniformWrites = h.calls.writes.filter((write) => write.data.length === 384);
-	assert.deepEqual(layerUniformWrites.slice(0, 2).map(({ offset, dataOffset, bytes }) => [offset, dataOffset, bytes]), [[0, 0, 256], [256, 64, 256]]);
+	assert.deepEqual(layerUniformWrites.slice(0, 2).map(({ offset, dataOffset, size, bytes }) => [offset, dataOffset, size, bytes]), [[0, 0, 64, 256], [256, 64, 64, 256]]);
+	const tileWrites = h.calls.writes.filter((write) => write.buffer.size === 6 * WGPU3D_INSTANCE_CAP * 8);
+	assert.deepEqual(tileWrites.map(({ size, bytes }) => [size, bytes]), [[4, 16], [4, 16]], 'instance uploads use Float32 element counts, not byte counts');
 	assert.equal(h.calls.passes[0].draws.length, 4);
 	assert.deepEqual(h.calls.passes[0].draws.map((d) => [d.indexCount, d.instanceCount]), [[3, 2], [6, 2], [3, 2], [6, 2]]);
 	assert.equal(h.calls.passes[0].desc.colorAttachments[0].resolveTarget !== undefined, true);
@@ -126,14 +134,14 @@ test('layer uniform uploads use element offsets and stay in bounds across the fu
 	installFrameMath();
 	const h = harness();
 	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 1 });
-	const layers = [makeLayer(), makeLayer(), makeLayer()];
+	const layers = Array.from({ length: 6 }, makeLayer);
 	for (const layer of layers) layer.material.thickness = 0;
 	const world = { layers, lighting: { depthScale: 0.2 }, lights: [] };
 	const camera = createCamera3d(world);
 	p.render(h.encoder, {}, world, camera, { width: 200, height: 100, dpr: 1 });
 	const writes = h.calls.writes.filter((write) => write.data.length === 384);
-	assert.deepEqual(writes.map(({ offset, dataOffset, bytes }) => [offset, dataOffset, bytes]), [[0, 0, 256], [256, 64, 256], [512, 128, 256]]);
-	assert.ok(writes.every(({ data, dataOffset, bytes }) => dataOffset + bytes / Float32Array.BYTES_PER_ELEMENT <= data.length));
+	assert.deepEqual(writes.map(({ offset, dataOffset, size, bytes }) => [offset, dataOffset, size, bytes]), Array.from({ length: 6 }, (_, i) => [i * 256, i * 64, 64, 256]));
+	assert.ok(writes.every(({ data, dataOffset, size, bytes }) => dataOffset + size <= data.length && bytes === size * Float32Array.BYTES_PER_ELEMENT));
 	p.dispose();
 });
 
