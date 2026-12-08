@@ -1,7 +1,7 @@
 // owns: real-browser Surface checks, hardware benchmark, smoke UI and evidence submission
 // edit for: benchmark matrix, fixture probes, timings, screenshots and log persistence
 
-const surfaceSmoke = { adapterInfo: 'unknown', adapter: null, device: null, textures: [], gpuErrors: [], captureInstalled: false, captureTextures: false };
+const surfaceSmoke = { adapterInfo: 'unknown', adapter: null, device: null, textures: [], gpuErrors: [], captureInstalled: false, captureTextures: false, setup3D: null };
 
 function smokeClean(value) {
 	return String(value ?? '').replace(/[\r\n\t]+/g, '_').replace(/\s+/g, '_').slice(0, 180);
@@ -64,9 +64,16 @@ async function smokeGpu(w, h) {
 	canvas.style.cssText = 'position:fixed;left:-10000px;top:0';
 	smokeSize(canvas, w, h);
 	document.body.append(canvas);
+	let setupError = null;
+	surfaceSmoke.setup3D = null;
 	try {
-		const renderer = await createWgpuRenderer(canvas);
-		if (!renderer) throw Error('WebGPU Surface renderer setup failed.');
+		const renderer = await createWgpuRenderer(canvas, null, {
+			onSetupError: (error, stage) => {
+				if (stage === '3d') surfaceSmoke.setup3D = smokeClean(error.message || error);
+				else setupError = error;
+			},
+		});
+		if (!renderer) throw Error('WebGPU Surface renderer setup failed: ' + (setupError?.message || setupError || 'no adapter'));
 		return { canvas, renderer, device: surfaceSmoke.device };
 	} catch (error) { canvas.remove(); throw error; }
 }
@@ -148,6 +155,7 @@ async function smokeChecks(onLine, onProgress, onFrame) {
 	const size = 256;
 	let gpu;
 	try { gpu = await smokeGpu(size, size); } catch (error) { surfaceSmoke.captureTextures = false; throw error; }
+	onLine(`renderer 3d=${surfaceSmoke.setup3D ? 'unavailable' : 'ok'}${surfaceSmoke.setup3D ? ' error=' + surfaceSmoke.setup3D : ''}`);
 	const frame = createSurfaceFrame();
 	const cpuBounce = createSurfaceBounce();
 	const lights = new Array(MAX_LIGHTS + 1);
@@ -218,6 +226,7 @@ async function smokeChecks(onLine, onProgress, onFrame) {
 		smokeExpect(surfaceSmoke.gpuErrors.length === 0, surfaceSmoke.gpuErrors.join('\n'));
 		onLine(`check name=gpu_errors pass=1 count=0 worst_rel_err=${worst.toFixed(6)}`);
 		passed++; total++;
+		smokeExpect(!surfaceSmoke.setup3D, 'WebGPU 3D pass setup failed: ' + surfaceSmoke.setup3D);
 		return { ok: true, passed, total, wallMs: 0, thumbnails };
 	} finally {
 		gpu.renderer.dispose();
@@ -276,7 +285,7 @@ async function smokeBenchmark(onLine, onProgress, quick = false, onFrame = () =>
 	let benchmarkOff = null;
 	try {
 		const status = gpu.renderer.surfaceStatus({ ...defaultLighting(), mode: 'surface', indirect: 1, quality: 'medium', softness: 1 });
-		onLine(`renderer status=${smokeClean(status)}`);
+		onLine(`renderer status=${smokeClean(status)} 3d=${gpu.renderer.has3D ? 'on' : 'off'}`);
 		smokeExpect(!status.includes('bounce unavailable'), 'Bounce is unavailable on this adapter; cannot benchmark bounce-on.');
 		for (const [w, h] of sizes) {
 			smokeSize(gpu.canvas, w, h);
