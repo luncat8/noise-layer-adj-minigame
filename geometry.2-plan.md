@@ -88,6 +88,7 @@ Avoid naive polygon normal-offsetting, which folds over and self-intersects when
 4. **Bevel band cells (`0 < s < B`):** triangulate each active cell's front and back shells with `h_front(u)` and `h_back(u)`. On narrow struts where `max(s) < B`, opposite bevels meet naturally along the medial ridge (`s` maximum) with zero overlap or inverted triangles, and rectangular corners form clean miters (`chamfer`) or dome rounds (`rounded`) automatically.
 5. **Boundary clipping (Marching Squares):** crossing cells (`s` changes sign) use the asymptotic decider (`s00 * s11 - s10 * s01`, with disconnected material on exact ties) for saddle disambiguation so diagonal `squares` cells never falsely merge. Sub-pixel `s = 0` intersections clip each cell's covered polygon cleanly into 1–3 fan triangles terminating right on the smooth contour loop (paired with the vertical wall strip for `flat`).
 6. **Periodic seam invariance:** sample indices wrap modulo `N`, and edge intersection interpolation uses the exact canonical ordered endpoint pair `(min, max)` so adjacent tile instances share bit-identical seam coordinates and normals with zero cracks.
+7. **Sparse active-cell traversal:** omit cells with no positive corner before building the block list; grid-node contour normals use direct wrapped central differences, retaining bilinear sampling only for fractional intersections.
 
 ### 4. Vertex layout and live thickness scaling
 
@@ -145,8 +146,8 @@ Canvas controls when `app.mode === 'scene3d'`:
 
 - **Left drag:** orbit `yaw` and `pitch`.
 - **Right drag / middle drag / Shift + left drag:** pan `target` along the camera's local right/up basis (prevent context menu only during an active right-drag).
-- **Wheel:** multiplicative dolly (`distance *= exp(delta * 0.14)`).
-- **Alt + wheel** (and **Shift + Alt + wheel**): adjust `cursorLight.z` (and `cursorLight.i`), matching Playground depth/intensity scaling.
+- **Wheel:** adjust `cursorLight.z` (Shift + wheel adjusts `cursorLight.i`), matching Playground depth/intensity scaling.
+- **Ctrl + wheel:** multiplicative dolly (`distance *= exp(delta * 0.14)`).
 - **Short left click** (pointer travel `< 4` CSS px): spawn a light at the camera ray's intersection with plane `z = cursorLight.z * depthScale` (clamped inside `[0, 1]` world viewport bounds when `cursorLight.on` or holding no modifier, skipping drag releases so orbiting never litters accidental lights).
 - **Pointer move:** project cursor ray onto `z = cursorLight.z * depthScale` so `cursorLight` glides naturally across the chosen 3D depth plane.
 - **Touch:** 1-finger orbit; 2-finger pinch dolly + midpoint pan.
@@ -202,7 +203,7 @@ Canvas controls when `app.mode === 'scene3d'`:
   - Sliders: `FOV` (`25°–90°`), `Fog` (`0–1`).
   - Segmented `Detail`: `Low | Med | High` (`128 | 256 | 512`).
   - Checkboxes: `4× MSAA`, `Wireframe`.
-  - Concise control hint: `"Drag: orbit · Shift/right-drag: pan · Wheel: zoom · R: reset"`.
+  - Concise control hint: `"Drag: orbit · Shift/right-drag: pan · Ctrl+wheel: zoom"`; `"Wheel: light depth · Shift+wheel: power · R: reset"`.
 - In `ui/panel.js`, update the `Flat` edge note when `app.mode === 'scene3d'` to reflect that vertical walls are visible in 3D (`"Flat produces sharp vertical extruded walls."`), while keeping the shadow-only wording in top-down `Playground`.
 
 ## Implementation order
@@ -213,6 +214,7 @@ Canvas controls when `app.mode === 'scene3d'`:
 4. **Stage 4 — 3D shadows & light sprites + `tests/scene3d-browser.cjs`:** periodic `r16float` SDF slab shadow march for symmetric 3D profiles + finite-source soft shadows, depth-tested additive HDR point-light billboards, and headless SwiftShader WebGPU visual/pixel verification.
 5. **Stage 5 — HUD switch, canvas controls & `ui/camera-controls.js`:** `#mode-3d` (disabled without WebGPU), graceful device-loss drop to `playground`, orbit/pan/zoom/touch/`R`/click-spawn routing, camera-while-paused, unlit-emission default lighting snapshot/restore, context-aware `Flat` edge note, and boot test coverage.
 6. **Stage 6 — Scene `v6 → v7`, `3D` presets & real-adapter evidence:** schema bump with `v3–v6` migration, 4 built-in `3D` presets in `3D` optgroup, `surface-smoke.js` 3D benchmark fixture (`mesh_build_ms`, `tris`, `gpu_mesh_bytes`, `frame_ms`), and manual hardware pass.
+7. **Stage 7 — mesh build cost and wheel modifiers:** omit fully empty cells from the mesh partition; use direct wrapped central differences for integer grid nodes while retaining bilinear samples for fractional points; route unmodified wheel to cursor depth/intensity and Ctrl+wheel to camera dolly, with benchmark and boot coverage.
 
 ## Validation and acceptance
 
@@ -237,7 +239,7 @@ Canvas controls when `app.mode === 'scene3d'`:
   - `256²` single-layer mesh build `<= 35 ms` in JS (report `128 / 256 / 512` separately).
   - 3 solid layers × 2 lights at `1920×1080` (`medium` 256² mesh, 4× MSAA): `<= 16.6 ms` (`>= 60 fps`) steady-state while orbiting and drifting.
   - Total 3D GPU mesh memory across 6 layers at `medium`: `<= 40 MiB`.
-- **Manual pass:** orbit, pan, zoom, and touch gestures across `flat`, `chamfer`, and `rounded` presets; pause drift and orbit smoothly; paint live brush holes in Editor and confirm walls extrude around the painted stroke; adjust `Thickness`, `Edge`, `Bevel`, and `Depth scale` live; check horizon fog at near-horizontal grazing angles; save/reopen a `v7` PNG in both WebGPU and `?renderer=cpu`; test DPR 1 and 2 and extended HDR canvas output where available.
+- **Manual pass:** orbit and pan; verify default wheel adjusts cursor-light depth, Shift+wheel adjusts its power, and Ctrl+wheel zooms; test touch gestures across `flat`, `chamfer`, and `rounded` presets; pause drift and orbit smoothly; paint live brush holes in Editor and confirm walls extrude around the painted stroke; adjust `Thickness`, `Edge`, `Bevel`, and `Depth scale` live; check horizon fog at near-horizontal grazing angles; save/reopen a `v7` PNG in both WebGPU and `?renderer=cpu`; test DPR 1 and 2 and extended HDR canvas output where available.
 
 ## Out of scope
 

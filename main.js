@@ -1,5 +1,5 @@
 // owns: root refs, renderer selection, event and host wiring, boot tail
-// edit for: wiring, boot order, keyboard shortcuts
+// edit for: wiring, boot order and canvas/keyboard input
 
 const $ = (id) => document.getElementById(id);
 
@@ -114,8 +114,8 @@ function wireAndStart(renderer, fallback) {
 		e.preventDefault();
 		const unit = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 16 : 100;
 		if (app.mode === "scene3d") {
-			if (e.altKey) app.lightWheel(e.deltaY / unit, e.shiftKey);
-			else app.cameraDolly(Math.exp(e.deltaY / unit * 0.14));
+			if (e.ctrlKey) app.cameraDolly(Math.exp(e.deltaY / unit * 0.14));
+			else app.lightWheel(e.deltaY / unit, e.shiftKey);
 			return;
 		}
 		if (app.mode !== "playground") return;

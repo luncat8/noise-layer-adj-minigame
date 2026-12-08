@@ -1,0 +1,3 @@
+{"mesh_res":128,"mesh_build_ms":10.499,"tris":5336,"mesh_bytes":159712}
+{"mesh_res":256,"mesh_build_ms":38.085,"tris":15444,"mesh_bytes":452976}
+{"mesh_res":512,"mesh_build_ms":142.580,"tris":47520,"mesh_bytes":1371584}

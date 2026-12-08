@@ -69,7 +69,10 @@ function cameraGroup() {
 		onChange: (v) => { opts().wireframe = v; app.renderNow(); },
 	});
 	grp.body.append(wire.el);
-	grp.body.append(elt("p", "compass-note", "Drag: orbit · Shift/right-drag: pan · Wheel: zoom · R: reset"));
+	grp.body.append(
+		elt("p", "compass-note", "Drag: orbit · Shift/right-drag: pan · Ctrl+wheel: zoom"),
+		elt("p", "compass-note", "Wheel: light depth · Shift+wheel: power · R: reset"),
+	);
 	cameraControls.refs = { fov, fog, detail, msaa, wire };
 	return grp.el;
 }

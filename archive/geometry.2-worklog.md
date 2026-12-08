@@ -75,3 +75,15 @@ validation: `node --test tests/*.test.js` 188 pass / 1 skip; with `naga-wasi-cli
 decisions: mocked devices never compile WGSL, so shader-source validation is a separate optional test, not a GPU-harness assertion.
 pitfalls: immutable `let`, integer sample level, swallowed optional-pass error; details in findings.
 next: rerun `python3 run_surface-smoke.py` on the NVIDIA adapter for the 3D benchmark fixture, then the DPR 1.25 manual pass.
+
+## Stage 7: focused mesh and wheel optimization
+plan id: geometry.2
+changed: `mesh-extrude.js` — optimization: direct wrapped finite differences for integer grid nodes and omit fully empty cells from the shell partition.
+changed: `main.js`, `ui/camera-controls.js` — interaction: Ctrl+wheel zooms in 3D; default wheel adjusts cursor depth and Shift+wheel power.
+changed: `tests/boot.test.js`, `experiments/mesh-extrude-bench.cjs`, `experiments/mesh-extrude-bench-pre.jsonl`, `experiments/mesh-extrude-bench-post.jsonl` — coverage/evidence: wheel routing, nine-run median extraction benchmark.
+changed: `geometry.2-plan.md`, `AGENTS.md` — update: shipped controls, sparse traversal and current acceptance state.
+validation: `node --test tests/*.test.js` 190 pass / 1 optional WGSL validator skip; mesh and boot targeted tests pass; `git diff --check` clean.
+performance: nine-run pre/post medians at 128/256/512 were 10.499/38.085/142.580 ms → 9.735/27.241/91.763 ms (−7.3/−28.5/−35.6%); 256² meets the 35 ms target.
+decisions: preserve extraction results exactly; 15 profile/shape hashes and all 3 benchmark mesh hashes match the prior output.
+coverage: mock boot and Node extraction measurements; no real-adapter 3D frame timings or visual pass in this sandbox.
+next: run the camera/light wheel manual pass and the 3D adapter benchmark on hardware.

@@ -75,8 +75,15 @@ function meshFieldSample(field, n, x, y) {
 }
 
 function meshPoint(field, n, x, y, s) {
-	const gx = meshFieldSample(field, n, x + 1, y) - meshFieldSample(field, n, x - 1, y);
-	const gy = meshFieldSample(field, n, x, y + 1) - meshFieldSample(field, n, x, y - 1);
+	let gx, gy;
+	if (Number.isInteger(x) && Number.isInteger(y)) {
+		const ix = x === n ? 0 : x, iy = y === n ? 0 : y;
+		gx = field[iy * n + (ix + 1) % n] - field[iy * n + (ix + n - 1) % n];
+		gy = field[((iy + 1) % n) * n + ix] - field[((iy + n - 1) % n) * n + ix];
+	} else {
+		gx = meshFieldSample(field, n, x + 1, y) - meshFieldSample(field, n, x - 1, y);
+		gy = meshFieldSample(field, n, x, y + 1) - meshFieldSample(field, n, x, y - 1);
+	}
 	const length = Math.hypot(gx, gy);
 	return { x: x / n, y: y / n, s, gx: length > 1e-12 ? gx / length : 0, gy: length > 1e-12 ? gy / length : 0 };
 }
@@ -120,9 +127,14 @@ function meshInteriorBlocks(field, n, band) {
 	}
 	if (interior.every(Boolean)) return { blocks: [[0, 0, n]], corners, used: interior };
 	for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-		if (used[y * n + x]) continue;
+		const index = y * n + x;
+		if (used[index]) continue;
+		if (!interior[index]) {
+			const right = (x + 1) % n, bottom = (y + 1) % n;
+			if (field[index] <= 0 && field[y * n + right] <= 0 && field[bottom * n + x] <= 0 && field[bottom * n + right] <= 0) continue;
+		}
 		let size = 1;
-		if (interior[y * n + x]) for (let next = 2; next <= 32 && x % next === 0 && y % next === 0 && x + next <= n && y + next <= n; next *= 2) {
+		if (interior[index]) for (let next = 2; next <= 32 && x % next === 0 && y % next === 0 && x + next <= n && y + next <= n; next *= 2) {
 			let valid = true;
 			for (let dy = 0; dy < next && valid; dy++) for (let dx = 0; dx < next; dx++) if (!interior[(y + dy) * n + x + dx] || used[(y + dy) * n + x + dx]) { valid = false; break; }
 			if (!valid) break;

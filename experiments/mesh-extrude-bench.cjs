@@ -9,7 +9,7 @@ for (const resolution of [128, 256, 512]) {
 	buildExtrudedMesh(layer, 'medium', options);
 	const times = [];
 	let mesh;
-	for (let run = 0; run < 3; run++) {
+	for (let run = 0; run < 9; run++) {
 		const start = performance.now();
 		mesh = buildExtrudedMesh(layer, 'medium', options);
 		times.push(performance.now() - start);

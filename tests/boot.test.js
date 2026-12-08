@@ -533,3 +533,26 @@ test('3D mode button sits by Solid, stays disabled without WebGPU, and opens the
 	assert.equal(gg('app.camera.yaw'), 0.42);
 	assert.equal(gg('app.camera.meshQuality'), 'medium');
 });
+
+test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async () => {
+	const gpu = boot({ navigator: { gpu: {} }, setup: (s) => {
+		s.createWgpuRenderer = async () => ({ presentation: 'sdr', has3D: true, render() {}, render3D() {}, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() {}, surfaceStatus: () => '' });
+	} });
+	await new Promise(setImmediate);
+	const g = code => vm.runInContext(code, gpu.sandbox);
+	g('app.setMode("scene3d")');
+	g('app.cameraDolly = factor => { app.cameraDollyFactor = factor; }; app.lightWheel = (delta, shift) => { app.lightWheelCall = [delta, shift]; };');
+	const wheel = gpu.byId.canv.listeners.wheel;
+	const fire = (modifiers) => {
+		let prevented = false;
+		wheel({ deltaMode: 0, deltaY: 100, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() { prevented = true; }, ...modifiers });
+		assert.equal(prevented, true);
+	};
+	fire({});
+	assert.equal(JSON.stringify(g('app.lightWheelCall')), '[1,false]');
+	fire({ shiftKey: true });
+	assert.equal(JSON.stringify(g('app.lightWheelCall')), '[1,true]');
+	fire({ ctrlKey: true });
+	assert.ok(Math.abs(g('app.cameraDollyFactor') - Math.exp(0.14)) < 1e-12);
+	assert.equal(JSON.stringify(g('app.lightWheelCall')), '[1,true]', 'Ctrl+wheel does not adjust the light');
+});
