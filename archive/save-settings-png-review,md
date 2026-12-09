@@ -1,0 +1,99 @@
+how setting saved inside png? can we easy save webP or avif?
+what about jpg with gainmap?
+
+## How settings get into the PNG
+
+The settings are **not** stored as pixels. They ride along in a private PNG chunk, and the image itself is just an SDR preview.
+
+Flow:
+
+```mermaid
+flowchart LR
+  A[captureScene\n scene.js] -->|JS object| B[pngSceneChunk\n JSON + nfSc chunk]
+  C[canvas.toBlob image/png\n SDR pixels] --> D[embedPNGScene\n insert before IEND]
+  B --> D
+  D --> E[drift-*.png]
+  E --> F[pngChunks + CRC check]
+  F --> G{nfSc present?}
+  G -->|yes| H[prepareScene → full editable restore]
+  G -->|no| I[texture import only]
+```
+
+Concretely:
+
+1. **`captureScene()`** (`scene.js:367`) builds one plain object: `format: 'noise-field/scene'`, `version: 3`, `mode`, `paused`, `world` (palettes, layer generator params, and a shared lossless `textures` table for painted tiles), `match` (correlation bytes), `controls`.
+2. **`pngSceneChunk()`** (`png.js:56`) does `JSON.stringify(scene)`, then wraps it as a PNG chunk with type **`nfSc`**: `[4-byte length][4-byte type][data][4-byte CRC]`.
+   - `nfSc` is a *valid private ancillary chunk*: `n`+`f` lowercase = ancillary+private, `S` uppercase = reserved bit ok, `c` lowercase = safe-to-copy. So decoders ignore it, and it survives copy/paste.
+3. **`embedPNGScene()`** (`png.js:68`) re-parses the PNG, drops any old `nfSc`, and re-inserts the new one right before `IEND`.
+4. On open, **`pngChunks()`** validates every chunk's CRC (`png.js:32`), **`extractPNGScene()`** finds `nfSc`; if present → `prepareScene` restores everything atomically; if absent → it's treated as a plain texture import (`ui/scene-file.js:102`).
+
+So the *editable state* is entirely in that one JSON chunk. Everything PNG-specific (signature, IHDR/IDAT ordering, CRC32, 16 MiB / 8192px / 8 MP caps) is in `png.js`.
+
+## Can we easily save WebP or AVIF?
+
+Short answer: **the pixels are easy, the settings are not, and AVIF is the hard one.**
+
+The obstacle is that the metadata mechanism is *PNG-container-specific*. WebP (RIFF) and AVIF (ISOBMFF) are different containers with no `nfSc` equivalent, so `png.js` cannot be reused as-is.
+
+| | WebP | AVIF |
+|---|---|---|
+| Preview encode via `canvas.toBlob` | Yes in Chrome/Firefox; **not reliable in Safari** (may fall back to PNG) | **No browser encodes AVIF natively** — needs a vendored WASM encoder (e.g. libavif) |
+| Metadata container | RIFF: custom chunk or `EXIF`/`XMP` — moderate work | ISOBMFF `meta` box with `Exif`/`XMP ` item — significantly more work |
+| Alpha | Supported | Supported |
+| Offline / no-build constraint | OK | Heavy: multi-hundred-KB WASM blob, contradicts the "lean, vendored" spirit |
+| Reuse of existing code | Little | Almost none |
+
+Notes:
+
+- **Import already accepts WebP** as a *texture* (`sceneFileImageType`, `ui/scene-file.js:71`), but only PNG is scanned for `nfSc`. So a WebP round-trip today loses editability by design.
+- To make WebP a *scene* format you'd write a new `webp.js` (RIFF chunk writer + CRC-free layout) mirroring `png.js`, plus a `toBlob('image/webp')` path with a PNG fallback, plus dimension/pixel caps. That's a real but bounded feature.
+- AVIF would additionally require an encoder dependency and an ISOBMFF metadata writer, and gives no benefit over the existing **Ultra HDR JPEG** path that's already the planned HDR image format (`hdr-export.1-plan.md`). The plans explicitly say PNG is the editable format and HDR JPEG is image-only — adding AVIF doesn't fit that split.
+
+### If you want to pursue it
+
+- **WebP scene export** is the only "easy-ish" option, and only if you accept a PNG fallback on Safari and a new container module. It's a clean candidate for a new `webp-export.1-plan.md`.
+- **AVIF** I'd recommend *against* for this project: no native encode, heavy WASM, and it overlaps the already-planned HDR JPEG.
+
+Both would be implementation work (new files, new plan, tests), so they fall outside this read-only session — switch to a code-capable agent to actually build a WebP path.
+
+
+## JPG with gain map = Ultra HDR JPEG — already designed, deferred
+
+This is exactly what `hdr-export.1-plan.md` covers. It's the **selected** HDR save design, but **deferred** and **not implemented** — there's no `vendor/ultrahdr.js`, no `hdr-export.js`, no `ui/hdr-export.js` yet (the `vendor/` dir doesn't even exist).
+
+The core idea: a normal `.jpg` that any viewer shows as an SDR base, but gain-map-aware HDR viewers reconstruct brighter highlights. It's built from:
+
+- **Base JPEG** — SDR shoulder (H=1) of the linear scene.
+- **Gain-map JPEG** — grayscale log2(H/B) luminance ratio, full resolution.
+- **Container** — Ultra HDR: primary JPEG + secondary gain JPEG + Adobe `hdrgm` XMP + MPF offsets, assembled by the vendored `UHDR.buildUltraHDR`.
+
+## How it differs from the PNG scene save
+
+This is the important part for your question:
+
+| | PNG (`nfSc`) | HDR JPEG |
+|---|---|---|
+| Purpose | SDR preview **+ editable scene** | HDR **image only** |
+| Settings | Full v3 scene JSON in a private chunk | **None** — no `nfSc`, not openable as a scene |
+| Renderer need | CPU or WebGPU | WebGPU float scene only; CPU → SDR PNG only |
+| Match mode | Supported | Disabled initially (SDR reference-white) |
+| Fidelity | Lossless pixels + exact tiles | Lossy; approximate reconstruction, no exact correlation |
+
+So a gain-map JPG would live **alongside** PNG, not replace it. The plan is explicit: *"Do not embed PNG `nfSc` chunks in JPEG or pass JPEG through the existing Open PNG handler. Scene persistence stays PNG."*
+
+## Is it "easy"?
+
+Easier than AVIF, harder than plain WebP:
+
+- **No WASM.** The UHDR builder is pure JS (MIT), so it fits the "vendor a local js file, no build" rule.
+- **But real work remains:** a `captureLinearFrame()` in `renderer-wgpu.js` (immutable readback), the DOM-free SDR/gain math in `hdr-export.js`, container assembly, and a new Save-HDR-JPEG UI with busy/error/quality states.
+- **Ordering matters:** the plan's acceptance gates require the pure-math reconstruction fixtures (black, flat grey, near-black, saturated emitters, alpha holes, highlights at 2/4/16) to pass *before* any capture/UI work.
+- **Manual validation is unavoidable:** a real gain-map decoder/viewer and a physical HDR display.
+
+## Versus the other formats
+
+- **AVIF/HEIF** — explicitly out of scope for this feature.
+- **WebP** — not part of the HDR plan; WebP is only accepted as a *texture import*, and there's no WebP scene-export design.
+- **HDR JPEG** is the chosen path, and it's the only one with a written contract.
+
+Bottom line: gain-map JPG is the right HDR answer and is already spec'd, but it's a deferred, multi-file feature (renderer capture + math + vendored container + UI + real-display validation), not a one-line `toBlob` change. Implementing it needs a code-capable agent working through `hdr-export.1-plan.md` in order.
