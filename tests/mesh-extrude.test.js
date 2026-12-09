@@ -157,6 +157,22 @@ test('bevel flank normals point out of the material on both faces', () => {
 	}
 });
 
+test('chamfer normals use the half-thickness slope of the symmetric shell', () => {
+	const layer = fixture(shapes.disk, 'chamfer', 256, 32);
+	const mesh = meshOf(layer, 128);
+	const band = layer.material.edgeWidth / (512 * layer.scale);
+	const expected = 0.5 / band;
+	let samples = 0;
+	for (let i = 0; i < mesh.vertices.length; i += 8) {
+		const nx = mesh.vertices[i + 3], ny = mesh.vertices[i + 4], nz = mesh.vertices[i + 5];
+		if (!(nz < -1e-6) || Math.hypot(nx, ny) < 1e-6) continue;
+		const slope = Math.hypot(nx, ny) / -nz;
+		assert.ok(Math.abs(slope - expected) < 1e-5, `symmetric chamfer slope ${slope} vs ${expected}`);
+		samples++;
+	}
+	assert.ok(samples > 10, 'chamfer flank samples');
+});
+
 test('symmetric shells meet at h=0.5; zero bevel width falls back to flat walls', () => {	for (const edge of ['chamfer', 'rounded']) {
 		const mesh = meshOf(fixture(shapes.disk, edge));
 		const positions = new Map();

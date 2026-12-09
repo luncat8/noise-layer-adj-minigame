@@ -73,7 +73,10 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, sdfArrayView: {}, sdfSampler: {}, slotOf: () => 3 });
 	assert.equal(WGPU3D_UNIFORM_BYTES, 128);
 	assert.match(wgpu3dShader, /texture_2d_array/);
-	assert.match(wgpu3dShader, /normalize\(frame\.camera\.xyz - input\.world\)/);
+	assert.match(wgpu3dShader, /normalize\(frame\.camera\.xyz - receiver\)/);
+	assert.match(wgpu3dShader, /fn solidSurface3d/);
+	assert.match(wgpu3dShader, /receiver = solid\.position/);
+	assert.match(wgpu3dShader, /shadowOcclusion\(receiver,/);
 	assert.match(wgpu3dShader, /distribution\(nh, rough\)/);
 	assert.match(wgpu3dShader, /fn shadowOcclusion/);
 	assert.match(wgpu3dShader, /fn shadowSlabBlock/);

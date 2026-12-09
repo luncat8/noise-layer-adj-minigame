@@ -4,6 +4,7 @@
 const MESH_QUALITY_RES = Object.freeze({ low: 128, medium: 256, high: 512 });
 const MAX_LAYER_TRIS = 250000;
 const MESH_VERTEX_FLOATS = 8;
+const MESH_SHELL_HALF = 0.5;
 const meshBudgetExceeded = Symbol('mesh triangle budget');
 
 function meshGeometryApi() {
@@ -225,13 +226,13 @@ function meshProfileVertex(state, point, back) {
 		if (s < band) {
 			const gradient = state.gradient;
 			if (meshFieldGradient(state.smooth, state.n, point.x * state.n, point.y * state.n, state.gradientRadius, gradient)) {
-				state.geometry.surfaceGeometryProfile(state.edge, s / band, 1, band, -gradient.x, -gradient.y, state.profile);
+				state.geometry.surfaceGeometryProfile(state.edge, s / band, MESH_SHELL_HALF, band, -gradient.x, -gradient.y, state.profile);
 				depth = state.profile.depth; nx = state.profile.nx; ny = state.profile.ny; nz = state.profile.nz;
 			}
 		}
 	}
 	const uv = point.s <= 1.5 / state.n ? meshContourUv(state, point) : [point.x + 0.5 / state.n, point.y + 0.5 / state.n];
-	return [point.x, point.y, back ? 1 - depth * 0.5 : depth * 0.5, nx, ny, back ? -nz : nz, uv[0], uv[1]];
+	return [point.x, point.y, back ? 1 - depth : depth, nx, ny, back ? -nz : nz, uv[0], uv[1]];
 }
 
 function meshAppendVertex(state, values, key = values.join(',')) {

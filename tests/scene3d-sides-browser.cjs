@@ -76,7 +76,7 @@ async function run() {
 			};
 			cam.meshQuality = 'high';
 			const high = await grab();
-			cam.meshQuality = 'medium';
+			cam.meshQuality = 'low';
 			const medium = await grab();
 			const mask = new Uint8Array(W * H);
 			for (let i = 0; i < W * H; i++) mask[i] = lum(high, i * 4) > 38 ? 1 : 0;
@@ -118,16 +118,52 @@ async function run() {
 				if (d > 6) shadowChanged++;
 				if (lum(shadowOn, i * 4) < lum(shadowOff, i * 4) - 2) shadowDarkened++;
 			}
-			return { stability, lightLeft, lightRight, shadowChanged, shadowDarkened };
+			// A lone convex shell has no concave lip to shadow itself.
+			world.layers = [world.layers[world.layers.length - 1]];
+			camera3dPreset(cam, 'hero'); cam.meshQuality = 'low'; cam.fog = 0;
+			world.lightShadow = 'off';
+			const convexOff = await grab();
+			world.lightShadow = 'offset';
+			const convexOn = await grab();
+			const convexMask = erode(Uint8Array.from({ length: W * H }, (_, i) => lum(convexOff, i * 4) > 38 ? 1 : 0), 2);
+			let convexCount = 0, convexDelta = 0;
+			for (let i = 0; i < W * H; i++) {
+				if (!convexMask[i]) continue;
+				convexCount++;
+				convexDelta += Math.abs(lum(convexOn, i * 4) - lum(convexOff, i * 4));
+			}
+			const convex = { count: convexCount, shadowDelta: convexDelta / convexCount };
+			// The same shell with a hole must still shadow the opposite lip.
+			const holed = world.layers[0];
+			for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+				if (x > TILE * 0.4 && x < TILE * 0.6 && y > TILE * 0.4 && y < TILE * 0.6) holed.pix[(y * TILE + x) * 4 + 3] = 0;
+			}
+			holed.material.edgeWidth = 10; holed.sdf = null; holed.mesh3d = null; holed.dirty = true;
+			world.lights[0].x = 0.3; world.lights[0].y = 0.5; world.lights[0].z = 0.23;
+			world.lightShadow = 'off';
+			const holedOff = await grab();
+			world.lightShadow = 'offset';
+			const holedOn = await grab();
+			const holedMask = erode(Uint8Array.from({ length: W * H }, (_, i) => lum(holedOff, i * 4) > 38 ? 1 : 0), 2);
+			let selfShadowChanged = 0;
+			for (let i = 0; i < W * H; i++) {
+				if (!holedMask[i]) continue;
+				const d = Math.abs(holedOn[i * 4] - holedOff[i * 4]) + Math.abs(holedOn[i * 4 + 1] - holedOff[i * 4 + 1]) + Math.abs(holedOn[i * 4 + 2] - holedOff[i * 4 + 2]);
+				if (d > 6) selfShadowChanged++;
+			}
+			return { stability, lightLeft, lightRight, shadowChanged, shadowDarkened, convex, selfShadowChanged };
 		});
 		assert.ok(metrics.stability.count > 10000, `side pixels sampled: ${JSON.stringify(metrics.stability)}`);
 		// A comb or a partly transparent contour changes with tessellation; a smooth side barely moves.
-		assert.ok(metrics.stability.mean < 1.5, `side shading must not depend on tessellation: ${JSON.stringify(metrics.stability)}`);
+		assert.ok(metrics.stability.mean < 0.1, `side shading must not depend on tessellation: ${JSON.stringify(metrics.stability)}`);
 		assert.ok(metrics.stability.max < 120, `no side pixel may swing between quality levels: ${JSON.stringify(metrics.stability)}`);
 		assert.ok(metrics.lightLeft.left > metrics.lightLeft.right + 10, `left light must brighten the left side: ${JSON.stringify(metrics.lightLeft)}`);
 		assert.ok(metrics.lightRight.right > metrics.lightRight.left + 10, `right light must brighten the right side: ${JSON.stringify(metrics.lightRight)}`);
 		assert.ok(metrics.shadowChanged > 200, `side shadows must change pixels: ${JSON.stringify(metrics)}`);
 		assert.ok(metrics.shadowDarkened > 100, `side shadows must darken the receiver: ${JSON.stringify(metrics)}`);
+		assert.ok(metrics.convex.count > 1000, `convex pixels sampled: ${JSON.stringify(metrics.convex)}`);
+		assert.ok(metrics.convex.shadowDelta < 0.1, `a convex shell must not shadow itself: ${JSON.stringify(metrics.convex)}`);
+		assert.ok(metrics.selfShadowChanged > 20, `concave hole lips must still self-shadow: ${JSON.stringify(metrics)}`);
 		assert.deepEqual(pageErrors, []);
 		console.log(JSON.stringify({ ...metrics, validationErrors: pageErrors.length, browser: await browser.version() }));
 	} finally {

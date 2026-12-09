@@ -157,6 +157,7 @@ Canvas controls when `app.mode === 'scene3d'`:
 ## Shading, shadows and lighting
 
 - **Direct PBR BRDF:** share the exact linear-space Fresnel-Schlick (`F0 = 0.04` dielectric, tinted by albedo for metals), GGX NDF, and Smith geometry term from `renderer-wgpu-surface.js`, evaluated with the true per-fragment perspective view vector `V = normalize(camPos - P)`. Keep hemisphere energy bounded (`<= 1.001`).
+- **SDF solid receivers:** the mesh supplies topology and silhouette, while each solid fragment reconstructs its receiver position and normal from the periodic alpha SDF. Geometry UVs come from world position (minus any drop-shadow offset), not the inward-pulled colour UVs, so receiver and caster samples share one contour. A three-source-texel gradient feeds the rounded/chamfer normal. Each symmetric shell descends half the slab thickness; the same `edgeHeight3d` profile drives receiver placement and both sides of the shadow interval. Flat caps therefore cannot inherit interpolated flank-normal combs, and coarse tessellation cannot move the shaded receiver away from its shadow field.
 - **Albedo & wall color:** sample the existing mipmapped `rgba16float` `layerArray` using the vertex's wrapped `uv`. On extruded walls and near-contour bevels, unpremultiply RGB (`rgb / max(a, 1e-3)`) and pull wall UVs `0.5` source texels inward into covered material so vertical walls carry crisp surface noise without dark alpha-fringe seams.
 - **Thin layers (`thickness === 0`):** draw one instanced quad per tile repeat at `z_i` with alpha-tested/premultiplied blending (`sort back-to-front` after opaque solid pass, depth test enabled, depth write off when `opacity < 1`). Thin sheets preserve their `transmission` (behind-light Lambert diffuse) and `rim` parameters where applicable.
 - **Translucent solid layers (`opacity < 1`):** solids with `opacity === 1` write depth in an opaque front-to-back-friendly pass. Layers with `opacity < 1` draw after opaque solids, sorted back-to-front by camera distance along `z`, so semi-transparent slabs composite predictably without introducing order-independent transparency complexity.
@@ -242,12 +243,13 @@ The Playground lighting controls keep their meaning in `scene3d` instead of goin
   - Adversarial `1px` rain tile respects `MAX_LAYER_TRIS` without throwing or stalling.
   - `thickness` and `depthScale` changes leave `layer.mesh3d` cached (no rebuild).
 - **WebGPU lifecycle (`tests/webgpu-3d.test.js`):** layout byte-size assertion on 3D uniform struct, lazy upload once per mesh key, old `GPUBuffer` destroyed on rebuild/layer removal/device loss, depth/MSAA targets rebuilt cleanly on resize, CPU renderer exposes `has3D: false`.
-- **Browser GPU checks (`tests/scene3d-browser.cjs` on SwiftShader WebGPU):**
+- **Browser GPU checks (`tests/scene3d-sides-browser.cjs` and `tests/scene3d-lighting-browser.cjs` on SwiftShader WebGPU):**
   - Orbiting from `Top` to `Side` reveals non-zero `flat` extruded vertical wall pixels lit by a lateral light.
   - `chamfer` and `rounded` bevel highlights shift as camera orbits (perspective `V` verification).
   - `Back` view renders real back faces lit by a rear light without inverted culling.
   - Depth occlusion: a front solid bar hides a deeper light billboard; an adjacent hole reveals it.
   - Slab shadows: a mid-stack solid layer shadows a deeper layer across tiled repeats, and a concave hole catches grazing self-shadow.
+  - A lone convex shell has zero shadow-on/off delta; low/high mesh detail changes side shading by less than 0.1 byte-channel units on average, with no comb-like tessellation swings.
   - Device loss while in `scene3d` transitions cleanly to `playground` on CPU with `#mode-3d.disabled === true`.
 - **Persistence (`tests/scene.test.js`):** `v7` round-trip preserves `mode: 'scene3d'` and all `camera` fields; `v3–v6` scenes load unchanged with default camera; malformed camera fields fail atomically; importing `scene3d` on CPU opens in `playground` safely.
 - **Performance targets (hardware WebGPU adapter via `run_surface-smoke.py`):**

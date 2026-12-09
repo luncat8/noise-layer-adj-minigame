@@ -65,13 +65,47 @@ fn sdfTap(c: Caster, q: vec2f) -> f32 {
 fn alphaTap(c: Caster, q: vec2f) -> f32 {
 	return textureSampleLevel(layers, tileSampler, (q - c.a.xy) / c.a.z, i32(c.b.y), 0.0).a;
 }
-// Symmetric bevel height below the front face at band position u (0 = contour, 1 = cap).
+// Symmetric shells meet at the contour: each face descends half the slab thickness.
 fn edgeHeight3d(profile: f32, u: f32, thickness: f32) -> f32 {
 	if (u >= 1.0 || profile < 0.5) { return 0.0; }
-	if (u <= 0.0) { return thickness; }
-	if (profile < 1.5) { return thickness * (1.0 - u); }
+	if (u <= 0.0) { return thickness * 0.5; }
+	if (profile < 1.5) { return thickness * 0.5 * (1.0 - u); }
 	let t = 1.0 - u;
-	return thickness * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
+	return thickness * 0.5 * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
+}
+struct SolidSurface { position: vec3f, normal: vec3f };
+// The mesh supplies topology and the silhouette; the shared SDF supplies the actual cap height and
+// normal. Interpolating flank normals across cap triangles painted V-shaped combs, and interpolated
+// heights disagreed with the analytic shadow field at coarse mesh detail.
+fn solidSurface3d(P: vec3f, uv: vec2f, c: Caster) -> SolidSurface {
+	let back = P.z > c.a.w + c.c.y * 0.5;
+	var result: SolidSurface;
+	result.position = vec3f(P.xy, select(c.a.w, c.b.x, back));
+	result.normal = vec3f(0.0, 0.0, select(-1.0, 1.0, back));
+	if (c.b.w < 0.5 || !(c.c.x > 0.0)) { return result; }
+	let band = c.c.x * 1024.0 / c.a.z;
+	let s = textureSampleLevel(sdfField, sdfSampler, uv, i32(c.b.y), 0.0).r;
+	if (!(s < band)) { return result; }
+	let texel = vec2f(3.0 / 1024.0, 0.0);
+	let gx = textureSampleLevel(sdfField, sdfSampler, uv + texel, i32(c.b.y), 0.0).r
+		- textureSampleLevel(sdfField, sdfSampler, uv - texel, i32(c.b.y), 0.0).r;
+	let gy = textureSampleLevel(sdfField, sdfSampler, uv + texel.yx, i32(c.b.y), 0.0).r
+		- textureSampleLevel(sdfField, sdfSampler, uv - texel.yx, i32(c.b.y), 0.0).r;
+	let gradientLength = length(vec2f(gx, gy));
+	if (!(gradientLength > 1e-8)) { return result; }
+	let outward = -vec2f(gx, gy) / gradientLength;
+	let u = clamp(s / band, 0.0, 1.0);
+	let height = edgeHeight3d(c.b.w, u, c.c.y);
+	result.position.z = c.a.w + select(height, c.c.y - height, back);
+	if (u <= 0.0) {
+		result.normal = vec3f(outward.x, outward.y, 0.0);
+		return result;
+	}
+	if (u >= 1.0) { return result; }
+	let t = 1.0 - u;
+	let slope = select(-0.5 * c.c.y / c.c.x, -(0.5 * c.c.y / c.c.x) * t / sqrt(max(1e-8, 1.0 - t * t)), c.b.w > 1.5);
+	result.normal = normalize(vec3f(-slope * outward.x, -slope * outward.y, select(-1.0, 1.0, back)));
+	return result;
 }
 // Periodic slab occlusion through one caster [z, z1], mirroring the Surface shadow march.
 fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, isSelf: bool) -> f32 {
@@ -145,12 +179,22 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	return t;
 }
 @fragment fn fragment(input: VertexOut) -> @location(0) vec4f {
-	let uv = clamp(input.uv, vec2f(0.5 / 1024.0), vec2f(1.0 - 0.5 / 1024.0));
+	let uv = fract(input.uv);
 	let tex = textureSampleLevel(layers, tileSampler, uv, i32(layer.misc.x), 0.0);
 	if (tex.a < 0.08) { discard; }
 	let albedo = tex.rgb / max(tex.a, 1e-3) * layer.tint.rgb;
-	let n = normalize(input.normal);
-	let v = normalize(frame.camera.xyz - input.world);
+	var receiver = input.world;
+	var n = normalize(input.normal);
+	let own = i32(layer.misc.w);
+	let caster = frame.casters[own];
+	if (layer.material.x > 0.0 && caster.b.w > 0.5 && caster.c.x > 0.0) {
+		let dropOffset = select(vec2f(0.0), layer.style.zw, layer.style.y > 0.0);
+		let geometryUv = fract((receiver.xy - layer.origin.xy - dropOffset) / layer.origin.w);
+		let solid = solidSurface3d(receiver, geometryUv, caster);
+		receiver = solid.position;
+		n = solid.normal;
+	}
+	let v = normalize(frame.camera.xyz - receiver);
 	let metallic = clamp(layer.material.z, 0.0, 1.0);
 	let rough = clamp(layer.material.y, 0.08, 1.0);
 	let f0 = mix(vec3f(0.04), albedo, metallic);
@@ -159,13 +203,12 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	// Neutral ambient like the Surface reference: tinting it with the background colour crushed every side that
 	// faced away from a source to black, which reads as a shadow that should not be there.
 	var color = albedo * frame.ambient.w * (1.0 - metallic) * (0.8 + 0.2 * abs(n.y));
-	let own = i32(layer.misc.w);
 	if (frame.shadow.w > 0.5) {
 		color = albedo;
 	} else {
 	for (var i = 0; i < 8; i++) {
 		if (f32(i) >= frame.viewport.z) { break; }
-		let delta = frame.lights[i].position.xyz - input.world;
+		let delta = frame.lights[i].position.xyz - receiver;
 		let distance = length(delta);
 		let l = delta / max(distance, 1e-4);
 		let nlRaw = dot(n, l);
@@ -183,14 +226,14 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 		let radiance = frame.lights[i].color.rgb * frame.lights[i].color.a * attenuation;
 		var vis = 1.0;
 		if (frame.shadow.z > 0.5) {
-			vis = shadowOcclusion(input.world, frame.lights[i].position.xyz, own);
+			vis = shadowOcclusion(receiver, frame.lights[i].position.xyz, own);
 			if (frame.shadow.x > 0.0 && frame.lighting.x > 3.0) {
 				let reach = frame.shadow.x * radius;
 				let S = frame.lights[i].position.xyz;
-				vis = (vis + shadowOcclusion(input.world, S + vec3f(reach, 0.0, 0.0), own)
-					+ shadowOcclusion(input.world, S + vec3f(-reach, 0.0, 0.0), own)
-					+ shadowOcclusion(input.world, S + vec3f(0.0, reach, 0.0), own)
-					+ shadowOcclusion(input.world, S + vec3f(0.0, -reach, 0.0), own)) / 5.0;
+				vis = (vis + shadowOcclusion(receiver, S + vec3f(reach, 0.0, 0.0), own)
+					+ shadowOcclusion(receiver, S + vec3f(-reach, 0.0, 0.0), own)
+					+ shadowOcclusion(receiver, S + vec3f(0.0, reach, 0.0), own)
+					+ shadowOcclusion(receiver, S + vec3f(0.0, -reach, 0.0), own)) / 5.0;
 			}
 		}
 		var directDiffuse = vec3f(0.0);
@@ -210,7 +253,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 		}
 		if (frame.lighting.y > 0.0 && nl > 0.0) {
 			let planeZ = layer.origin.z + layer.material.x * 0.5;
-			let bounceDelta = vec3f(delta.xy, 2.0 * planeZ - frame.lights[i].position.z - input.world.z);
+			let bounceDelta = vec3f(delta.xy, 2.0 * planeZ - frame.lights[i].position.z - receiver.z);
 			let bounceDistance = length(bounceDelta);
 			let bounceL = bounceDelta / max(bounceDistance, 1e-4);
 			let bounceNl = max(dot(n, bounceL), 0.0);
@@ -230,7 +273,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	}
 	}
 	let opacity = clamp(layer.material.w, 0.0, 1.0);
-	let fogDistance = length(input.world.xy - frame.camera.xy);
+	let fogDistance = length(receiver.xy - frame.camera.xy);
 	let fog = smoothstep(frame.viewport.w * 0.55, frame.viewport.w, fogDistance) * layer.misc.z;
 	color = mix(color, frame.ambient.rgb, fog) + layer.emission.rgb * layer.emission.a;
 	if (frame.shadow.w > 0.5) {
@@ -240,7 +283,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	let alpha = tex.a * opacity;
 	var premultiplied = color * alpha;
 	if (frame.shadow.w > 0.5 && layer.style.y <= 0.0 && i32(layer.misc.x) == i32(frame.lighting.w)) {
-		let delta = (fract((input.world.xy - layer.source.xy) / layer.origin.w + vec2f(0.5)) - vec2f(0.5)) * layer.origin.w;
+		let delta = (fract((receiver.xy - layer.source.xy) / layer.origin.w + vec2f(0.5)) - vec2f(0.5)) * layer.origin.w;
 		let t = clamp(1.0 - length(delta) / layer.source.z, 0.0, 1.0);
 		premultiplied += vec3f(1.0, 0.8, 0.5) * t * t * 4.0 * tex.a * opacity;
 	}

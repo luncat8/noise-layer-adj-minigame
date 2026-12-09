@@ -121,3 +121,14 @@ validation: `node --test tests/*.test.js` 197/197, including naga validation of 
 decisions: Quality controls only light sampling while Camera Detail controls geometry; Background uses an exact screen-space radial pass instead of spending a point-light slot; Deep uses the carrier texture slot and world anchor; drop shadows use two aligned slots per layer and never mutate the original.
 pitfalls: uniform quality is `f32` until converted to `i32`; shadow flags belong only on the copied slot; mirrored bounce needs a side-lit fixture because its direct-diffuse cap is zero on an unlit top face.
 next: run the 3D adapter benchmark and DPR 1/2 manual pass on hardware, then continue with `text-layers.4-plan.md`.
+
+## Stage 11: SDF solid receivers and symmetric shadow profile (2026-12-09)
+plan id: geometry.2
+changed: `renderer-wgpu-3d.js` — fix/architecture: reconstruct solid receiver position/normal from the periodic SDF, use world-derived geometry UVs, and drive receiver plus caster bevels from one half-thickness symmetric profile.
+changed: `mesh-extrude.js` — fix: stored bevel normals now use the same half-thickness slope as the symmetric shell; vertex positions are unchanged.
+changed: `tests/mesh-extrude.test.js`, `tests/webgpu-3d.test.js`, `tests/scene3d-sides-browser.cjs` — coverage: slope contract, SDF receiver wiring, low/high detail stability, convex no-self-shadow and concave self-shadow fixtures.
+changed: `geometry.2-plan.md`, `AGENTS.md`, `findings-pitfalls-skills.md` — design: document the SDF receiver contract and profile-scale pitfall.
+validation: `node --test tests/*.test.js` 199/199 with WGSL validation; SwiftShader side fixture low/high mean delta 0.206 → 0.041, max 7 → 3; convex shadow delta 0, concave lip changes 342 px; lighting-control pixel pass has no GPU/page errors.
+decisions: the mesh remains the silhouette/topology source; colour UVs stay inward-pulled for alpha fringe, while geometry UVs come from world position minus drop offset. Shadow bias is unchanged because receiver/caster height agreement, not more bias, fixes the false self-shadow.
+pitfalls: a symmetric mesh descending half thickness cannot share the 2D Surface full-thickness shadow profile; keep the 3D scale explicit and test the slope.
+next: hardware-adapter DPR 1/2 visual pass on rounded/chamfer presets, especially grazing lights and narrow holes.
