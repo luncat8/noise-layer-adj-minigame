@@ -698,6 +698,8 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			}
 			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
 			updateBackground(world.bg);
+			// The 3D slab march and rim profile read sdfArray; only the Surface renderer computes l.sdf, so ensure it here.
+			for (const l of world.layers) if (l.visible) surfaceLayerSdf(l);
 			syncSdf(world);
 			const encoder = device.createCommandEncoder();
 			clearEmission(encoder);
