@@ -87,3 +87,12 @@ performance: nine-run pre/post medians at 128/256/512 were 10.499/38.085/142.580
 decisions: preserve extraction results exactly; 15 profile/shape hashes and all 3 benchmark mesh hashes match the prior output.
 coverage: mock boot and Node extraction measurements; no real-adapter 3D frame timings or visual pass in this sandbox.
 next: run the camera/light wheel manual pass and the 3D adapter benchmark on hardware.
+
+## Stage 8: post-attempt 3D symptom fixes (2026-12-09)
+plan id: geometry.2
+changed: `renderer-wgpu-3d.js` — fix: transmission/rim/rimWidth/texel scale now write Layer.pad (base+20..23) and tint (base+12..15) stays white; they had landed in tint, multiplying albedo by (0,0,4) (blue renders) while pad stayed 0 (backlight/rim/transmission dead).
+changed: `camera3d.js` — fix: `createCamera3d` records `stackDs` so later depth-scale changes are detected against the camera's stack centre.
+changed: `app.js` — fix: `syncCameraStack` re-aims `target[2]` when depth scale moves the stack (called from enterScene3d and the frame loop; restoreCamera records stackDs); `cameraPointer` passes an indexed hit array (the `{x,y,z}` object left hit.x/y at 0, freezing the cursor light at centre); `leaveScene3d` promotes a restored emission state to Surface when Solid is on and remembers it for un-toggling.
+validation: per-file `node --test` — 190 pass / 1 optional skip; browser pass (/tmp/verify3d.cjs, /tmp/verify-ds.cjs): entry framing tz=0.4, cursor tracks (0.35,0.60)->(0.85,0.98), 3D avg rgb 116/109/99 (green/red 0.94 vs 0.011 before), transmission +15% avg and rim edge glow visible, ds=0.5 re-aims tz=1 on the next frame, Solid ON in 3D -> Playground keeps Surface and Solid-off restores emission, no page errors.
+decisions: sync fires only when depthScale actually changed so saved camera z-pans survive; frame[94] still reads the nonexistent `lighting.shadow` (shadows always on in 3D) — Shadows-seg wiring left for a user decision.
+next: user answers on symptom-2 scope, Shadows gate wiring, and greying 2D-only sliders while in 3D.
