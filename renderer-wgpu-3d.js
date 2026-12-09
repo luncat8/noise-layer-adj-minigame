@@ -495,12 +495,14 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			layerData[base + 9] = isSheet ? 0 : mesh.originOffset;
 			layerData[base + 10] = camera.fog;
 			layerData[base + 11] = layerIndex;
-			layerData[base + 12] = layer.material.transmission ?? 0;
-			layerData[base + 13] = layer.material.rim ?? 0;
-			layerData[base + 14] = rimWidth;
-			layerData[base + 15] = period * minDim / tilePx;
+			// Tint (12..15) stays white; pad (20..23) carries transmission/rim/rimWidth/texel scale — the shader reads Layer.pad there.
+			layerData[base + 12] = layerData[base + 13] = layerData[base + 14] = layerData[base + 15] = 1;
 			wgpu3dColor(layer.material.emissive, layerData, base + 16);
 			layerData[base + 19] = layer.material.emissiveStrength || 0;
+			layerData[base + 20] = layer.material.transmission ?? 0;
+			layerData[base + 21] = layer.material.rim ?? 0;
+			layerData[base + 22] = rimWidth;
+			layerData[base + 23] = period * minDim / tilePx;
 			// For ArrayBufferView data, writeBuffer's dataOffset and size are in
 			// elements (Float32 values here), not bytes.
 			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base, uniformStride / 4);
