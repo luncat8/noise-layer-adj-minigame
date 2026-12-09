@@ -214,7 +214,18 @@ app.restoreCamera = function (saved) {
 	cam.yaw = saved.yaw; cam.pitch = saved.pitch; cam.distance = saved.distance;
 	cam.target = saved.target.slice(); cam.fov = saved.fov;
 	cam.meshQuality = saved.meshQuality; cam.fog = saved.fog;
+	cam.stackDs = app.world.lighting?.depthScale ?? 0.2;
 	updateCamera3d(cam, 1);
+};
+
+// Depth-scale changes move the stack centre; re-aim target z so framing and the cursor-light plane stay aligned. User z-pans survive until the next depth change.
+app.syncCameraStack = function () {
+	const cam = app.camera;
+	if (!cam) return;
+	const ds = app.world.lighting?.depthScale ?? 0.2;
+	if (cam.stackDs === ds) return;
+	cam.stackDs = ds;
+	cam.target[2] = app.world.layers.length * 0.5 * ds;
 };
 
 app.enterScene3d = function () {
@@ -240,6 +251,7 @@ app.enterScene3d = function () {
 		rememberKeptLightSettings(w);
 	}
 	resetLightOff();
+	app.syncCameraStack();
 	if (!isWorldSolid(w)) app.setStatus("3D planes are thin — turn on Solid or raise Thickness to extrude.", false);
 };
 
@@ -251,6 +263,19 @@ app.leaveScene3d = function () {
 		w.lights = prepareLights(prev.lights);
 		cursorLight.on = prev.cursorOn;
 		scene3dWorldMemory.delete(w);
+	}
+	// Solid needs Surface shading in 2D: promote a restored emission state and remember it so un-toggling Solid returns to emission.
+	if (isWorldSolid(w) && w.lighting.mode !== "surface") {
+		if (!solidWorldMemory.has(w)) solidWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
+		w.lighting.mode = "surface";
+		const dark = !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
+		if (dark) {
+			w.lighting.ambient = 0.12;
+			w.lighting.depthScale = 0.12;
+			w.lighting.softness = 0.25;
+			spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
+		}
+		rememberKeptLightSettings(w);
 	}
 	resetLightOff();
 };
@@ -302,11 +327,11 @@ app.cameraReset = function () {
 app.cameraPointer = function (u, v) {
 	const cam = app.ensureCamera();
 	const ray = camera3dRay(cam, u, v);
-	const hit = { x: 0, y: 0, z: 0 };
+	const hit = [0, 0, 0];
 	if (!camera3dPlaneHit(ray, cursorLight.z * (app.world.lighting.depthScale ?? 0.2), hit)) return false;
 	const minDim = Math.min(window.innerWidth || 800, window.innerHeight || 400);
-	cursorLight.x = (hit.x * minDim + (window.innerWidth || 800) * 0.5) / (window.innerWidth || 800);
-	cursorLight.y = (hit.y * minDim + (window.innerHeight || 400) * 0.5) / (window.innerHeight || 400);
+	cursorLight.x = (hit[0] * minDim + (window.innerWidth || 800) * 0.5) / (window.innerWidth || 800);
+	cursorLight.y = (hit[1] * minDim + (window.innerHeight || 400) * 0.5) / (window.innerHeight || 400);
 	return true;
 };
 
@@ -461,6 +486,7 @@ app.startLoop = function (renderer) {
 			const canv = $("canv");
 			const rect = canv && typeof canv.getBoundingClientRect === "function" ? canv.getBoundingClientRect() : null;
 			const aspect = rect && rect.height ? rect.width / rect.height : 1;
+			app.syncCameraStack();
 			updateCamera3d(app.ensureCamera(), aspect, dt);
 			app.renderer.render3D(app.world, app.camera, app.cameraOptions);
 			if (app.ui && now - app.compassClock > 66) {
