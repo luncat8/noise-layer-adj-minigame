@@ -49,7 +49,7 @@ function lightingGroup() {
 	const remember = () => { if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(w()); };
 	const setLighting = (key, value) => { w().lighting[key] = value; remember(); };
 	const modeRow = elt("label", "row");
-	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion; blend modes, depth fade, drop shadows, dim and the Shadows setting apply to Emission only.";
+	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion; blend modes, depth fade, drop shadows and dim apply to Emission only.";
 	modeRow.append(elt("span", "row-label", "Mode"));
 	const mode = makeSeg({
 		options: [
@@ -104,7 +104,7 @@ function lightingGroup() {
 	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes.");
 
 	const shadowRow = elt("label", "row");
-	shadowRow.title = "Shadows from dynamic lights: layer silhouettes offset away from the light, projected cutouts inside the pool, or none.";
+	shadowRow.title = "Shadows from dynamic lights: layer silhouettes offset away from the light, projected cutouts inside the pool, or none; off also disables the shadow march in 3D.";
 	shadowRow.append(elt("span", "row-label", "Shadows"));
 	const shadow = makeSeg({
 		options: [
