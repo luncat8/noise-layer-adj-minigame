@@ -109,3 +109,15 @@ changed: `geometry.2-plan.md` — Stage 10 design: parity section mapping Qualit
 validation: per-file `node --test` — 21 files, 192 pass / 0 fail. Browser (SwiftShader): deterministic blob scene shadows on vs off differ on 53887 px (mean diff 94); default scene differs on 341328 px, luma 53 (both lights occluded) → 109 (gate off); pre-SDF-fix runs were byte-identical, which is how the missing `l.sdf` was found; gate values confirmed at upload (`gate 1→0`, `casters 4`); both tooltips verified in the DOM; no page errors.
 decisions: parity is semantic, not pixel-exact, and reuses the existing controls — no new UI; Depth fade keeps driving Emission while Solid keeps the Camera Fog slider; Drop shadow stays emission-only, matching 2D; SDF ensure runs for all visible layers because the rim profile needs it on thin sheets too.
 next: user review of the Stage 10 parity plan before implementation.
+
+## Stage 10: 3D lighting parity and frame-owner extraction (2026-12-09)
+plan id: geometry.2
+changed: `renderer-wgpu-3d-frame.js` — feature/architecture: owns frame, light, caster and paired layer/shadow uniform packing plus preallocated draw records; maps Quality to 3/6/12 steps and keeps Emission-only flags out of Solid.
+changed: `renderer-wgpu-3d.js` — feature: dynamic shadow budget, low single-tap softness, direct-diffuse-capped mirrored bounce, Emission backdrop/carrier/depth-fade shading, offset drop-shadow draws and symmetric front/back self-shadow bias.
+changed: `ui/scene-controls.js` — copy: tooltips describe the live 3D meanings of Quality, Bounce, Ambient, Depth scale, Background light and Deep.
+changed: `tests/webgpu-3d-frame.test.js`, `tests/webgpu-3d.test.js`, `tests/scene3d-lighting-browser.cjs` — coverage: packing contracts, paired slots, pipeline layout and deterministic SwiftShader control-isolation/side-shadow pixels.
+changed: `index.html`, `tests/boot.test.js`, `tests/webgpu.test.js`, `tests/wgsl.test.js`, `geometry.2-plan.md`, `AGENTS.md`, `findings-pitfalls-skills.md` — wiring/design: load the frame owner before the GPU pass and document the shipped parity contract.
+validation: `node --test tests/*.test.js` 197/197, including naga validation of every WGSL module; SwiftShader 320×240 pixel pass: shadows 20,738 px, bounce 534 px, quality 410 px, drop shadow 202 px, background 93 px, deep 15,214 px, fade 30,774 px; five out-of-mode toggles changed 0 px; no page or GPU validation errors.
+decisions: Quality controls only light sampling while Camera Detail controls geometry; Background uses an exact screen-space radial pass instead of spending a point-light slot; Deep uses the carrier texture slot and world anchor; drop shadows use two aligned slots per layer and never mutate the original.
+pitfalls: uniform quality is `f32` until converted to `i32`; shadow flags belong only on the copied slot; mirrored bounce needs a side-lit fixture because its direct-diffuse cap is zero on an unlit top face.
+next: run the 3D adapter benchmark and DPR 1/2 manual pass on hardware, then continue with `text-layers.4-plan.md`.

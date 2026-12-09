@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-geometry.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'));
-Object.assign(globalThis, require('../camera3d.js'), require('../mesh-extrude.js'), require('../renderer-wgpu-3d.js'));
+Object.assign(globalThis, require('../camera3d.js'), require('../mesh-extrude.js'), require('../renderer-wgpu-3d-frame.js'), require('../renderer-wgpu-3d.js'));
 const { createWgpuRenderer, wgpuMapColor, wgpuBlend, wgpuShaders, wgpuCommon, COMPOSE_SLOTS, EMIT_SLOTS } = require('../renderer-wgpu.js');
 globalThis.wgpuCommon = wgpuCommon;
 

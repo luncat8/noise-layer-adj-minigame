@@ -1,22 +1,21 @@
 // owns: WebGPU perspective mesh pipelines, instanced tile rendering and GPU mesh lifecycle
 // edit for: 3D depth/MSAA, mesh uploads, materials and per-frame tile draws
 
-const WGPU3D_INSTANCE_CAP = 169;
 const WGPU3D_LAYER_CAP = 6;
-const WGPU3D_UNIFORM_BYTES = 96;
-const WGPU3D_LIGHT_CAP = 8;
-const WGPU3D_SHADOW_STEPS = 6;
-const EMPTY_WGPU3D_LIGHTS = [];
+const WGPU3D_SHADOW_STEP_CAP = 12;
 
 const wgpu3dShader = `
 struct Light { position: vec4f, color: vec4f };
 struct Caster { a: vec4f, b: vec4f, c: vec4f };
 struct Frame {
 	vp: mat4x4f, camera: vec4f, ambient: vec4f, viewport: vec4f,
-	lights: array<Light, 8>, shadow: vec4f, right: vec4f, up: vec4f,
-	casters: array<Caster, 6>,
+	lights: array<Light, 8>, shadow: vec4f, lighting: vec4f, emission: vec4f,
+	right: vec4f, up: vec4f, casters: array<Caster, 6>,
 };
-struct Layer { origin: vec4f, material: vec4f, misc: vec4f, tint: vec4f, emission: vec4f, pad: vec4f };
+struct Layer {
+	origin: vec4f, material: vec4f, misc: vec4f, tint: vec4f, emission: vec4f,
+	pad: vec4f, style: vec4f, source: vec4f,
+};
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var layers: texture_2d_array<f32>;
 @group(0) @binding(2) var tileSampler: sampler;
@@ -27,7 +26,8 @@ struct VertexOut { @builtin(position) clip: vec4f, @location(0) world: vec3f, @l
 @vertex fn vertex(@location(0) pos: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) tileOffset: vec2f) -> VertexOut {
 	var out: VertexOut;
 	let period = layer.origin.w;
-	let xy = (pos.xy + vec2f(layer.misc.y)) * period + layer.origin.xy + tileOffset;
+	let dropOffset = select(vec2f(0.0), layer.style.zw, layer.style.y > 0.0);
+	let xy = (pos.xy + vec2f(layer.misc.y)) * period + layer.origin.xy + tileOffset + dropOffset;
 	let z = layer.origin.z + pos.z * layer.material.x;
 	out.world = vec3f(xy, z);
 	out.clip = frame.vp * vec4f(out.world, 1.0);
@@ -85,7 +85,7 @@ fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 	}
 	let band = c.c.x * 1024.0 / c.a.z;
 	let bias = select(0.0, thickness * 0.02, isSelf);
-	let taps = select(1i, ${WGPU3D_SHADOW_STEPS}i, span > 1.0);
+	let taps = select(1i, max(1i, min(i32(frame.lighting.x), ${WGPU3D_SHADOW_STEP_CAP}i)), span > 1.0);
 	let stepK = (hi - lo) / f32(taps);
 	var block = 0.0;
 	for (var si = 0i; si < taps; si++) {
@@ -96,8 +96,11 @@ fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 		let zRel = P.z + k * dz - c.a.w;
 		if (band > 0.0 && texels < band) {
 			let hFront = edgeHeight3d(c.b.w, max(texels, 0.0) / band, thickness);
-			if (zRel < hFront - bias || zRel > thickness - hFront + bias) { continue; }
-		} else if (isSelf && zRel <= bias) {
+			let hBack = thickness - hFront;
+			if (isSelf) {
+				if (zRel <= hFront + bias || zRel >= hBack - bias) { continue; }
+			} else if (zRel < hFront || zRel > hBack) { continue; }
+		} else if (isSelf && (zRel <= bias || zRel >= thickness - bias)) {
 			continue;
 		}
 		let hit = min(texels + 0.5, 1.0);
@@ -179,7 +182,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 		var vis = 1.0;
 		if (frame.shadow.z > 0.5) {
 			vis = shadowOcclusion(input.world, frame.lights[i].position.xyz, own);
-			if (frame.shadow.x > 0.0) {
+			if (frame.shadow.x > 0.0 && frame.lighting.x > 3.0) {
 				let reach = frame.shadow.x * radius;
 				let S = frame.lights[i].position.xyz;
 				vis = (vis + shadowOcclusion(input.world, S + vec3f(reach, 0.0, 0.0), own)
@@ -188,8 +191,10 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 					+ shadowOcclusion(input.world, S + vec3f(0.0, -reach, 0.0), own)) / 5.0;
 			}
 		}
+		var directDiffuse = vec3f(0.0);
 		if (nl > 0.0) {
-			color += (albedo * (vec3f(1.0) - f) * (1.0 - metallic) / 3.14159265 + spec) * radiance * nl * vis;
+			directDiffuse = albedo * (vec3f(1.0) - f) * (1.0 - metallic) / 3.14159265 * radiance * nl * vis;
+			color += directDiffuse + spec * radiance * nl * vis;
 		} else if (hasThin) {
 			var back = albedo * transmission * (-nlRaw) / 3.14159265;
 			if (rim > 0.0) {
@@ -201,14 +206,53 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 			}
 			color += back * radiance * vis;
 		}
+		if (frame.lighting.y > 0.0 && nl > 0.0) {
+			let planeZ = layer.origin.z + layer.material.x * 0.5;
+			let bounceDelta = vec3f(delta.xy, 2.0 * planeZ - frame.lights[i].position.z - input.world.z);
+			let bounceDistance = length(bounceDelta);
+			let bounceL = bounceDelta / max(bounceDistance, 1e-4);
+			let bounceNl = max(dot(n, bounceL), 0.0);
+			if (bounceNl > 0.0) {
+				let bounceH = normalize(v + bounceL);
+				let bounceNv = max(dot(n, v), 1e-4);
+				let bounceNh = max(dot(n, bounceH), 0.0);
+				let bounceVh = max(dot(v, bounceH), 0.0);
+				let bounceF = fresnel(bounceVh, f0);
+				let bounceSpec = distribution(bounceNh, rough) * smith(bounceNl, rough) * smith(bounceNv, rough) * bounceF / max(4.0 * bounceNl * bounceNv, 1e-4);
+				let bounceAttenuation = 1.0 / (bounceDistance * bounceDistance + radius * radius);
+				let bounceRadiance = frame.lights[i].color.rgb * frame.lights[i].color.a * bounceAttenuation;
+				let bounceColor = (albedo * (vec3f(1.0) - bounceF) * (1.0 - metallic) / 3.14159265 + bounceSpec) * bounceRadiance * bounceNl;
+				color += min(bounceColor * (frame.lighting.y * 0.5), directDiffuse);
+			}
+		}
 	}
 	}
 	let opacity = clamp(layer.material.w, 0.0, 1.0);
 	let fogDistance = length(input.world.xy - frame.camera.xy);
 	let fog = smoothstep(frame.viewport.w * 0.55, frame.viewport.w, fogDistance) * layer.misc.z;
 	color = mix(color, frame.ambient.rgb, fog) + layer.emission.rgb * layer.emission.a;
+	if (frame.shadow.w > 0.5) {
+		if (layer.style.y > 0.0) { color = mix(color, frame.ambient.rgb, layer.style.y); }
+		else { color = mix(color, frame.ambient.rgb, frame.emission.x * layer.style.x); }
+	}
 	let alpha = tex.a * opacity;
-	return vec4f(color * alpha, alpha);
+	var premultiplied = color * alpha;
+	if (frame.shadow.w > 0.5 && layer.style.y <= 0.0 && i32(layer.misc.x) == i32(frame.lighting.w)) {
+		let delta = (fract((input.world.xy - layer.source.xy) / layer.origin.w + vec2f(0.5)) - vec2f(0.5)) * layer.origin.w;
+		let t = clamp(1.0 - length(delta) / layer.source.z, 0.0, 1.0);
+		premultiplied += vec3f(1.0, 0.8, 0.5) * t * t * 4.0 * tex.a * opacity;
+	}
+	return vec4f(premultiplied, alpha);
+}
+@vertex fn backgroundVertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+	var p = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+	return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn backgroundFragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+	let center = frame.viewport.xy * 0.5;
+	let radius = 0.55 * min(frame.viewport.x, frame.viewport.y);
+	let t = clamp(1.0 - distance(p.xy, center) / radius, 0.0, 1.0);
+	return vec4f(vec3f(1.0, 0.72, 0.42) * t * t * 4.0, 1.0);
 }
 `;
 
@@ -217,8 +261,8 @@ struct Light { position: vec4f, color: vec4f };
 struct Caster { a: vec4f, b: vec4f, c: vec4f };
 struct Frame {
 	vp: mat4x4f, camera: vec4f, ambient: vec4f, viewport: vec4f,
-	lights: array<Light, 8>, shadow: vec4f, right: vec4f, up: vec4f,
-	casters: array<Caster, 6>,
+	lights: array<Light, 8>, shadow: vec4f, lighting: vec4f, emission: vec4f,
+	right: vec4f, up: vec4f, casters: array<Caster, 6>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @location(1) @interpolate(flat) light: u32 };
@@ -241,22 +285,11 @@ struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @
 }
 `;
 
-function wgpu3dLinearChannel(value) {
-	return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-}
-
-function wgpu3dColor(hex, out, offset) {
-	const value = Number.parseInt(String(hex || '#000000').slice(1), 16) || 0;
-	out[offset] = wgpu3dLinearChannel(((value >> 16) & 255) / 255);
-	out[offset + 1] = wgpu3dLinearChannel(((value >> 8) & 255) / 255);
-	out[offset + 2] = wgpu3dLinearChannel((value & 255) / 255);
-}
-
 async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView, sdfSampler, slotOf, maxLayers = WGPU3D_LAYER_CAP }) {
 	const alignment = device.limits.minUniformBufferOffsetAlignment;
 	const uniformStride = Math.ceil(WGPU3D_UNIFORM_BYTES / alignment) * alignment;
 	const frameBuffer = device.createBuffer({ size: 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-	const layerBuffer = device.createBuffer({ size: uniformStride * maxLayers, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+	const layerBuffer = device.createBuffer({ size: uniformStride * maxLayers * 2, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 	const tileBuffer = device.createBuffer({ size: maxLayers * WGPU3D_INSTANCE_CAP * 8, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
 	const frameLayout = device.createBindGroupLayout({ entries: [
 		{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
@@ -276,24 +309,34 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		{ arrayStride: 32, stepMode: 'vertex', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
 		{ arrayStride: 8, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x2' }] },
 	];
+	const meshModule = device.createShaderModule({ code: wgpu3dShader });
 	const makePipeline = (sampleCount, topology = 'triangle-list', depthWriteEnabled = true) => {
-		const module = device.createShaderModule({ code: wgpu3dShader });
 		return device.createRenderPipelineAsync({
 			layout: pipelineLayout,
-			vertex: { module, entryPoint: 'vertex', buffers: vertexBuffers },
-			fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }] },
+			vertex: { module: meshModule, entryPoint: 'vertex', buffers: vertexBuffers },
+			fragment: { module: meshModule, entryPoint: 'fragment', targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }] },
 			primitive: { topology, cullMode: topology === 'triangle-list' ? 'back' : 'none' },
 			depthStencil: { format: 'depth24plus', depthWriteEnabled, depthCompare: depthWriteEnabled ? 'less' : 'less-equal' },
 			multisample: { count: sampleCount },
 		});
 	};
-	const spriteLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout] });
-	const makeSpritePipeline = (sampleCount) => {
-		const module = device.createShaderModule({ code: wgpu3dSpriteShader });
+	const frameOnlyLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout] });
+	const makeBackgroundPipeline = (sampleCount) => {
 		return device.createRenderPipelineAsync({
-			layout: spriteLayout,
-			vertex: { module, entryPoint: 'spriteVertex', buffers: [{ arrayStride: 8, stepMode: 'vertex', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] }] },
-			fragment: { module, entryPoint: 'spriteFragment', targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }] },
+			layout: frameOnlyLayout,
+			vertex: { module: meshModule, entryPoint: 'backgroundVertex' },
+			fragment: { module: meshModule, entryPoint: 'backgroundFragment', targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }] },
+			primitive: { topology: 'triangle-list', cullMode: 'none' },
+			depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+			multisample: { count: sampleCount },
+		});
+	};
+	const spriteModule = device.createShaderModule({ code: wgpu3dSpriteShader });
+	const makeSpritePipeline = (sampleCount) => {
+		return device.createRenderPipelineAsync({
+			layout: frameOnlyLayout,
+			vertex: { module: spriteModule, entryPoint: 'spriteVertex', buffers: [{ arrayStride: 8, stepMode: 'vertex', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] }] },
+			fragment: { module: spriteModule, entryPoint: 'spriteFragment', targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }] },
 			primitive: { topology: 'triangle-list', cullMode: 'none' },
 			depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
 			multisample: { count: sampleCount },
@@ -306,25 +349,23 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		if (!device.popErrorScope) return result;
 		return await device.popErrorScope() ? null : result;
 	};
-	let solid, wire, translucent, msaa, translucentMsaa, sprite, spriteMsaa;
+	let solid, wire, translucent, msaa, translucentMsaa, background, backgroundMsaa, sprite, spriteMsaa;
 	try {
 		solid = await makePipeline(1);
 		wire = await makePipeline(1, 'line-list', false);
 		translucent = await makePipeline(1, 'triangle-list', false);
+		background = await makeBackgroundPipeline(1);
 		sprite = await makeSpritePipeline(1);
 		msaa = await optionalPipeline(makePipeline);
 		translucentMsaa = await optionalPipeline((n) => makePipeline(n, 'triangle-list', false));
+		backgroundMsaa = await optionalPipeline(makeBackgroundPipeline);
 		spriteMsaa = await optionalPipeline(makeSpritePipeline);
 	} catch (error) {
 		frameBuffer.destroy(); layerBuffer.destroy(); tileBuffer.destroy();
 		throw error;
 	}
 	const buffers = new Map();
-	const frame = new Float32Array(256);
-	const layerData = new Float32Array(uniformStride / 4 * maxLayers);
-	const tiles = new Float32Array(WGPU3D_INSTANCE_CAP * 2);
-	const colorScratch = new Float32Array(3);
-	const range = { ixMin: 0, ixMax: -1, iyMin: 0, iyMax: -1, count: 0 };
+	const frameState = createWgpu3dFrameState(maxLayers, uniformStride);
 	const target = { width: 0, height: 0, depth: null, depthView: null, msaaColor: null, msaaColorView: null, msaaDepth: null, msaaDepthView: null };
 	const colorAttachment = { view: null, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } };
 	const depthAttachment = { view: null, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'store' };
@@ -393,6 +434,23 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		buffers.set(layer, entry);
 		return entry;
 	};
+	const drawItem = (pass, item, pipeline, wireframe, shadow) => {
+		pass.setPipeline(pipeline);
+		pass.setBindGroup(0, frameGroup);
+		pass.setBindGroup(1, layerGroup, [(shadow ? item.shadowSlot : item.layerSlot) * 4]);
+		pass.setVertexBuffer(0, item.isSheet ? sheetVertex : item.entry.vertex);
+		pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
+		pass.setIndexBuffer(item.isSheet ? sheetIndex : item.entry.index, 'uint32');
+		pass.drawIndexed(item.isSheet ? 6 : item.mesh.indices.length, item.instanceCount);
+		if (shadow || item.isSheet || !wireframe || !item.entry.wire) return;
+		pass.setPipeline(wire);
+		pass.setBindGroup(0, frameGroup);
+		pass.setBindGroup(1, layerGroup, [item.layerSlot * 4]);
+		pass.setVertexBuffer(0, item.entry.vertex);
+		pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
+		pass.setIndexBuffer(item.entry.wire, 'uint32');
+		pass.drawIndexed(item.mesh.indices.length * 2, item.instanceCount);
+	};
 	const render = (encoder, outputView, world, camera, options = {}) => {
 		if (disposed) return;
 		const width = options.width, height = options.height;
@@ -408,139 +466,38 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		depthAttachment.view = useMsaa ? target.msaaDepthView : target.depthView;
 		depthAttachment.depthStoreOp = useMsaa ? 'discard' : 'store';
 		const pass = encoder.beginRenderPass(passDescriptor);
-		const dpr = options.dpr || 1, minDim = Math.min(width / dpr, height / dpr), depthScale = world.lighting?.depthScale ?? 0.2;
+		const dpr = options.dpr || 1;
 		updateCamera3d(camera, width / height);
-		frame.set(camera.viewProjection, 0);
-		frame.set(camera.position, 16);
-		frame[19] = 1;
-		const ambient = world.lighting?.ambient || 0;
-		wgpu3dColor(world.bg, colorScratch, 0);
-		frame[20] = colorScratch[0]; frame[21] = colorScratch[1]; frame[22] = colorScratch[2]; frame[23] = ambient;
-		frame[24] = width; frame[25] = height; frame[26] = 0; frame[27] = Math.max(1, camera.fog * camera.distance * 8);
-		let lightCount = 0;
-		for (const light of world.lights || EMPTY_WGPU3D_LIGHTS) {
-			if (lightCount >= WGPU3D_LIGHT_CAP) break;
-			const o = 28 + lightCount * 8;
-			frame[o] = (light.x * width / dpr - width / dpr * 0.5) / minDim;
-			frame[o + 1] = (light.y * height / dpr - height / dpr * 0.5) / minDim;
-			frame[o + 2] = light.z * depthScale;
-			frame[o + 3] = Math.max(0.05, light.radius ?? 0.3);
-			frame[o + 4] = light.color?.[0] ?? 1;
-			frame[o + 5] = light.color?.[1] ?? 0.9;
-			frame[o + 6] = light.color?.[2] ?? 0.7;
-			frame[o + 7] = Math.max(0, light.i ?? 1) * 20;
-			lightCount++;
+		updateWgpu3dFrame(frameState, world, camera, width, height, dpr, slotOf, meshGpu);
+		device.queue.writeBuffer(frameBuffer, 0, frameState.frame);
+		if (frameState.count) {
+			device.queue.writeBuffer(layerBuffer, 0, frameState.layerData, 0, frameState.count * 2 * uniformStride / 4);
+			device.queue.writeBuffer(tileBuffer, 0, frameState.tiles, 0, frameState.count * WGPU3D_INSTANCE_CAP * 2);
 		}
-		if (typeof cursorLight !== 'undefined' && cursorLight.on && lightCount < WGPU3D_LIGHT_CAP) {
-			const o = 28 + lightCount * 8;
-			frame[o] = (cursorLight.x * width / dpr - width / dpr * 0.5) / minDim;
-			frame[o + 1] = (cursorLight.y * height / dpr - height / dpr * 0.5) / minDim;
-			frame[o + 2] = cursorLight.z * depthScale;
-			frame[o + 3] = Math.max(0.05, cursorLight.radius ?? 0.3);
-			frame[o + 4] = cursorLight.color[0]; frame[o + 5] = cursorLight.color[1]; frame[o + 6] = cursorLight.color[2];
-			frame[o + 7] = Math.max(0, cursorLight.i) * 20;
-			lightCount++;
-		}
-		frame[26] = lightCount;
-		frame[92] = world.lighting?.softness ?? 0;
-		frame[93] = 0;
-		frame[94] = world.lightShadow === 'off' ? 0 : 1;
-		frame[95] = world.lighting?.mode === 'emission' ? 1 : 0;
-		frame[96] = Math.cos(camera.yaw); frame[97] = 0; frame[98] = Math.sin(camera.yaw); frame[99] = 0;
-		frame[100] = -Math.sin(camera.pitch) * Math.sin(camera.yaw); frame[101] = Math.cos(camera.pitch); frame[102] = Math.sin(camera.pitch) * Math.cos(camera.yaw); frame[103] = 0;
-		const drawQueue = [];
-		const rimWidth = world.lighting?.rimWidth ?? 4;
-		const tilePx = typeof TILE !== 'undefined' ? TILE : 1024;
-		let layerIndex = 0;
-		for (let i = 0; i < world.layers.length && layerIndex < maxLayers; i++) {
-			const layer = world.layers[i];
-			if (!layer.visible) continue;
-			const period = 512 * layer.scale / minDim;
-			const frontZ = (i + 0.5) * depthScale;
-			const backZ = frontZ + layer.material.thickness * depthScale;
-			camera3dTileRange(camera, frontZ, backZ, period, layer.ox / minDim, layer.oy / minDim, Math.max(1, camera.fog * 8), range);
-			const instanceCount = Math.min(WGPU3D_INSTANCE_CAP, range.count);
-			if (!instanceCount) continue;
-			let n = 0;
-			for (let y = range.iyMin; y <= range.iyMax && n < instanceCount; y++) for (let x = range.ixMin; x <= range.ixMax && n < instanceCount; x++) {
-				tiles[n * 2] = x * period; tiles[n * 2 + 1] = y * period; n++;
-			}
-			const isSheet = layer.material.thickness === 0;
-			const entry = isSheet ? null : meshGpu(layer, camera.meshQuality);
-			const mesh = entry?.mesh;
-			const slot = slotOf(layer);
-			const caster = 104 + layerIndex * 12;
-			frame[caster] = layer.ox / minDim - width / dpr / minDim * 0.5;
-			frame[caster + 1] = layer.oy / minDim - height / dpr / minDim * 0.5;
-			frame[caster + 2] = period;
-			frame[caster + 3] = frontZ;
-			frame[caster + 4] = backZ;
-			frame[caster + 5] = slot;
-			frame[caster + 6] = layer.opacity;
-			frame[caster + 7] = layer.material.edge === 'chamfer' ? 1 : layer.material.edge === 'rounded' ? 2 : 0;
-			frame[caster + 8] = (layer.material.edgeWidth ?? 0) / minDim;
-			frame[caster + 9] = layer.material.thickness * depthScale;
-			frame[caster + 10] = 0; frame[caster + 11] = 0;
-			frame[93] = layerIndex + 1;
-			const base = layerIndex * uniformStride / 4;
-			layerData[base] = layer.ox / minDim - width / dpr / minDim * 0.5;
-			layerData[base + 1] = layer.oy / minDim - height / dpr / minDim * 0.5;
-			layerData[base + 2] = (i + 0.5) * depthScale;
-			layerData[base + 3] = period;
-			layerData[base + 4] = layer.material.thickness * depthScale;
-			layerData[base + 5] = layer.material.roughness;
-			layerData[base + 6] = layer.material.metallic;
-			layerData[base + 7] = layer.opacity;
-			layerData[base + 8] = slot;
-			layerData[base + 9] = isSheet ? 0 : mesh.originOffset;
-			layerData[base + 10] = camera.fog;
-			layerData[base + 11] = layerIndex;
-			// Tint (12..15) stays white; pad (20..23) carries transmission/rim/rimWidth/texel scale — the shader reads Layer.pad there.
-			layerData[base + 12] = layerData[base + 13] = layerData[base + 14] = layerData[base + 15] = 1;
-			wgpu3dColor(layer.material.emissive, layerData, base + 16);
-			layerData[base + 19] = layer.material.emissiveStrength || 0;
-			layerData[base + 20] = layer.material.transmission ?? 0;
-			layerData[base + 21] = layer.material.rim ?? 0;
-			layerData[base + 22] = rimWidth;
-			layerData[base + 23] = period * minDim / tilePx;
-			// For ArrayBufferView data, writeBuffer's dataOffset and size are in
-			// elements (Float32 values here), not bytes.
-			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base, uniformStride / 4);
-			const instanceOffset = layerIndex * WGPU3D_INSTANCE_CAP * 8;
-			device.queue.writeBuffer(tileBuffer, instanceOffset, tiles, 0, instanceCount * 2);
-			drawQueue.push({ layerIndex, instanceOffset, instanceCount, isSheet, entry, mesh, translucent: layer.opacity < 0.999 });
-			layerIndex++;
-		}
-				device.queue.writeBuffer(frameBuffer, 0, frame);
-		const drawItem = (item, pipeline) => {
-			pass.setPipeline(pipeline);
+		if (frameState.frame[98] > 0.5) {
+			pass.setPipeline(useMsaa && backgroundMsaa ? backgroundMsaa : background);
 			pass.setBindGroup(0, frameGroup);
-			pass.setBindGroup(1, layerGroup, [item.layerIndex * uniformStride]);
-			pass.setVertexBuffer(0, item.isSheet ? sheetVertex : item.entry.vertex);
-			pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
-			pass.setIndexBuffer(item.isSheet ? sheetIndex : item.entry.index, 'uint32');
-			pass.drawIndexed(item.isSheet ? 6 : item.mesh.indices.length, item.instanceCount);
-			if (!item.isSheet && options.wireframe && item.entry.wire) {
-				pass.setPipeline(wire);
-				pass.setBindGroup(0, frameGroup);
-				pass.setBindGroup(1, layerGroup, [item.layerIndex * uniformStride]);
-				pass.setVertexBuffer(0, item.entry.vertex);
-				pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
-				pass.setIndexBuffer(item.entry.wire, 'uint32');
-				pass.drawIndexed(item.mesh.indices.length * 2, item.instanceCount);
-			}
-		};
-		for (let i = 0; i < drawQueue.length; i++) {
-			if (!drawQueue[i].translucent) drawItem(drawQueue[i], useMsaa ? msaa : solid);
+			pass.draw(3);
 		}
-		for (let i = drawQueue.length - 1; i >= 0; i--) {
-			if (drawQueue[i].translucent) drawItem(drawQueue[i], useMsaa && translucentMsaa ? translucentMsaa : translucent);
+		const wireframe = Boolean(options.wireframe);
+		for (let i = 0; i < frameState.count; i++) {
+			const item = frameState.draws[i];
+			if (item.translucent) continue;
+			if (item.dropShadow) drawItem(pass, item, useMsaa && translucentMsaa ? translucentMsaa : translucent, false, true);
+			drawItem(pass, item, useMsaa ? msaa : solid, wireframe, false);
 		}
-		if (lightCount > 0) {
+		for (let i = frameState.count - 1; i >= 0; i--) {
+			const item = frameState.draws[i];
+			if (!item.translucent) continue;
+			const pipeline = useMsaa && translucentMsaa ? translucentMsaa : translucent;
+			if (item.dropShadow) drawItem(pass, item, pipeline, false, true);
+			drawItem(pass, item, pipeline, wireframe, false);
+		}
+		if (frameState.lightCount > 0) {
 			pass.setPipeline(useMsaa && spriteMsaa ? spriteMsaa : sprite);
 			pass.setBindGroup(0, frameGroup);
 			pass.setVertexBuffer(0, spriteVertex);
-			pass.draw(6, lightCount);
+			pass.draw(6, frameState.lightCount);
 		}
 		for (const [layer, entry] of buffers) if (!world.layers.includes(layer)) { destroyBuffers(entry); buffers.delete(layer); }
 		pass.end();
@@ -555,4 +512,4 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 	return { render, resize, dispose, get meshCount() { return buffers.size; }, get target() { return target; } };
 }
 
-if (typeof module !== 'undefined') module.exports = { createWgpu3dPass, wgpu3dShader, wgpu3dSpriteShader, WGPU3D_INSTANCE_CAP, WGPU3D_UNIFORM_BYTES, WGPU3D_LAYER_CAP, WGPU3D_SHADOW_STEPS };
+if (typeof module !== 'undefined') module.exports = { createWgpu3dPass, wgpu3dShader, wgpu3dSpriteShader, WGPU3D_LAYER_CAP, WGPU3D_SHADOW_STEP_CAP };

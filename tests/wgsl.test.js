@@ -10,7 +10,7 @@ const { join } = require('node:path');
 
 const run = promisify(execFile);
 
-Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-geometry.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'), require('../camera3d.js'), require('../mesh-extrude.js'), require('../renderer-wgpu-3d.js'));
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-geometry.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../renderer-wgpu-surface.js'), require('../renderer-wgpu-bounce.js'), require('../camera3d.js'), require('../mesh-extrude.js'), require('../renderer-wgpu-3d-frame.js'), require('../renderer-wgpu-3d.js'));
 const { wgpuShaders, wgpuCommon } = require('../renderer-wgpu.js');
 globalThis.wgpuCommon = wgpuCommon;
 

@@ -2,8 +2,9 @@
 // edit for: 3D render contracts and GPU resource lifecycle
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createWgpu3dPass, wgpu3dShader, wgpu3dSpriteShader, WGPU3D_UNIFORM_BYTES, WGPU3D_INSTANCE_CAP } = require('../renderer-wgpu-3d.js');
-Object.assign(globalThis, require('../camera3d.js'));
+const { createWgpu3dPass, wgpu3dShader, wgpu3dSpriteShader } = require('../renderer-wgpu-3d.js');
+Object.assign(globalThis, require('../camera3d.js'), require('../renderer-wgpu-3d-frame.js'));
+const { WGPU3D_UNIFORM_BYTES, WGPU3D_INSTANCE_CAP } = require('../renderer-wgpu-3d-frame.js');
 
 globalThis.GPUBufferUsage = { UNIFORM: 1, COPY_DST: 2, VERTEX: 4, INDEX: 8 };
 globalThis.GPUTextureUsage = { RENDER_ATTACHMENT: 1 };
@@ -70,7 +71,7 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 	installFrameMath();
 	const h = harness();
 	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, sdfArrayView: {}, sdfSampler: {}, slotOf: () => 3 });
-	assert.equal(WGPU3D_UNIFORM_BYTES, 96);
+	assert.equal(WGPU3D_UNIFORM_BYTES, 128);
 	assert.match(wgpu3dShader, /texture_2d_array/);
 	assert.match(wgpu3dShader, /normalize\(frame\.camera\.xyz - input\.world\)/);
 	assert.match(wgpu3dShader, /distribution\(nh, rough\)/);
@@ -81,7 +82,8 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 	assert.match(wgpu3dSpriteShader, /spriteVertex/);
 	assert.match(wgpu3dSpriteShader, /instance_index/);
 	assert.match(wgpu3dSpriteShader, /@location\(1\) @interpolate\(flat\) light: u32/);
-	assert.deepEqual(h.calls.pipelines.map((v) => v.multisample.count).sort(), [1, 1, 1, 1, 4, 4, 4]);
+	assert.deepEqual(h.calls.pipelines.map((v) => v.multisample.count).sort(), [1, 1, 1, 1, 1, 4, 4, 4, 4]);
+	assert.ok(h.calls.pipelines.some((v) => v.fragment.entryPoint === 'backgroundFragment' && v.depthStencil.depthCompare === 'always'));
 	assert.ok(h.calls.pipelines.every((v) => v.depthStencil.format === 'depth24plus'));
 	assert.ok(h.calls.pipelines[0].vertex.buffers[1].stepMode === 'instance');
 	const sprite = h.calls.pipelines.find((v) => v.vertex.entryPoint === 'spriteVertex');
@@ -100,10 +102,10 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 	const camera = createCamera3d(world);
 	camera.meshQuality = 'low'; camera.fog = 0.5;
 	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1, msaa: true, wireframe: true });
-	const layerUniformWrites = h.calls.writes.filter((write) => write.data.length === 384);
-	assert.deepEqual(layerUniformWrites.slice(0, 2).map(({ offset, dataOffset, size, bytes }) => [offset, dataOffset, size, bytes]), [[0, 0, 64, 256], [256, 64, 64, 256]]);
+	const layerUniformWrites = h.calls.writes.filter((write) => write.data.length === 768);
+	assert.deepEqual(layerUniformWrites.slice(0, 1).map(({ offset, dataOffset, size, bytes }) => [offset, dataOffset, size, bytes]), [[0, 0, 256, 1024]], 'both draw slots for two layers upload in one bounded write');
 	const tileWrites = h.calls.writes.filter((write) => write.buffer.size === 6 * WGPU3D_INSTANCE_CAP * 8);
-	assert.deepEqual(tileWrites.map(({ size, bytes }) => [size, bytes]), [[4, 16], [4, 16]], 'instance uploads use Float32 element counts, not byte counts');
+	assert.deepEqual(tileWrites.slice(0, 1).map(({ size, bytes }) => [size, bytes]), [[2 * WGPU3D_INSTANCE_CAP * 2, 2 * WGPU3D_INSTANCE_CAP * 8]], 'instance uploads use Float32 element counts, not byte counts');
 	assert.equal(h.calls.passes[0].draws.length, 4);
 	assert.deepEqual(h.calls.passes[0].draws.map((d) => [d.indexCount, d.instanceCount]), [[3, 2], [6, 2], [3, 2], [6, 2]]);
 	assert.equal(h.calls.passes[0].desc.colorAttachments[0].resolveTarget !== undefined, true);
@@ -123,7 +125,7 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 	p.render(h.encoder, {}, world, camera, { width: 900, height: 600, dpr: 1 });
 	assert.ok(meshBuffers.slice(3, 6).every((v) => v.destroyed), 'removed layer mesh buffers are destroyed');
 	assert.ok(h.calls.passes.every((v) => v.ended));
-	assert.ok(h.calls.writes.some((v) => v.bytes === 256), 'instance offset data is uploaded in a bounded layer region');
+	assert.ok(h.calls.writes.some((v) => v.bytes === 1024), 'paired layer slots upload in one bounded region');
 	assert.ok(WGPU3D_INSTANCE_CAP >= 2);
 	p.dispose(); p.dispose();
 	assert.ok(h.calls.buffers.every((v) => v.destroyed));
@@ -139,8 +141,8 @@ test('layer uniform uploads use element offsets and stay in bounds across the fu
 	const world = { layers, lighting: { depthScale: 0.2 }, lights: [] };
 	const camera = createCamera3d(world);
 	p.render(h.encoder, {}, world, camera, { width: 200, height: 100, dpr: 1 });
-	const writes = h.calls.writes.filter((write) => write.data.length === 384);
-	assert.deepEqual(writes.map(({ offset, dataOffset, size, bytes }) => [offset, dataOffset, size, bytes]), Array.from({ length: 6 }, (_, i) => [i * 256, i * 64, 64, 256]));
+	const writes = h.calls.writes.filter((write) => write.data.length === 768);
+	assert.deepEqual(writes.map(({ offset, dataOffset, size, bytes }) => [offset, dataOffset, size, bytes]), [[0, 0, 768, 3072]]);
 	assert.ok(writes.every(({ data, dataOffset, size, bytes }) => dataOffset + size <= data.length && bytes === size * Float32Array.BYTES_PER_ELEMENT));
 	p.dispose();
 });

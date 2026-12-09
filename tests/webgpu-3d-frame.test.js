@@ -1,0 +1,106 @@
+// owns: CPU 3D frame packing regressions for lighting parity and draw slots
+// edit for: quality budgets, emission flags, carrier selection and drop-shadow records
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const frameMath = require('../renderer-wgpu-3d-frame.js');
+Object.assign(globalThis, require('../camera3d.js'), frameMath);
+
+function installTileRange() {
+	globalThis.camera3dTileRange = (_camera, _z0, _z1, _period, _ox, _oy, _fog, out) => {
+		out.ixMin = 0; out.ixMax = 0; out.iyMin = 0; out.iyMax = 0; out.count = 1; return out;
+	};
+}
+
+function layer(slot) {
+	return {
+		visible: true, scale: 1, ox: 0, oy: 0, opacity: 1, slot, lightAnchor: [0.5, 0.5],
+		material: { thickness: 0.4, roughness: 0.4, metallic: 0, emissive: '#000000', emissiveStrength: 0, transmission: 0, rim: 0, edge: 'rounded', edgeWidth: 8 },
+	};
+}
+
+function fixture(lighting, layers = [layer(2), layer(4), layer(5)]) {
+	const world = { layers, bg: '#101820', fade: 0.4, shadow: 0.3, lights: [], lighting };
+	const camera = { viewProjection: new Float32Array(16), position: [0, 0, 2], yaw: 0.4, pitch: 0.5, fog: 0.35, distance: 2, meshQuality: 'medium' };
+	const state = frameMath.createWgpu3dFrameState(6, 256);
+	const slotOf = (l) => l.slot;
+	const meshOf = () => ({ mesh: { originOffset: 0.002 } });
+	frameMath.updateWgpu3dFrame(state, world, camera, 800, 600, 1, slotOf, meshOf);
+	return { state, world };
+}
+
+test('3D Quality selects bounded march steps and Softness/Shadows keep independent slots', () => {
+	installTileRange();
+	for (const [quality, steps] of [['low', 3], ['medium', 6], ['high', 12]]) {
+		const { state } = fixture({ mode: 'surface', quality, softness: 0.45, indirect: 0.6, ambient: 0.2, depthScale: 0.3 });
+		assert.ok(Math.abs(state.frame[92] - 0.45) < 1e-6);
+		assert.equal(state.frame[93], 3);
+		assert.equal(state.frame[94], 1);
+		assert.equal(state.frame[95], 0);
+		assert.equal(state.frame[96], steps);
+		assert.ok(Math.abs(state.frame[97] - 0.6) < 1e-6);
+		assert.equal(state.frame[98], 0);
+		assert.equal(state.frame[99], -1);
+		assert.equal(state.frame[100], 0);
+		assert.ok(Math.abs(state.frame[104] - Math.cos(0.4)) < 1e-6);
+		assert.ok(Math.abs(state.frame[106] - Math.sin(0.4)) < 1e-6);
+		assert.equal(state.frame[107], 0);
+		assert.equal(state.frame[111], 0);
+	}
+	const { state, world } = fixture({ mode: 'surface', quality: 'high' });
+	world.lightShadow = 'off';
+	frameMath.updateWgpu3dFrame(state, world, { viewProjection: new Float32Array(16), position: [0, 0, 2], yaw: 0, pitch: 0, fog: 0, distance: 2, meshQuality: 'medium' }, 800, 600, 1, (l) => l.slot, () => ({ mesh: { originOffset: 0 } }));
+	assert.equal(state.frame[94], 0);
+	assert.equal(state.frame[96], 12);
+});
+
+test('Emission parity selects the deepest visible carrier, depth fade and paired drop-shadow slots', () => {
+	installTileRange();
+	const layers = [layer(2), layer(4), layer(5)];
+	layers[1].visible = false;
+	const { state } = fixture({ mode: 'emission', quality: 'low', background: true, deep: true, indirect: 1 }, layers);
+	assert.equal(state.count, 2);
+	assert.equal(state.frame[95], 1);
+	assert.equal(state.frame[96], 3);
+	assert.equal(state.frame[97], 0, 'bounce is Solid-only');
+	assert.equal(state.frame[98], 1);
+	assert.equal(state.frame[99], 5, 'carrier follows the deepest visible world layer');
+	assert.ok(Math.abs(state.frame[100] - 0.4) < 1e-6);
+	const front = state.draws[0], back = state.draws[1];
+	assert.equal(state.layerData[front.layerSlot + 24], 0);
+	assert.equal(state.layerData[back.layerSlot + 24], 1);
+	assert.equal(state.layerData[front.layerSlot + 25], 0);
+	assert.ok(Math.abs(state.layerData[front.shadowSlot + 25] - 0.3) < 1e-6);
+	assert.equal(state.layerData[back.layerSlot + 25], 0);
+	assert.ok(Math.abs(state.layerData[back.shadowSlot + 25] - 0.3) < 1e-6);
+	assert.equal(front.dropShadow, true);
+	assert.equal(back.dropShadow, true);
+	assert.equal(front.shadowSlot - front.layerSlot, 64);
+	assert.ok(state.layerData[front.shadowSlot + 2] < state.layerData[front.layerSlot + 2]);
+	assert.ok(Math.abs(state.layerData[front.layerSlot + 26] - 7 / 600) < 1e-8);
+	assert.ok(Math.abs(state.layerData[front.layerSlot + 27] - 11 / 600) < 1e-8);
+	assert.ok(Math.abs(state.layerData[front.layerSlot + 30] - 512 / 600 * 0.35) < 1e-7);
+});
+
+test('Solid mode ignores emission-only background, deep, fade and drop shadow while retaining bounce', () => {
+	installTileRange();
+	const { state } = fixture({ mode: 'surface', background: true, deep: true, indirect: 0.7 });
+	assert.ok(Math.abs(state.frame[97] - 0.7) < 1e-6);
+	assert.equal(state.frame[98], 0);
+	assert.equal(state.frame[99], -1);
+	assert.equal(state.frame[100], 0);
+	assert.ok(state.draws.slice(0, state.count).every((draw) => !draw.dropShadow));
+	assert.ok(state.layerData[state.draws[0].layerSlot + 25] === 0);
+});
+
+test('light packing includes the cursor after scene lights and respects the eight-light cap', () => {
+	installTileRange();
+	const lights = Array.from({ length: 8 }, (_, i) => ({ x: i / 8, y: 0.25, z: i, i: 1, color: [1, 0.9, 0.7], radius: 0.3 }));
+	const { state, world } = fixture({ mode: 'surface', depthScale: 0.2 });
+	world.lights = lights;
+	globalThis.cursorLight = { on: true, x: 0.5, y: 0.75, z: 2, i: 1.5, color: [0.2, 0.4, 0.6], radius: 0.4 };
+	const camera = { viewProjection: new Float32Array(16), position: [0, 0, 2], yaw: 0, pitch: 0, fog: 0, distance: 2, meshQuality: 'medium' };
+	frameMath.updateWgpu3dFrame(state, world, camera, 800, 600, 1, (l) => l.slot, () => ({ mesh: { originOffset: 0 } }));
+	assert.equal(state.lightCount, 8);
+	assert.equal(state.frame[26], 8);
+	delete globalThis.cursorLight;
+});

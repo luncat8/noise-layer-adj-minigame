@@ -49,7 +49,7 @@ function lightingGroup() {
 	const remember = () => { if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(w()); };
 	const setLighting = (key, value) => { w().lighting[key] = value; remember(); };
 	const modeRow = elt("label", "row");
-	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion; blend modes, depth fade, drop shadows and dim apply to Emission only.";
+	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion. In 3D, Quality sets shadow steps, Bounce adds mirrored fill, and Emission controls keep their roles.";
 	modeRow.append(elt("span", "row-label", "Mode"));
 	const mode = makeSeg({
 		options: [
@@ -65,16 +65,16 @@ function lightingGroup() {
 	status.title = "Active Surface renderer, lighting resolution, shadow sampling and one-bounce availability.";
 	grp.body.append(status);
 	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => setLighting("ambient", v) });
-	ambient.el.title = "Low uniform light in Surface mode; covered surfaces stay black when it and all sources are off.";
+	ambient.el.title = "Low uniform light on lit surfaces in Playground Surface and 3D Solid; covered surfaces stay black when it and all sources are off.";
 	grp.body.append(ambient.el);
 	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => setLighting("depthScale", v) });
-	depthScale.el.title = "Surface layer spacing in units of the shorter viewport side. Larger spacing moves lights farther away, reducing brightness roughly with distance squared; 0.1 is a good starting point. Light depth is in layer steps.";
+	depthScale.el.title = "Layer spacing in units of the shorter viewport side in Surface and 3D. Larger spacing moves lights farther away, reducing brightness roughly with distance squared; 0.1 is a good starting point. Light depth is in layer steps.";
 	grp.body.append(depthScale.el);
 	const softness = makeSlider({ label: "Softness", value: w().lighting.softness ?? 0, onInput: (v) => setLighting("softness", v) });
 	softness.el.title = "Source softness: how far finite-source diffusion widens shadows. Hard at 0.";
 	grp.body.append(softness.el);
 	const qualityRow = elt("label", "row");
-	qualityRow.title = "Surface sampling quality: source samples and lighting resolution. Low is fastest.";
+	qualityRow.title = "Surface: source samples and lighting resolution. 3D Solid: shadow-march steps (3/6/12); low also uses one soft-shadow tap. Camera Detail controls mesh tessellation. Low is fastest.";
 	qualityRow.append(elt("span", "row-label", "Quality"));
 	const quality = makeSeg({
 		options: [
@@ -88,7 +88,7 @@ function lightingGroup() {
 	qualityRow.append(quality.el);
 	grp.body.append(qualityRow);
 	const indirect = makeSlider({ label: "Bounce", value: w().lighting.indirect ?? 0, onInput: (v) => { setLighting("indirect", v); syncSurfaceStatus(); } });
-	indirect.el.title = "One-bounce diffuse reflected light at reduced resolution. 0 is direct light only; energy is capped by the receiver's direct diffuse light.";
+	indirect.el.title = "One-bounce diffuse light. Surface uses a reduced-resolution gather; 3D Solid uses a mirrored source capped by direct diffuse. 0 is direct light only.";
 	grp.body.append(indirect.el);
 	const add = (label, key, title) => {
 		const c = makeCheck({
@@ -100,8 +100,8 @@ function lightingGroup() {
 		return c;
 	};
 	const dim = add("Dim scene light", "dim", "Darken ambient and surface colour so the light reads against it.");
-	const background = add("Background light", "background", "Warm emitter behind every layer, seen through the holes.");
-	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes.");
+	const background = add("Background light", "background", "Warm emitter behind every layer, seen through the holes; also the 3D Emission backdrop.");
+	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes in Playground and 3D Emission.");
 
 	const shadowRow = elt("label", "row");
 	shadowRow.title = "Shadows from dynamic lights: layer silhouettes offset away from the light, projected cutouts inside the pool, or none; off also disables the shadow march in 3D.";
