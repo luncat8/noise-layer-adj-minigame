@@ -46,6 +46,19 @@ fn smith(nx: f32, rough: f32) -> f32 {
 	let k = (rough + 1.0) * (rough + 1.0) / 8.0;
 	return nx / max(nx * (1.0 - k) + k, 1e-5);
 }
+// Border-distance rim profile in CSS px, mirroring the Surface rim band.
+fn rimProfile3d(dist: f32, width: f32) -> f32 {
+	if (!(width > 0.0) || !(dist >= 0.0)) { return 0.0; }
+	var body = 1.0;
+	if (width > 2.0 && dist > 2.0) {
+		let t = (width - dist) / (width - 2.0);
+		body = select(0.0, pow(max(t, 0.0), 1.5), t > 0.0);
+	}
+	var outer = width + 0.5 - dist;
+	outer = clamp(outer, 0.0, 1.0);
+	outer = outer * outer * (3.0 - 2.0 * outer);
+	return (1.0 + 0.55 * exp(-dist / 0.9)) * body * outer;
+}
 fn sdfTap(c: Caster, q: vec2f) -> f32 {
 	return textureSampleLevel(sdfField, sdfSampler, (q - c.a.xy) / c.a.z, i32(c.b.y), 0.0).r;
 }
@@ -138,32 +151,57 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	let metallic = clamp(layer.material.z, 0.0, 1.0);
 	let rough = clamp(layer.material.y, 0.08, 1.0);
 	let f0 = mix(vec3f(0.04), albedo, metallic);
+	let transmission = clamp(layer.pad.x, 0.0, 1.0);
+	let rim = clamp(layer.pad.y, 0.0, 1.0);
 	var color = albedo * frame.ambient.rgb * frame.ambient.w * (1.0 - metallic) * (0.8 + 0.2 * abs(n.y));
 	let own = i32(layer.misc.w);
+	if (frame.shadow.w > 0.5) {
+		color = albedo;
+	} else {
 	for (var i = 0; i < 8; i++) {
 		if (f32(i) >= frame.viewport.z) { break; }
 		let delta = frame.lights[i].position.xyz - input.world;
 		let distance = length(delta);
 		let l = delta / max(distance, 1e-4);
+		let nlRaw = dot(n, l);
+		let nl = max(nlRaw, 0.0);
+		let hasThin = transmission > 0.0 || rim > 0.0;
+		if (nlRaw <= 0.0 && !hasThin) { continue; }
 		let h = normalize(v + l);
-		let nl = max(dot(n, l), 0.0);
 		let nv = max(dot(n, v), 1e-4);
 		let nh = max(dot(n, h), 0.0);
 		let vh = max(dot(v, h), 0.0);
 		let f = fresnel(vh, f0);
 		let spec = distribution(nh, rough) * smith(nl, rough) * smith(nv, rough) * f / max(4.0 * nl * nv, 1e-4);
-		let attenuation = 1.0 / (distance * distance + 0.04);
+		let radius = frame.lights[i].position.w;
+		let attenuation = 1.0 / (distance * distance + radius * radius);
 		let radiance = frame.lights[i].color.rgb * frame.lights[i].color.a * attenuation;
-		var vis = shadowOcclusion(input.world, frame.lights[i].position.xyz, own);
-		if (frame.shadow.x > 0.0) {
-			let reach = frame.shadow.x * frame.lights[i].position.w;
-			let S = frame.lights[i].position.xyz;
-			vis = (vis + shadowOcclusion(input.world, S + vec3f(reach, 0.0, 0.0), own)
-				+ shadowOcclusion(input.world, S + vec3f(-reach, 0.0, 0.0), own)
-				+ shadowOcclusion(input.world, S + vec3f(0.0, reach, 0.0), own)
-				+ shadowOcclusion(input.world, S + vec3f(0.0, -reach, 0.0), own)) / 5.0;
+		var vis = 1.0;
+		if (frame.shadow.z > 0.5) {
+			vis = shadowOcclusion(input.world, frame.lights[i].position.xyz, own);
+			if (frame.shadow.x > 0.0) {
+				let reach = frame.shadow.x * radius;
+				let S = frame.lights[i].position.xyz;
+				vis = (vis + shadowOcclusion(input.world, S + vec3f(reach, 0.0, 0.0), own)
+					+ shadowOcclusion(input.world, S + vec3f(-reach, 0.0, 0.0), own)
+					+ shadowOcclusion(input.world, S + vec3f(0.0, reach, 0.0), own)
+					+ shadowOcclusion(input.world, S + vec3f(0.0, -reach, 0.0), own)) / 5.0;
+			}
 		}
-		color += (albedo * (vec3f(1.0) - f) * (1.0 - metallic) / 3.14159265 + spec) * radiance * nl * vis;
+		if (nl > 0.0) {
+			color += (albedo * (vec3f(1.0) - f) * (1.0 - metallic) / 3.14159265 + spec) * radiance * nl * vis;
+		} else if (hasThin) {
+			var back = albedo * transmission * (-nlRaw) / 3.14159265;
+			if (rim > 0.0) {
+				let sdfTexels = textureSampleLevel(sdfField, sdfSampler, uv, i32(layer.misc.x), 0.0).r;
+				let distCss = abs(sdfTexels) * layer.pad.w;
+				let profile = rimProfile3d(distCss, layer.pad.z);
+				let tint = albedo + (vec3f(1.0) - albedo) * 0.12;
+				back += tint * 4.5 * rim * profile / 3.14159265;
+			}
+			color += back * radiance * vis;
+		}
+	}
 	}
 	let opacity = clamp(layer.material.w, 0.0, 1.0);
 	let fogDistance = length(input.world.xy - frame.camera.xy);
@@ -268,12 +306,14 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		if (!device.popErrorScope) return result;
 		return await device.popErrorScope() ? null : result;
 	};
-	let solid, wire, msaa, sprite, spriteMsaa;
+	let solid, wire, translucent, msaa, translucentMsaa, sprite, spriteMsaa;
 	try {
 		solid = await makePipeline(1);
 		wire = await makePipeline(1, 'line-list', false);
+		translucent = await makePipeline(1, 'triangle-list', false);
 		sprite = await makeSpritePipeline(1);
 		msaa = await optionalPipeline(makePipeline);
+		translucentMsaa = await optionalPipeline((n) => makePipeline(n, 'triangle-list', false));
 		spriteMsaa = await optionalPipeline(makeSpritePipeline);
 	} catch (error) {
 		frameBuffer.destroy(); layerBuffer.destroy(); tileBuffer.destroy();
@@ -404,8 +444,13 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		frame[26] = lightCount;
 		frame[92] = world.lighting?.softness ?? 0;
 		frame[93] = 0;
+		frame[94] = world.lighting?.shadow === false ? 0 : 1;
+		frame[95] = world.lighting?.mode === 'emission' ? 1 : 0;
 		frame[96] = Math.cos(camera.yaw); frame[97] = 0; frame[98] = Math.sin(camera.yaw); frame[99] = 0;
 		frame[100] = -Math.sin(camera.pitch) * Math.sin(camera.yaw); frame[101] = Math.cos(camera.pitch); frame[102] = Math.sin(camera.pitch) * Math.cos(camera.yaw); frame[103] = 0;
+		const drawQueue = [];
+		const rimWidth = world.lighting?.rimWidth ?? 4;
+		const tilePx = typeof TILE !== 'undefined' ? TILE : 1024;
 		let layerIndex = 0;
 		for (let i = 0; i < world.layers.length && layerIndex < maxLayers; i++) {
 			const layer = world.layers[i];
@@ -450,7 +495,10 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			layerData[base + 9] = isSheet ? 0 : mesh.originOffset;
 			layerData[base + 10] = camera.fog;
 			layerData[base + 11] = layerIndex;
-			layerData[base + 12] = layerData[base + 13] = layerData[base + 14] = layerData[base + 15] = 1;
+			layerData[base + 12] = layer.material.transmission ?? 0;
+			layerData[base + 13] = layer.material.rim ?? 0;
+			layerData[base + 14] = rimWidth;
+			layerData[base + 15] = period * minDim / tilePx;
 			wgpu3dColor(layer.material.emissive, layerData, base + 16);
 			layerData[base + 19] = layer.material.emissiveStrength || 0;
 			// For ArrayBufferView data, writeBuffer's dataOffset and size are in
@@ -458,25 +506,34 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			device.queue.writeBuffer(layerBuffer, base * 4, layerData, base, uniformStride / 4);
 			const instanceOffset = layerIndex * WGPU3D_INSTANCE_CAP * 8;
 			device.queue.writeBuffer(tileBuffer, instanceOffset, tiles, 0, instanceCount * 2);
-			pass.setPipeline(useMsaa ? msaa : solid);
-			pass.setBindGroup(0, frameGroup);
-			pass.setBindGroup(1, layerGroup, [layerIndex * uniformStride]);
-			pass.setVertexBuffer(0, isSheet ? sheetVertex : entry.vertex);
-			pass.setVertexBuffer(1, tileBuffer, instanceOffset, WGPU3D_INSTANCE_CAP * 8);
-			pass.setIndexBuffer(isSheet ? sheetIndex : entry.index, 'uint32');
-			pass.drawIndexed(isSheet ? 6 : mesh.indices.length, instanceCount);
-			if (!isSheet && options.wireframe && entry.wire) {
-				pass.setPipeline(wire);
-				pass.setBindGroup(0, frameGroup);
-				pass.setBindGroup(1, layerGroup, [layerIndex * uniformStride]);
-				pass.setVertexBuffer(0, entry.vertex);
-				pass.setVertexBuffer(1, tileBuffer, instanceOffset, WGPU3D_INSTANCE_CAP * 8);
-				pass.setIndexBuffer(entry.wire, 'uint32');
-				pass.drawIndexed(mesh.indices.length * 2, instanceCount);
-			}
+			drawQueue.push({ layerIndex, instanceOffset, instanceCount, isSheet, entry, mesh, translucent: layer.opacity < 0.999 });
 			layerIndex++;
 		}
 		device.queue.writeBuffer(frameBuffer, 0, frame);
+		const drawItem = (item, pipeline) => {
+			pass.setPipeline(pipeline);
+			pass.setBindGroup(0, frameGroup);
+			pass.setBindGroup(1, layerGroup, [item.layerIndex * uniformStride]);
+			pass.setVertexBuffer(0, item.isSheet ? sheetVertex : item.entry.vertex);
+			pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
+			pass.setIndexBuffer(item.isSheet ? sheetIndex : item.entry.index, 'uint32');
+			pass.drawIndexed(item.isSheet ? 6 : item.mesh.indices.length, item.instanceCount);
+			if (!item.isSheet && options.wireframe && item.entry.wire) {
+				pass.setPipeline(wire);
+				pass.setBindGroup(0, frameGroup);
+				pass.setBindGroup(1, layerGroup, [item.layerIndex * uniformStride]);
+				pass.setVertexBuffer(0, item.entry.vertex);
+				pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
+				pass.setIndexBuffer(item.entry.wire, 'uint32');
+				pass.drawIndexed(item.mesh.indices.length * 2, item.instanceCount);
+			}
+		};
+		for (let i = 0; i < drawQueue.length; i++) {
+			if (!drawQueue[i].translucent) drawItem(drawQueue[i], useMsaa ? msaa : solid);
+		}
+		for (let i = drawQueue.length - 1; i >= 0; i--) {
+			if (drawQueue[i].translucent) drawItem(drawQueue[i], useMsaa && translucentMsaa ? translucentMsaa : translucent);
+		}
 		if (lightCount > 0) {
 			pass.setPipeline(useMsaa && spriteMsaa ? spriteMsaa : sprite);
 			pass.setBindGroup(0, frameGroup);

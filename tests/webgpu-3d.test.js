@@ -81,7 +81,7 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 	assert.match(wgpu3dSpriteShader, /spriteVertex/);
 	assert.match(wgpu3dSpriteShader, /instance_index/);
 	assert.match(wgpu3dSpriteShader, /@location\(1\) @interpolate\(flat\) light: u32/);
-	assert.deepEqual(h.calls.pipelines.map((v) => v.multisample.count).sort(), [1, 1, 1, 4, 4]);
+	assert.deepEqual(h.calls.pipelines.map((v) => v.multisample.count).sort(), [1, 1, 1, 1, 4, 4, 4]);
 	assert.ok(h.calls.pipelines.every((v) => v.depthStencil.format === 'depth24plus'));
 	assert.ok(h.calls.pipelines[0].vertex.buffers[1].stepMode === 'instance');
 	const sprite = h.calls.pipelines.find((v) => v.vertex.entryPoint === 'spriteVertex');

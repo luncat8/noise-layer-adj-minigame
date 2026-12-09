@@ -232,6 +232,13 @@ app.enterScene3d = function () {
 		}
 		rememberKeptLightSettings(w);
 	}
+	if (!cursorLight.on) {
+		if (!scene3dWorldMemory.has(w)) {
+			scene3dWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
+		}
+		cursorLight.on = true;
+		rememberKeptLightSettings(w);
+	}
 	resetLightOff();
 	if (!isWorldSolid(w)) app.setStatus("3D planes are thin — turn on Solid or raise Thickness to extrude.", false);
 };
