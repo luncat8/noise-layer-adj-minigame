@@ -36,6 +36,7 @@ function validateCamera3d(value) {
 
 function createCamera3d(world) {
 	const camera = defaultCamera(world);
+	camera.stackDs = world?.lighting?.depthScale ?? 0.2;
 	camera.position = new Float64Array(3);
 	camera.view = new Float64Array(16);
 	camera.projection = new Float64Array(16);
