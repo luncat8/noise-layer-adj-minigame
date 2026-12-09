@@ -88,7 +88,7 @@ test('full 256 tile caps merge to four triangles and empty tiles emit none', () 
 	assert.equal(empty.triCount, 0); assert.equal(empty.vtxCount, 0);
 });
 
-test('flat wall normals face out of islands and into holes; sharp corners stay creased', () => {
+test('flat wall normals face out of islands and into holes and vary smoothly along curved contours', () => {
 	for (const hole of [false, true]) {
 		const mesh = meshOf(fixture((x, y) => shapes.disk(x, y) !== hole));
 		for (let i = 0; i < mesh.vertices.length; i += 8) {
@@ -99,16 +99,50 @@ test('flat wall normals face out of islands and into holes; sharp corners stay c
 			assert.ok(Math.abs(Math.hypot(v[i + 3], v[i + 4]) - 1) < 1e-6);
 		}
 	}
-	const mesh = meshOf(fixture((x, y) => y > 0.3 && x > 0.3 && x + y < 1.1));
-	const atPoint = new Map();
+	// Binary EDT gradients inside one texel used to alternate between axis and diagonal directions, which read as
+	// comb stripes on near-edge-on sides. The wide smoothed stencil must keep neighbouring wall normals close.
+	const mesh = meshOf(fixture(shapes.disk, 'flat', 128, 6), 128);
+	const ring = [];
 	for (let i = 0; i < mesh.vertices.length; i += 8) {
 		const v = mesh.vertices;
 		if (v[i + 5] !== 0 || v[i + 2] !== 0) continue;
-		const key = `${v[i]},${v[i + 1]}`;
-		if (!atPoint.has(key)) atPoint.set(key, []);
-		atPoint.get(key).push([v[i + 3], v[i + 4]]);
+		ring.push({ angle: Math.atan2(v[i + 1] - 0.5, v[i] - 0.5), nx: v[i + 3], ny: v[i + 4] });
 	}
-	assert.ok([...atPoint.values()].some(normals => normals.some(a => normals.some(b => dot(a, b) < 0.9))), 'sharp contour corners split normals');
+	ring.sort((a, b) => a.angle - b.angle);
+	const jumps = [];
+	for (let i = 1; i < ring.length; i++) {
+		const a = ring[i], b = ring[i - 1];
+		if (Math.abs(a.angle - b.angle) > 0.05) continue;
+		jumps.push(Math.acos(Math.max(-1, Math.min(1, a.nx * b.nx + a.ny * b.ny))) * 180 / Math.PI);
+	}
+	jumps.sort((a, b) => a - b);
+	assert.ok(jumps.length > 100, 'curved wall samples');
+	assert.ok(jumps[Math.floor(jumps.length * 0.9)] < 6, `p90 wall normal jump ${jumps[Math.floor(jumps.length * 0.9)]} deg`);
+	assert.ok(jumps[jumps.length - 1] < 12, `max wall normal jump ${jumps[jumps.length - 1]} deg`);
+});
+
+test('contour texture coordinates sample opaque alpha so sides never blend into the background', () => {
+	const sample = (pix, size, u, v) => {
+		const fx = u * size - 0.5, fy = v * size - 0.5;
+		const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+		const wrap = (i) => ((i % size) + size) % size;
+		const at = (x, y) => pix[(wrap(y) * size + wrap(x)) * 4 + 3] / 255;
+		const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
+		const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+		return top + (bottom - top) * ty;
+	};
+	for (const edge of ['flat', 'chamfer', 'rounded']) {
+		for (const resolution of [64, 128]) {
+			const layer = fixture(shapes.disk, edge, 256, 14);
+			const mesh = meshOf(layer, resolution);
+			let worst = 1;
+			for (let i = 0; i < mesh.vertices.length; i += 8) {
+				const alpha = sample(layer.pix, 256, mesh.vertices[i + 6], mesh.vertices[i + 7]);
+				if (alpha < worst) worst = alpha;
+			}
+			assert.ok(worst > 0.98, `${edge} at ${resolution} sampled alpha ${worst}`);
+		}
+	}
 });
 
 test('bevel flank normals point out of the material on both faces', () => {
@@ -138,15 +172,49 @@ test('symmetric shells meet at h=0.5; zero bevel width falls back to flat walls'
 	}
 });
 
-test('box downsampling preserves fractional coverage, and sub-pixel field moves with alpha ramps', () => {
-	const pix = new Uint8Array(4 * 4 * 4);
-	for (let i = 0; i < 16; i++) pix[i * 4 + 3] = i % 4 < 2 ? 255 : 0;
-	assert.deepEqual([...m.meshDownsampleAlpha(pix, 4, 2)], [1, 0, 1, 0]);
-	assert.ok(Math.abs(m.meshDownsampleAlpha(pix, 4, 1)[0] - 0.5) < 1e-6);
-	const alpha = new Float32Array([0, 0.4, 0.8, 1, 0, 0.4, 0.8, 1, 0, 0.4, 0.8, 1, 0, 0.4, 0.8, 1]);
-	const sdf = m.meshPeriodicSdf(alpha, 4);
-	assert.ok(sdf[1] < 0 && sdf[2] > 0);
-	assert.ok(Math.abs(sdf[1]) < Math.abs(sdf[2]), 'sub-pixel crossing is nearer the 0.4 sample');
+// Independent oracle: the radius where the bilinearly sampled alpha crosses 0.5, per angle.
+function alphaRadius(pix, size) {
+	const sample = (x, y) => {
+		const fx = x * size - 0.5, fy = y * size - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy);
+		const tx = fx - x0, ty = fy - y0;
+		const g = (i, j) => pix[((((j % size) + size) % size) * size + (((i % size) + size) % size)) * 4 + 3] / 255;
+		return (g(x0, y0) * (1 - tx) + g(x0 + 1, y0) * tx) * (1 - ty) + (g(x0, y0 + 1) * (1 - tx) + g(x0 + 1, y0 + 1) * tx) * ty;
+	};
+	let max = 0;
+	for (let a = 0; a < 720; a++) {
+		const angle = (a * Math.PI) / 360, dx = Math.cos(angle), dy = Math.sin(angle);
+		let lo = 0.2, hi = 0.4;
+		for (let i = 0; i < 30; i++) {
+			const mid = (lo + hi) / 2;
+			if (sample(0.5 + dx * mid, 0.5 + dy * mid) > 0.5) lo = mid; else hi = mid;
+		}
+		max = Math.max(max, lo);
+	}
+	return max;
+}
+
+// Vertices live at cell centres, so the rendered (world) position is position + originOffset.
+function worldRadius(mesh) {
+	const p = mesh.originOffset;
+	let max = 0;
+	for (let i = 0; i < mesh.vertices.length; i += 8) max = Math.max(max, Math.hypot(mesh.vertices[i] + p - 0.5, mesh.vertices[i + 1] + p - 0.5));
+	return max;
+}
+
+test('the extruded silhouette follows the alpha-0.5 contour at every mesh resolution', () => {
+	const layer = fixture(shapes.disk, 'flat', 64, 6);
+	const reference = alphaRadius(layer.pix, 64);
+	for (const resolution of [32, 64, 128]) {
+		const reached = worldRadius(meshOf(layer, resolution));
+		// The downsampled box field bulged up to a full source texel past the edge; one cell of slack is all the
+		// marching-squares lattice can be blamed for.
+		assert.ok(Math.abs(reached - reference) <= 1 / resolution, `resolution ${resolution} reached ${reached} vs ${reference}`);
+	}
+	// Thin features keep their contour where the alpha puts it instead of drifting outward.
+	const strut = fixture(shapes.strut, 'flat', 128, 6);
+	assert.ok(Math.abs(worldRadius(meshOf(strut, 64)) - 0.5) < 0.06, 'two-texel strut contour stays centred');
+	const field = m.meshField(64, 32, m.meshLayerSdf(layer, 64));
+	assert.ok(field.every(Number.isFinite) && field.some((v) => v > 0) && field.some((v) => v < 0));
 });
 
 test('asymptotic decider separates diagonal ties and connects only the dominant saddle', () => {
@@ -199,8 +267,10 @@ test('downsampled antialiased contours remain nondegenerate and aligned with tex
 		for (let i = 0; i < mesh.vertices.length; i += 8) {
 			const v = mesh.vertices;
 			if (v[i + 5] === 0) continue;
-			assert.ok(Math.abs(v[i + 6] - v[i] - mesh.originOffset) <= 0.5 / 64 + 1e-7);
-			assert.ok(Math.abs(v[i + 7] - v[i + 1] - mesh.originOffset) <= 0.5 / 64 + 1e-7);
+			// Contour texels nudge at most one mesh cell inside the material so the sampled alpha stays opaque.
+			const nudge = 1 / 32 + 1e-7;
+			assert.ok(Math.abs(v[i + 6] - v[i] - mesh.originOffset) <= nudge);
+			assert.ok(Math.abs(v[i + 7] - v[i + 1] - mesh.originOffset) <= nudge);
 		}
 	}
 });

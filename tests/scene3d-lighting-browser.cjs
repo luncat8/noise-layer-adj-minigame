@@ -35,7 +35,9 @@ async function run() {
 				const pix = new Uint8ClampedArray(TILE * TILE * 4);
 				for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
 					const i = (y * TILE + x) * 4;
-					const covered = !front || x < TILE * 0.52;
+					const inside = Math.hypot((x + 0.5) / TILE - 0.5, (y + 0.5) / TILE - 0.5) < 0.44;
+					// A disk keeps the tile corners empty so the background glow has somewhere to show.
+					const covered = inside && (!front || x < TILE * 0.52);
 					pix[i] = front ? 220 : 40;
 					pix[i + 1] = front ? 70 : 190;
 					pix[i + 2] = front ? 45 : 210;

@@ -156,7 +156,9 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	let f0 = mix(vec3f(0.04), albedo, metallic);
 	let transmission = clamp(layer.pad.x, 0.0, 1.0);
 	let rim = clamp(layer.pad.y, 0.0, 1.0);
-	var color = albedo * frame.ambient.rgb * frame.ambient.w * (1.0 - metallic) * (0.8 + 0.2 * abs(n.y));
+	// Neutral ambient like the Surface reference: tinting it with the background colour crushed every side that
+	// faced away from a source to black, which reads as a shadow that should not be there.
+	var color = albedo * frame.ambient.w * (1.0 - metallic) * (0.8 + 0.2 * abs(n.y));
 	let own = i32(layer.misc.w);
 	if (frame.shadow.w > 0.5) {
 		color = albedo;
