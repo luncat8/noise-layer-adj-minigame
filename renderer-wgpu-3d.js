@@ -444,7 +444,7 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		frame[26] = lightCount;
 		frame[92] = world.lighting?.softness ?? 0;
 		frame[93] = 0;
-		frame[94] = world.lighting?.shadow === false ? 0 : 1;
+		frame[94] = world.lightShadow === 'off' ? 0 : 1;
 		frame[95] = world.lighting?.mode === 'emission' ? 1 : 0;
 		frame[96] = Math.cos(camera.yaw); frame[97] = 0; frame[98] = Math.sin(camera.yaw); frame[99] = 0;
 		frame[100] = -Math.sin(camera.pitch) * Math.sin(camera.yaw); frame[101] = Math.cos(camera.pitch); frame[102] = Math.sin(camera.pitch) * Math.cos(camera.yaw); frame[103] = 0;
@@ -511,7 +511,7 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			drawQueue.push({ layerIndex, instanceOffset, instanceCount, isSheet, entry, mesh, translucent: layer.opacity < 0.999 });
 			layerIndex++;
 		}
-		device.queue.writeBuffer(frameBuffer, 0, frame);
+				device.queue.writeBuffer(frameBuffer, 0, frame);
 		const drawItem = (item, pipeline) => {
 			pass.setPipeline(pipeline);
 			pass.setBindGroup(0, frameGroup);
