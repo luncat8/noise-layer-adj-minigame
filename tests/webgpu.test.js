@@ -54,7 +54,8 @@ function gpuHarness(opts = {}) {
 				return {
 					setPipeline(pipeline) { draw.pipeline = pipeline; },
 					setBindGroup(_i, group, offsets) { draw.group = group; draw.offset = offsets?.[0]; },
-					draw() { calls.draws.push(draw); }, end() {},
+					setVertexBuffer() {}, setIndexBuffer() {},
+					draw() { calls.draws.push(draw); }, drawIndexed() { calls.draws.push(draw); }, end() {},
 				};
 			},
 			copyTextureToTexture(src, dst, size) {
@@ -107,6 +108,19 @@ test('GPU renderer exposes the shared HDR target through the native 3D route', a
 	assert.equal(h.calls.submitted.length, 1);
 	assert.equal(h.calls.draws.filter((d) => d.pipeline.fragment.module.code === wgpuShaders.present).length, 1);
 	assert.ok(h.calls.textures.some((t) => t.format === 'depth24plus'));
+	r.dispose();
+});
+
+test('render3D ensures per-layer SDFs for the slab march and rim profile', async () => {
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas);
+	const l = layer();
+	l.material = { thickness: 0.5, edge: "flat", edgeWidth: 8, roughness: 0.5, metallic: 0, emissive: [0, 0, 0], emissiveStrength: 0, transmission: 0, rim: 0 };
+	const scene = world([l]);
+	assert.ok(!l.sdf);
+	r.render3D(scene, createCamera3d(scene));
+	assert.ok(l.sdf, '3D must compute l.sdf without a Surface pass');
+	assert.ok(l.sdf.every(Number.isFinite));
 	r.dispose();
 });
 
