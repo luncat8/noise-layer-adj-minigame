@@ -57,7 +57,7 @@ for (const edge of ['flat', 'chamfer', 'rounded']) test(`${edge} profiles are wa
 		for (let i = 0; i < mesh.vertices.length; i += 8) {
 			const v = mesh.vertices;
 			assert.ok(v[i + 2] >= 0 && v[i + 2] <= 1);
-			const normal = v[i + 5] === 0 ? [v[i + 3], v[i + 4], 0] : [-v[i + 3] * 0.5, -v[i + 4] * 0.5, v[i + 5]];
+			const normal = [v[i + 3], v[i + 4], v[i + 5]];
 			const length = Math.hypot(...normal);
 			assert.ok(length > 0 && Number.isFinite(length));
 			assert.ok(Math.abs(Math.hypot(...normal.map(x => x / length)) - 1) < 1e-4);
@@ -111,8 +111,19 @@ test('flat wall normals face out of islands and into holes; sharp corners stay c
 	assert.ok([...atPoint.values()].some(normals => normals.some(a => normals.some(b => dot(a, b) < 0.9))), 'sharp contour corners split normals');
 });
 
-test('symmetric shells meet at h=0.5; zero bevel width falls back to flat walls', () => {
+test('bevel flank normals point out of the material on both faces', () => {
 	for (const edge of ['chamfer', 'rounded']) {
+		const mesh = meshOf(fixture(shapes.disk, edge));
+		for (let i = 0; i < mesh.vertices.length; i += 8) {
+			const v = mesh.vertices;
+			if (Math.abs(v[i + 3]) + Math.abs(v[i + 4]) === 0) continue;
+			const radial = (v[i] - 0.5) * v[i + 3] + (v[i + 1] - 0.5) * v[i + 4];
+			assert.ok(radial > 0, `${edge} flank outward at ${v[i]}, ${v[i + 1]}`);
+		}
+	}
+});
+
+test('symmetric shells meet at h=0.5; zero bevel width falls back to flat walls', () => {	for (const edge of ['chamfer', 'rounded']) {
 		const mesh = meshOf(fixture(shapes.disk, edge));
 		const positions = new Map();
 		for (let i = 0; i < mesh.vertices.length; i += 8) {
