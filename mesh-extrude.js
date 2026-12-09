@@ -167,12 +167,13 @@ function meshProfileVertex(point, edge, band, back, sourceSize, originOffset) {
 	let h = 0, slope = 0, sign = back ? 1 : -1;
 	if (edge !== 'flat' && point.s < band) {
 		const u = Math.max(0, point.s / band), t = 1 - u;
-		if (edge === 'chamfer') { h = 0.5 * t; slope = 0.5 / band; }
+		// slope = dh/ds: negative so the stored normal points out of the material on both faces.
+		if (edge === 'chamfer') { h = 0.5 * t; slope = -0.5 / band; }
 		else {
 			const root = Math.sqrt(Math.max(0, 1 - t * t));
 			h = 0.5 * (1 - root);
 			if (root < 1e-8) { sign = 0; slope = -1; }
-			else slope = 0.5 * t / (band * root);
+			else slope = -0.5 * t / (band * root);
 		}
 	}
 	const inward = point.s === 0 ? 0.5 / sourceSize : 0;
