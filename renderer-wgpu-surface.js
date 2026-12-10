@@ -1,5 +1,5 @@
-// owns: WebGPU Surface pipelines, shared WGSL lighting, uniform packing and lit compose
-// edit for: Surface GPU shading, bounce binding, uniform layout and resource lifecycle
+// owns: WebGPU Surface pipelines, shared WGSL lighting, uniform/SDF/shading-field packing and compose
+// edit for: Surface GPU shading, field packing, bounce binding, uniform layout and lifecycle
 
 const SURFACE_PLANE_FLOATS = 24;
 const SURFACE_SOURCE_FLOATS = 8;
@@ -483,6 +483,19 @@ function surfaceSdfTextureData(sdf, out, limit = SURFACE_SDF_LIMIT) {
 	return target;
 }
 
+function surfaceNormalTextureData(normals, out) {
+	const pixels = normals.length / 3;
+	const target = out && out.length === pixels * 4 ? out : new Uint16Array(pixels * 4);
+	for (let i = 0; i < pixels; i++) {
+		const src = i * 3, dst = i * 4;
+		target[dst] = floatToHalf(normals[src]);
+		target[dst + 1] = floatToHalf(normals[src + 1]);
+		target[dst + 2] = floatToHalf(normals[src + 2]);
+		target[dst + 3] = 0;
+	}
+	return target;
+}
+
 function surfaceUniformBytes() {
 	return (SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS + (MAX_LIGHTS + 1) * SURFACE_SOURCE_FLOATS) * 4;
 }
@@ -559,5 +572,5 @@ async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, l
 
 if (typeof module !== 'undefined') module.exports = {
 	wgpuSurfaceShader, wgpuSurfaceLightingShader, surfaceUniformBytes, createWgpuSurfacePacker, createWgpuSurfacePass,
-	SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS, surfaceSdfTextureData,
+	SURFACE_PLANE_FLOATS, SURFACE_SOURCE_FLOATS, SURFACE_HEADER_FLOATS, surfaceSdfTextureData, surfaceNormalTextureData,
 };

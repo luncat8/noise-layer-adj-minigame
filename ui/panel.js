@@ -83,7 +83,9 @@ function ensurePanelCanvas() {
 function commitPix(layer) {
 	if (!layer || !panel.ctx) return;
 	layer.pix.set(panel.ctx.getImageData(0, 0, TILE, TILE).data);
+	layer.contourSdf = null;
 	layer.sdf = null;
+	layer.normalField = null;
 	layer.mesh3d = null;
 	layer.painted = true;
 	layer.dirty = true;

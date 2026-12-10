@@ -212,8 +212,8 @@ async function smokeChecks(onLine, onProgress, onFrame) {
 		onLine('check name=bounce_energy_and_colour pass=1');
 		const onImage = await capture('bounce-on');
 		thumbnails.push(smokeDifference(offImage, onImage, 'bounce-fixture', onLine, onFrame));
-		front.pix = smokeStripe(60, 60, 60); front.sdf = null; front.dirty = true;
-		back.pix = smokeSolid(0, 0, 0); back.sdf = null; back.dirty = true;
+		front.pix = smokeStripe(60, 60, 60); front.contourSdf = null; front.sdf = null; front.normalField = null; front.mesh3d = null; front.dirty = true;
+		back.pix = smokeSolid(0, 0, 0); back.contourSdf = null; back.sdf = null; back.normalField = null; back.mesh3d = null; back.dirty = true;
 		scene.lights = [scene.lights[0]];
 		scene.lighting.indirect = 0;
 		const holeDirect = await check('hole_direct', 16, 128);

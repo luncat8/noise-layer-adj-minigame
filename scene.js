@@ -170,7 +170,10 @@ function encodeLayerPaint(layer, directOnly = false) {
 }
 
 function decodeLayerPaint(paint, gen) {
-	if (paint === null) return { pix: generate(gen), painted: false };
+	if (paint === null) {
+		const generated = generateWithSDF(gen);
+		return { pix: generated.pix, contourSdf: generated.sdf, painted: false };
+	}
 	const bytes = decodeBase64(paint, 1 + TILE * TILE * 5);
 	if (bytes.length < 2 || (bytes[0] !== 0 && bytes[0] !== 1)) throw Error('Invalid scene pixel data.');
 	const pix = qoiUnpack(bytes, TILE * TILE);
@@ -278,7 +281,7 @@ function prepareSceneLayer(data, seenIds, textures) {
 		oy: (((sceneNumber(data.oy, -period * 4, period * 4) % period) + period) % period),
 		ex: 1, ey: 1, coh: 0, phase: 0,
 		material,
-		pix: decoded.pix, sdf: null, mesh3d: null, painted: decoded.painted, dirty: true,
+		pix: decoded.pix, contourSdf: decoded.contourSdf || null, sdf: null, normalField: null, mesh3d: null, painted: decoded.painted, dirty: true,
 		lightAnchor: lightAnchorFor(decoded.pix, TILE, anchor)
 	};
 }
@@ -451,7 +454,7 @@ function prepareImageTextures(world, pixels) {
 	return {
 		...world, solve: null, lock: 0,
 		layers: world.layers.map(layer => ({
-			...layer, pix: new Uint8ClampedArray(pixels), sdf: null, mesh3d: null, painted: true, dirty: true
+			...layer, pix: new Uint8ClampedArray(pixels), contourSdf: null, sdf: null, normalField: null, mesh3d: null, painted: true, dirty: true
 		}))
 	};
 }

@@ -573,6 +573,37 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.equal(surfaceUniformBytes(), (SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS + (MAX_LIGHTS + 1) * SURFACE_SOURCE_FLOATS) * 4);
 });
 
+test('3D shading field uploads separately from metric SDF and caches until invalidation', async () => {
+	const h = gpuHarness();
+	const r = await createWgpuRenderer(h.canvas);
+	const l = layer(10);
+	l.material = { ...defaultMaterial(), thickness: 0.4, edge: 'rounded', edgeWidth: 10 };
+	const scene = world([l]);
+	const camera = createCamera3d(scene);
+	const normalTex = h.calls.textures.filter((t) => t.size[2] === MAX_LAYERS && t.format === 'rgba16float').at(-1);
+	const sdfTex = h.calls.textures.find((t) => t.size[2] === MAX_LAYERS && t.format === 'r16float');
+	const normalUploads = () => h.calls.uploads.filter((u) => u.dst.texture === normalTex);
+	try {
+		assert.ok(normalTex, 'shading field has its own filterable RGBA16F array');
+		r.render(scene);
+		assert.equal(normalUploads().length, 0, 'Surface-only frames do not pay for 3D normals');
+		r.render3D(scene, camera);
+		assert.equal(normalUploads().length, 1);
+		assert.equal(normalUploads()[0].layout.bytesPerRow, TILE * 8);
+		assert.equal(normalUploads()[0].data.length, TILE * TILE * 4);
+		assert.ok(l.normalField.length === TILE * TILE * 3);
+		assert.ok(h.calls.uploads.some((u) => u.dst.texture === sdfTex), 'metric SDF remains a separate upload');
+		r.render3D(scene, camera);
+		assert.equal(normalUploads().length, 1, 'steady 3D frames reuse the uploaded field');
+		l.normalField = null;
+		r.render3D(scene, camera);
+		assert.equal(normalUploads().length, 2, 'invalidated normals rebuild and upload once');
+	} finally {
+		r.dispose();
+	}
+	assert.ok(normalTex.destroyed, 'dispose releases the shading array');
+});
+
 test('Surface SDF array uses core r16float and syncs lazily on thin-to-solid and rebuild', async () => {
 	const halfDecode = (v) => (v & 32768 ? -1 : 1) * ((v >> 10 & 31) ? 2 ** ((v >> 10 & 31) - 15) * (1 + (v & 1023) / 1024) : 2 ** -14 * (v & 1023) / 1024);
 	const samples = new Float32Array([0, 0.01, -0.01, 0.5, -1, 12.25, 64, -64, 120, -200]);

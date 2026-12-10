@@ -46,6 +46,19 @@ function meshFieldSample(field, n, x, y) {
 	return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
 }
 
+function meshNormalSample(normals, size, u, v, out) {
+	const fx = u * size - 0.5, fy = v * size - 0.5;
+	const ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+	const x0 = ((ix % size) + size) % size, x1 = (x0 + 1) % size, y0 = ((iy % size) + size) % size, y1 = (y0 + 1) % size;
+	const a = (y0 * size + x0) * 3, b = (y0 * size + x1) * 3, c = (y1 * size + x0) * 3, d = (y1 * size + x1) * 3;
+	out.x = (normals[a] + (normals[b] - normals[a]) * tx) * (1 - ty) + (normals[c] + (normals[d] - normals[c]) * tx) * ty;
+	out.y = (normals[a + 1] + (normals[b + 1] - normals[a + 1]) * tx) * (1 - ty) + (normals[c + 1] + (normals[d + 1] - normals[c + 1]) * tx) * ty;
+	const length = Math.hypot(out.x, out.y);
+	if (!(length > 1e-8)) { out.x = 0; out.y = 0; return false; }
+	out.x /= length; out.y /= length;
+	return true;
+}
+
 // Separate smoothed copy of the signed field: it feeds normals only, so thin struts and the zero contour
 // keep the exact raw EDT metric used for topology, bevel heights and the interior partition.
 function meshSmoothField(field, n, radius, passes) {
@@ -172,10 +185,19 @@ function meshBlockPolygon(field, n, x, y, size, corners) {
 	return polygon;
 }
 
-// Smoothed unit field gradient at a vertex, pointing into the material (the smoothed distance field decreases
-// inward). Callers negate it for outward normals. Continuous round curves, splits only past corners.
+function meshOutwardNormal(state, point, out) {
+	if (state.normals && meshNormalSample(state.normals, state.sourceSize, point.x + 0.5 / state.n, point.y + 0.5 / state.n, out)) return true;
+	if (!meshFieldGradient(state.smooth, state.n, point.x * state.n, point.y * state.n, state.gradientRadius, state.gradient)) return false;
+	out.x = -state.gradient.x; out.y = -state.gradient.y;
+	return true;
+}
+
+// Continuous inward direction for contour UVs; the normal field and fallback share one source.
 function meshContourDirection(state, point) {
-	if (meshFieldGradient(state.smooth, state.n, point.x * state.n, point.y * state.n, state.gradientRadius, state.gradient)) return state.gradient;
+	if (meshOutwardNormal(state, point, state.normal)) {
+		state.gradient.x = -state.normal.x; state.gradient.y = -state.normal.y;
+		return state.gradient;
+	}
 	if (point.gx || point.gy) return { x: point.gx, y: point.gy };
 	return { x: 0, y: 0 };
 }
@@ -223,12 +245,9 @@ function meshProfileVertex(state, point, back) {
 	const band = state.band;
 	if (state.edge !== 'flat' && band > 0) {
 		const s = point.s < 0 ? 0 : point.s;
-		if (s < band) {
-			const gradient = state.gradient;
-			if (meshFieldGradient(state.smooth, state.n, point.x * state.n, point.y * state.n, state.gradientRadius, gradient)) {
-				state.geometry.surfaceGeometryProfile(state.edge, s / band, MESH_SHELL_HALF, band, -gradient.x, -gradient.y, state.profile);
-				depth = state.profile.depth; nx = state.profile.nx; ny = state.profile.ny; nz = state.profile.nz;
-			}
+		if (s < band && meshOutwardNormal(state, point, state.normal)) {
+			state.geometry.surfaceGeometryProfile(state.edge, s / band, MESH_SHELL_HALF, band, state.normal.x, state.normal.y, state.profile);
+			depth = state.profile.depth; nx = state.profile.nx; ny = state.profile.ny; nz = state.profile.nz;
 		}
 	}
 	const uv = point.s <= 1.5 / state.n ? meshContourUv(state, point) : [point.x + 0.5 / state.n, point.y + 0.5 / state.n];
@@ -308,12 +327,8 @@ function meshEmitWalls(state) {
 	for (const wall of state.walls) {
 		const indices = [];
 		for (const p of [wall.a, wall.b]) {
-			// Flat sides are vertical: take the outward lateral direction from the smoothed field, which is
-			// continuous round curves and only splits at corners wider than the stencil.
-			meshFieldGradient(state.smooth, state.n, p.x * state.n, p.y * state.n, state.gradientRadius, gradient);
-			const length = Math.hypot(gradient.x, gradient.y);
-			const nx = length > 1e-9 ? -gradient.x / length : wall.nx;
-			const ny = length > 1e-9 ? -gradient.y / length : wall.ny;
+			const hasNormal = meshOutwardNormal(state, p, gradient);
+			const nx = hasNormal ? gradient.x : wall.nx, ny = hasNormal ? gradient.y : wall.ny;
 			const uv = meshContourUv(state, p);
 			indices.push(meshAppendVertex(state, [p.x, p.y, 0, nx, ny, 0, uv[0], uv[1]]), meshAppendVertex(state, [p.x, p.y, 1, nx, ny, 0, uv[0], uv[1]]));
 		}
@@ -334,6 +349,7 @@ function meshBuildAtResolution(layer, n, options) {
 	const geometry = typeof surfaceGeometryProfile === 'function' ? { surfaceGeometryProfile } : require('./surface-geometry.js');
 	const state = {
 		field, smooth: meshSmoothField(field, n, smoothRadius, 2), n, edge, band, bandTexels, sourceSize, texels: layer.pix,
+		normals: layer.normalField || null, normal: { x: 0, y: 0 },
 		geometry, gradientRadius, gradient: { x: 0, y: 0 }, profile: { depth: 0, nx: 0, ny: 0, nz: -1 },
 		maxTris: options.maxTris ?? MAX_LAYER_TRIS, vertices: [], indices: [], vertexMap: new Map(), walls: [],
 	};
@@ -366,9 +382,9 @@ function buildExtrudedMesh(layer, quality = 'medium', options = {}) {
 
 function layerMesh3d(layer, quality = 'medium') {
 	const cached = layer.mesh3d, mat = layer.material;
-	if (cached && cached.key.pix === layer.pix && cached.key.edge === mat.edge && cached.key.edgeWidth === mat.edgeWidth && cached.key.scale === layer.scale && cached.key.meshRes === MESH_QUALITY_RES[quality]) return cached;
+	if (cached && cached.key.pix === layer.pix && cached.key.normals === (layer.normalField || null) && cached.key.edge === mat.edge && cached.key.edgeWidth === mat.edgeWidth && cached.key.scale === layer.scale && cached.key.meshRes === MESH_QUALITY_RES[quality]) return cached;
 	const mesh = buildExtrudedMesh(layer, quality);
-	mesh.key = { pix: layer.pix, edge: mat.edge, edgeWidth: mat.edgeWidth, scale: layer.scale, meshRes: MESH_QUALITY_RES[quality] };
+	mesh.key = { pix: layer.pix, normals: layer.normalField || null, edge: mat.edge, edgeWidth: mat.edgeWidth, scale: layer.scale, meshRes: MESH_QUALITY_RES[quality] };
 	layer.mesh3d = mesh;
 	return mesh;
 }

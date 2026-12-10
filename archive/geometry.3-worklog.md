@@ -1,0 +1,15 @@
+# geometry.3 worklog
+- plan: `geometry.3-plan.md` — raster-position 3D receivers with smooth field normals and metric-normal self-shadow bias.
+- changed: `surface-geometry.js` — retained procedural contour input; added cached RGBA shading field (lateral normal + sliding wrapped-blurred metric profile distance).
+- changed: `mesh-extrude.js` — sample the three-channel field for vertex normals; include the field reference in the mesh cache key.
+- changed: `renderer-wgpu.js`, `renderer-wgpu-surface.js` — allocate, pack and lazily upload the separate `rgba16float` shading array.
+- changed: `renderer-wgpu-3d.js` — keep raster receiver positions, pass unit mesh normals unchanged, cap-gate fragment normals, and bias self rays along the metric SDF gradient.
+- changed: `world.js`, `scene.js`, `ui/panel.js`, `surface-smoke.js` — retain procedural contour fields and clear all derived fields on paint/import.
+- changed: `tests/*` — field continuity/periodicity, cache/upload lifecycle, shader contracts, painted-hole invalidation and generator harness coverage.
+- validation: `node --test tests/*.test.js` — 201/201 pass, including all WGSL modules; `node --check` passes for touched JS.
+- validation: `tests/scene3d-sides-browser.cjs` — stability mean `0.08009`, max `16`, big `32`; left/right advantage `53.64`/`159.59`; shadows `3157/3157`, brightened `0`; convex delta `0`; concave changed `293`; errors `0`.
+- validation: `tests/scene3d-lighting-browser.cjs` — all required controls change pixels, Surface-only Emission controls remain exactly quiet, errors `0`; isolated shadow audit brightened `0`.
+- validation: 1024² circle field build `63.58 ms` after the metric SDF (`303.16 ms` in the same run); `experiments/shot3d2.cjs` renders Hero/Side/Top diagnostics with no page errors.
+- decisions: metric EDT remains authoritative for topology, widths and shadows; the smooth field is normal-only, and raster height—not field membership—identifies flat caps.
+- pitfalls: a one-row “separable” blur produced a nearly constant channel; a smooth shading normal is not a safe self-shadow offset near a quantized silhouette. Both now have regressions.
+- next: manual DPR 1/2 and grazing-light passes on a hardware adapter; then continue `text-layers.4-plan.md`.

@@ -70,13 +70,17 @@ function installFrameMath() {
 test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', async () => {
 	installFrameMath();
 	const h = harness();
-	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, sdfArrayView: {}, sdfSampler: {}, slotOf: () => 3 });
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, sdfArrayView: {}, sdfSampler: {}, normalArrayView: {}, slotOf: () => 3 });
 	assert.equal(WGPU3D_UNIFORM_BYTES, 128);
 	assert.match(wgpu3dShader, /texture_2d_array/);
 	assert.match(wgpu3dShader, /normalize\(frame\.camera\.xyz - receiver\)/);
-	assert.match(wgpu3dShader, /fn solidSurface3d/);
-	assert.match(wgpu3dShader, /receiver = solid\.position/);
-	assert.match(wgpu3dShader, /shadowOcclusion\(receiver,/);
+	assert.match(wgpu3dShader, /fn solidNormal3d/);
+	assert.match(wgpu3dShader, /textureSampleLevel\(normalField/);
+	assert.doesNotMatch(wgpu3dShader, /receiver\s*=\s*solid\.position/);
+	assert.match(wgpu3dShader, /out\.normal = normal;/);
+	assert.match(wgpu3dShader, /fn shadowSelfNormal/);
+	assert.match(wgpu3dShader, /rayP \+= rayNormal \* bias/);
+	assert.match(wgpu3dShader, /shadowOcclusion\(receiver, frame\.lights\[i\]\.position\.xyz, own\)/);
 	assert.match(wgpu3dShader, /distribution\(nh, rough\)/);
 	assert.match(wgpu3dShader, /fn shadowOcclusion/);
 	assert.match(wgpu3dShader, /fn shadowSlabBlock/);
@@ -99,7 +103,7 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 test('mesh uploads are cached, one indexed instanced draw per layer, and removed meshes are evicted', async () => {
 	installFrameMath();
 	const h = harness();
-	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 2 });
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, normalArrayView: {}, slotOf: () => 2 });
 	const a = makeLayer(), b = makeLayer();
 	const world = { layers: [a, b], lights: [], lighting: { depthScale: 0.2, ambient: 0.1 } };
 	const camera = createCamera3d(world);
@@ -138,7 +142,7 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 test('layer uniform uploads use element offsets and stay in bounds across the full layer stack', async () => {
 	installFrameMath();
 	const h = harness();
-	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 1 });
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, normalArrayView: {}, slotOf: () => 1 });
 	const layers = Array.from({ length: 6 }, makeLayer);
 	for (const layer of layers) layer.material.thickness = 0;
 	const world = { layers, lighting: { depthScale: 0.2 }, lights: [] };
@@ -153,7 +157,7 @@ test('layer uniform uploads use element offsets and stay in bounds across the fu
 test('zero-thickness layers draw alpha-tested instanced sheets without building mesh buffers', async () => {
 	installFrameMath();
 	const h = harness();
-	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, slotOf: () => 1 });
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, normalArrayView: {}, slotOf: () => 1 });
 	const layer = makeLayer(); layer.material.thickness = 0;
 	const world = { layers: [layer], lighting: { depthScale: 0.2 }, lights: [] };
 	const camera = createCamera3d(world);
@@ -167,7 +171,7 @@ test('zero-thickness layers draw alpha-tested instanced sheets without building 
 test('point-light sprites draw once per light after the mesh draws, depth-tested without depth writes', async () => {
 	installFrameMath();
 	const h = harness();
-	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, sdfArrayView: {}, sdfSampler: {}, slotOf: () => 0 });
+	const p = await createWgpu3dPass({ device: h.device, layerArrayView: {}, sampler: {}, sdfArrayView: {}, sdfSampler: {}, normalArrayView: {}, slotOf: () => 0 });
 	const layer = makeLayer();
 	const world = { layers: [layer], lights: [{ x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 0.9, 0.7], radius: 0.3 }], lighting: { depthScale: 0.2, ambient: 0.1, softness: 0.3 } };
 	const camera = createCamera3d(world);

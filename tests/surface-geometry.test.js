@@ -72,6 +72,32 @@ test('procedural SDF hook preserves generated pixels and exposes signed hole dis
 	assert.ok(flat.sdf.every(value => value === 64));
 });
 
+test('shading field separates smooth normals from the metric distance and stays periodic', () => {
+	const size = 64, center = 31.5, radius = 19;
+	const alpha = new Uint8Array(size * size);
+	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) alpha[y * size + x] = Math.hypot(x - center, y - center) < radius ? 255 : 0;
+	const sdf = geometry.surfaceSignedDistance(alpha, size, size);
+	const field = geometry.surfaceNormalField(null, sdf, size);
+	assert.equal(field.length, size * size * 3);
+	assert.ok(field.every(Number.isFinite));
+	const at = (x, y) => (y * size + x) * 3;
+	assert.ok(field[at(center | 0, center | 0) + 2] > 10, 'blurred distance retains material depth');
+	assert.ok(field[at(0, 0) + 2] < -10, 'blurred distance retains exterior sign');
+	const edgeX = Math.round(center + radius), edgeY = center | 0;
+	assert.ok(field[at(edgeX, edgeY)] > 0.99, 'painted fallback normal points out of the disk');
+	assert.ok(Math.abs(field[at(edgeX, edgeY) + 1]) < 0.05);
+	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+		const i = at(x, y);
+		if (Math.abs(sdf[y * size + x]) > 3) continue;
+		assert.ok(Math.abs(Math.hypot(field[i], field[i + 1]) - 1) < 1e-5, `unit normal at ${x},${y}`);
+	}
+	const seam = geometry.surfaceNormalField(null, geometry.surfaceSignedDistance(new Uint8Array(size * size).fill(255), size, size), size);
+	assert.equal(seam[at(0, 0) + 2], seam[at(size - 1, 0) + 2], 'wrapped blur meets the periodic seam');
+	const contour = sdf.slice();
+	const procedural = geometry.surfaceNormalField(contour, sdf, size);
+	assert.equal(procedural[at(0, 0) + 2], field[at(0, 0) + 2], 'normal source does not change the profile distance');
+});
+
 test('profile names are stable and rejected geometry does not mutate output', () => {
 	assert.deepEqual(geometry.SURFACE_EDGE_PROFILES, { flat: 0, chamfer: 1, rounded: 2 });
 	const out = { depth: 7, nx: 2, ny: 3, nz: 4 };

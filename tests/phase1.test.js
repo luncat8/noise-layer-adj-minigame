@@ -6,6 +6,7 @@ const noise = require('../noise.js');
 globalThis.rng = noise.rng;
 globalThis.clamp01 = noise.clamp01;
 globalThis.generate = noise.generate;
+globalThis.generateWithSDF = noise.generateWithSDF;
 globalThis.SPAN = noise.SPAN;
 const world = require('../world.js');
 

@@ -112,11 +112,13 @@ async function run() {
 			const shadowOff = await grab();
 			world.lightShadow = 'offset';
 			const shadowOn = await grab();
-			let shadowChanged = 0, shadowDarkened = 0;
+			let shadowChanged = 0, shadowDarkened = 0, shadowBrightened = 0;
 			for (let i = 0; i < W * H; i++) {
 				const d = Math.abs(shadowOn[i * 4] - shadowOff[i * 4]) + Math.abs(shadowOn[i * 4 + 1] - shadowOff[i * 4 + 1]) + Math.abs(shadowOn[i * 4 + 2] - shadowOff[i * 4 + 2]);
+				const delta = lum(shadowOn, i * 4) - lum(shadowOff, i * 4);
 				if (d > 6) shadowChanged++;
-				if (lum(shadowOn, i * 4) < lum(shadowOff, i * 4) - 2) shadowDarkened++;
+				if (delta < -2) shadowDarkened++;
+				if (delta > 2) shadowBrightened++;
 			}
 			// A lone convex shell has no concave lip to shadow itself.
 			world.layers = [world.layers[world.layers.length - 1]];
@@ -138,7 +140,7 @@ async function run() {
 			for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
 				if (x > TILE * 0.4 && x < TILE * 0.6 && y > TILE * 0.4 && y < TILE * 0.6) holed.pix[(y * TILE + x) * 4 + 3] = 0;
 			}
-			holed.material.edgeWidth = 10; holed.sdf = null; holed.mesh3d = null; holed.dirty = true;
+			holed.material.edgeWidth = 10; holed.contourSdf = null; holed.sdf = null; holed.normalField = null; holed.mesh3d = null; holed.dirty = true;
 			world.lights[0].x = 0.3; world.lights[0].y = 0.5; world.lights[0].z = 0.23;
 			world.lightShadow = 'off';
 			const holedOff = await grab();
@@ -151,7 +153,7 @@ async function run() {
 				const d = Math.abs(holedOn[i * 4] - holedOff[i * 4]) + Math.abs(holedOn[i * 4 + 1] - holedOff[i * 4 + 1]) + Math.abs(holedOn[i * 4 + 2] - holedOff[i * 4 + 2]);
 				if (d > 6) selfShadowChanged++;
 			}
-			return { stability, lightLeft, lightRight, shadowChanged, shadowDarkened, convex, selfShadowChanged };
+			return { stability, lightLeft, lightRight, shadowChanged, shadowDarkened, shadowBrightened, convex, selfShadowChanged };
 		});
 		assert.ok(metrics.stability.count > 10000, `side pixels sampled: ${JSON.stringify(metrics.stability)}`);
 		// A comb or a partly transparent contour changes with tessellation; a smooth side barely moves.
@@ -161,6 +163,7 @@ async function run() {
 		assert.ok(metrics.lightRight.right > metrics.lightRight.left + 10, `right light must brighten the right side: ${JSON.stringify(metrics.lightRight)}`);
 		assert.ok(metrics.shadowChanged > 200, `side shadows must change pixels: ${JSON.stringify(metrics)}`);
 		assert.ok(metrics.shadowDarkened > 100, `side shadows must darken the receiver: ${JSON.stringify(metrics)}`);
+		assert.equal(metrics.shadowBrightened, 0, `enabling shadows must not brighten the receiver: ${JSON.stringify(metrics)}`);
 		assert.ok(metrics.convex.count > 1000, `convex pixels sampled: ${JSON.stringify(metrics.convex)}`);
 		assert.ok(metrics.convex.shadowDelta < 0.1, `a convex shell must not shadow itself: ${JSON.stringify(metrics.convex)}`);
 		assert.ok(metrics.selfShadowChanged > 20, `concave hole lips must still self-shadow: ${JSON.stringify(metrics)}`);

@@ -251,13 +251,13 @@ test('checker rain respects the triangle cap; downgrade and sheet fallbacks are 
 	assert.equal(downgraded.meshRes, 128);
 });
 
-test('layer cache excludes thickness, drift, shading and depth scale; geometry changes invalidate', () => {
+test('layer cache excludes material, pose and depth changes; geometry and normal fields invalidate', () => {
 	const layer = fixture(shapes.disk);
 	const first = m.layerMesh3d(layer, 'low');
 	layer.material.thickness = 0.8; layer.material.roughness = 0.2; layer.depthScale = 0.3;
 	layer.ox = 99; layer.oy = 20; layer.opacity = 0.5; layer.angle = 2;
 	assert.equal(m.layerMesh3d(layer, 'low'), first);
-	for (const change of [() => layer.material.edge = 'rounded', () => layer.material.edgeWidth = 3, () => layer.scale *= 2, () => layer.pix = layer.pix.slice(), () => layer.mesh3d = null]) {
+	for (const change of [() => layer.material.edge = 'rounded', () => layer.material.edgeWidth = 3, () => layer.scale *= 2, () => layer.pix = layer.pix.slice(), () => layer.normalField = new Float32Array(layer.pix.length / 4 * 3), () => layer.mesh3d = null]) {
 		const before = layer.mesh3d; change();
 		assert.notEqual(m.layerMesh3d(layer, 'low'), before);
 	}
@@ -294,15 +294,22 @@ test('downsampled antialiased contours remain nondegenerate and aligned with tex
 test('regeneration and in-place brush commits clear the mesh cache', () => {
 	const vm = require('node:vm'), fs = require('node:fs');
 	const layer = fixture(shapes.disk), pixels = layer.pix.slice();
-	const context = vm.createContext({ layer, pixels, TILE: 32, generate: () => pixels });
+	const contour = new Float32Array(pixels.length / 4).fill(1);
+	const context = vm.createContext({ layer, pixels, contour, TILE: 32, generateWithSDF: () => ({ pix: pixels, sdf: contour }) });
 	vm.runInContext(fs.readFileSync(require.resolve('../world.js'), 'utf8'), context);
-	layer.mesh3d = { stale: true };
+	layer.mesh3d = { stale: true }; layer.normalField = { stale: true }; layer.sdf = { stale: true };
 	vm.runInContext('regen(layer)', context);
 	assert.equal(layer.mesh3d, null);
+	assert.equal(layer.normalField, null);
+	assert.equal(layer.sdf, null);
+	assert.equal(layer.contourSdf, contour);
 	vm.runInContext(fs.readFileSync(require.resolve('../ui/panel.js'), 'utf8'), context);
-	layer.mesh3d = { stale: true };
+	layer.mesh3d = { stale: true }; layer.normalField = { stale: true }; layer.sdf = { stale: true };
 	vm.runInContext('panel.ctx = { getImageData() { return { data: pixels }; } }; commitPix(layer)', context);
 	assert.equal(layer.mesh3d, null);
+	assert.equal(layer.normalField, null);
+	assert.equal(layer.sdf, null);
+	assert.equal(layer.contourSdf, null);
 	for (const file of ['surface-geometry.js', 'camera3d.js', 'mesh-extrude.js']) vm.runInContext(fs.readFileSync(require.resolve('../' + file), 'utf8'), context);
 	assert.ok(vm.runInContext('buildExtrudedMesh(layer, \'low\', { resolution: 32 }).triCount', context) > 0);
 	assert.ok(vm.runInContext('createCamera3d().viewProjection.every(Number.isFinite)', context));

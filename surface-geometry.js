@@ -1,5 +1,5 @@
-// owns: DOM-free signed-distance transforms, the per-layer SDF cache and solid edge-profile math
-// edit for: contour distances, bevel depth profiles, geometry normals, and SDF cache invalidation
+// owns: DOM-free metric SDFs, smooth shading fields, solid edge-profile math and derived-field caches
+// edit for: contour distances, bevel normals, shading-field construction and cache invalidation
 
 const SURFACE_EDGE_PROFILES = Object.freeze({ flat: 0, chamfer: 1, rounded: 2 });
 const surfaceGradient = { x: 0, y: 0 };
@@ -180,6 +180,61 @@ function surfaceSdfGradient(sdf, size, fx, fy, out) {
 	return true;
 }
 
+// RG is a smooth outward direction from the procedural contour field or a blurred painted fallback.
+// B is a wrapped box-blurred metric distance used only as a continuous normal-profile parameter.
+function surfaceNormalField(contour, sdf, size, out) {
+	const target = out && out.length === size * size * 3 ? out : new Float32Array(size * size * 3);
+	const horizontal = new Float32Array(size * size), columns = new Float32Array(size), radius = Math.min(4, (size - 1) >> 1);
+	const width = radius * 2 + 1;
+	for (let y = 0; y < size; y++) {
+		const row = y * size;
+		let sum = 0;
+		for (let k = -radius; k <= radius; k++) sum += sdf[row + (k + size) % size];
+		for (let x = 0; x < size; x++) {
+			horizontal[row + x] = sum / width;
+			sum += sdf[row + (x + radius + 1) % size] - sdf[row + (x - radius + size) % size];
+		}
+	}
+	for (let x = 0; x < size; x++) {
+		let sum = 0;
+		for (let k = -radius; k <= radius; k++) sum += horizontal[((k + size) % size) * size + x];
+		columns[x] = sum;
+	}
+	for (let y = 0; y < size; y++) {
+		const row = y * size, down = ((y + radius + 1) % size) * size, up = ((y - radius + size) % size) * size;
+		for (let x = 0; x < size; x++) {
+			target[(row + x) * 3 + 2] = columns[x] / width;
+			columns[x] += horizontal[down + x] - horizontal[up + x];
+		}
+	}
+	const smooth = contour && contour.length === size * size;
+	for (let y = 0; y < size; y++) {
+		const row = y * size, up = ((y + size - 1) % size) * size, down = ((y + 1) % size) * size;
+		for (let x = 0; x < size; x++) {
+			const left = (x + size - 1) % size, right = (x + 1) % size, i = row + x, o = i * 3;
+			let gx = 0, gy = 0;
+			if (smooth) {
+				gx = contour[row + right] - contour[row + left];
+				gy = contour[down + x] - contour[up + x];
+			} else {
+				gx = target[(row + right) * 3 + 2] - target[(row + left) * 3 + 2];
+				gy = target[(down + x) * 3 + 2] - target[(up + x) * 3 + 2];
+			}
+			const length = Math.hypot(gx, gy);
+			target[o] = length > 1e-8 ? -gx / length : 0;
+			target[o + 1] = length > 1e-8 ? -gy / length : 0;
+		}
+	}
+	return target;
+}
+
+function surfaceLayerNormals(l) {
+	if (l.normalField) return l.normalField;
+	const sdf = surfaceLayerSdf(l);
+	l.normalField = surfaceNormalField(l.contourSdf, sdf, TILE);
+	return l.normalField;
+}
+
 // Top-surface depth below the front face at band position u (0 = contour, 1 = front face).
 // A flat edge keeps the front face everywhere; its side wall is vertical and only shadows.
 function surfaceEdgeHeight(profile, u, thickness) {
@@ -221,7 +276,7 @@ if (typeof module !== 'undefined') module.exports = {
 	SURFACE_EDGE_PROFILES, SURFACE_SDF_LIMIT,
 	surfaceSignedDistance, surfaceEdtLine,
 	surfaceGeometryProfile,
-	surfaceSdfSample, surfaceSdfGradient, surfaceEdgeHeight,
+	surfaceSdfSample, surfaceSdfGradient, surfaceNormalField, surfaceEdgeHeight,
 	surfaceSolidSurface,
-	surfaceLayerSdf
+	surfaceLayerSdf, surfaceLayerNormals
 };

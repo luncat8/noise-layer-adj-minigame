@@ -1,5 +1,5 @@
-// owns: WebGPU perspective mesh pipelines, instanced tile rendering and GPU mesh lifecycle
-// edit for: 3D depth/MSAA, mesh uploads, materials and per-frame tile draws
+// owns: WebGPU perspective mesh pipelines, smooth field receivers, instanced tiles and GPU mesh lifecycle
+// edit for: 3D depth/MSAA, mesh uploads, receiver normals, materials, shadows and tile draws
 
 const WGPU3D_LAYER_CAP = 6;
 const WGPU3D_SHADOW_STEP_CAP = 12;
@@ -21,6 +21,7 @@ struct Layer {
 @group(0) @binding(2) var tileSampler: sampler;
 @group(0) @binding(3) var sdfField: texture_2d_array<f32>;
 @group(0) @binding(4) var sdfSampler: sampler;
+@group(0) @binding(5) var normalField: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> layer: Layer;
 struct VertexOut { @builtin(position) clip: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f };
 @vertex fn vertex(@location(0) pos: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) tileOffset: vec2f) -> VertexOut {
@@ -31,7 +32,7 @@ struct VertexOut { @builtin(position) clip: vec4f, @location(0) world: vec3f, @l
 	let z = layer.origin.z + pos.z * layer.material.x;
 	out.world = vec3f(xy, z);
 	out.clip = frame.vp * vec4f(out.world, 1.0);
-	out.normal = normalize(vec3f(normal.xy / max(period, 1e-5), normal.z / max(layer.material.x, 1e-5)));
+	out.normal = normal;
 	out.uv = uv;
 	return out;
 }
@@ -73,39 +74,22 @@ fn edgeHeight3d(profile: f32, u: f32, thickness: f32) -> f32 {
 	let t = 1.0 - u;
 	return thickness * 0.5 * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
 }
-struct SolidSurface { position: vec3f, normal: vec3f };
-// The mesh supplies topology and the silhouette; the shared SDF supplies the actual cap height and
-// normal. Interpolating flank normals across cap triangles painted V-shaped combs, and interpolated
-// heights disagreed with the analytic shadow field at coarse mesh detail.
-fn solidSurface3d(P: vec3f, uv: vec2f, c: Caster) -> SolidSurface {
-	let back = P.z > c.a.w + c.c.y * 0.5;
-	var result: SolidSurface;
-	result.position = vec3f(P.xy, select(c.a.w, c.b.x, back));
-	result.normal = vec3f(0.0, 0.0, select(-1.0, 1.0, back));
-	if (c.b.w < 0.5 || !(c.c.x > 0.0)) { return result; }
+// RG supplies continuous lateral direction; B supplies a smooth metric-distance profile parameter.
+// Neither channel changes mesh positions, and the exact EDT remains the width/topology/shadow metric.
+fn solidNormal3d(P: vec3f, fallback: vec3f, uv: vec2f, c: Caster) -> vec3f {
+	if (c.b.w < 0.5 || !(c.c.x > 0.0)) { return fallback; }
+	let thickness = c.c.y;
+	let back = P.z > c.a.w + thickness * 0.5;
+	let height = clamp(select(P.z - c.a.w, c.b.x - P.z, back), 0.0, thickness * 0.5);
+	if (height <= thickness * 0.00001) { return vec3f(0.0, 0.0, select(-1.0, 1.0, back)); }
+	let field = textureSampleLevel(normalField, sdfSampler, uv, i32(c.b.y), 0.0).rgb;
+	let fieldLength = length(field.rg);
+	if (!(fieldLength > 0.01)) { return fallback; }
 	let band = c.c.x * 1024.0 / c.a.z;
-	let s = textureSampleLevel(sdfField, sdfSampler, uv, i32(c.b.y), 0.0).r;
-	if (!(s < band)) { return result; }
-	let texel = vec2f(3.0 / 1024.0, 0.0);
-	let gx = textureSampleLevel(sdfField, sdfSampler, uv + texel, i32(c.b.y), 0.0).r
-		- textureSampleLevel(sdfField, sdfSampler, uv - texel, i32(c.b.y), 0.0).r;
-	let gy = textureSampleLevel(sdfField, sdfSampler, uv + texel.yx, i32(c.b.y), 0.0).r
-		- textureSampleLevel(sdfField, sdfSampler, uv - texel.yx, i32(c.b.y), 0.0).r;
-	let gradientLength = length(vec2f(gx, gy));
-	if (!(gradientLength > 1e-8)) { return result; }
-	let outward = -vec2f(gx, gy) / gradientLength;
-	let u = clamp(s / band, 0.0, 1.0);
-	let height = edgeHeight3d(c.b.w, u, c.c.y);
-	result.position.z = c.a.w + select(height, c.c.y - height, back);
-	if (u <= 0.0) {
-		result.normal = vec3f(outward.x, outward.y, 0.0);
-		return result;
-	}
-	if (u >= 1.0) { return result; }
+	let u = clamp(field.b / band, 0.0, 1.0);
 	let t = 1.0 - u;
-	let slope = select(-0.5 * c.c.y / c.c.x, -(0.5 * c.c.y / c.c.x) * t / sqrt(max(1e-8, 1.0 - t * t)), c.b.w > 1.5);
-	result.normal = normalize(vec3f(-slope * outward.x, -slope * outward.y, select(-1.0, 1.0, back)));
-	return result;
+	let slope = select(-0.5 * thickness / c.c.x, -(0.5 * thickness / c.c.x) * t / sqrt(max(1e-8, 1.0 - t * t)), c.b.w > 1.5);
+	return normalize(vec3f(-slope * field.x / fieldLength, -slope * field.y / fieldLength, select(-1.0, 1.0, back)));
 }
 // Periodic slab occlusion through one caster [z, z1], mirroring the Surface shadow march.
 fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, isSelf: bool) -> f32 {
@@ -145,33 +129,49 @@ fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 	}
 	return block;
 }
+fn shadowSelfNormal(c: Caster, P: vec3f) -> vec3f {
+	let e = vec2f(3.0 / 1024.0, 0.0);
+	let slot = i32(c.b.y);
+	let gx = sdfTap(c, P.xy + e * c.a.z) - sdfTap(c, P.xy - e * c.a.z);
+	let gy = sdfTap(c, P.xy + e.yx * c.a.z) - sdfTap(c, P.xy - e.yx * c.a.z);
+	let length = length(vec2f(gx, gy));
+	let lateral = select(vec2f(0.0), -vec2f(gx, gy) / max(length, 1e-8), length > 1e-8);
+	return normalize(vec3f(lateral, 0.0) + vec3f(0.0, 0.0, select(-1.0, 1.0, P.z > c.a.w + c.c.y * 0.5)));
+}
 fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
-	let dz = S.z - P.z;
 	var t = 1.0;
 	for (var j = 0u; j < u32(frame.shadow.y); j++) {
 		let c = frame.casters[j];
 		let isSelf = i32(j) == own;
+		var rayP = P;
+		if (isSelf && c.b.x > c.a.w) {
+			let rayNormal = shadowSelfNormal(c, P);
+			let grazing = 1.0 - max(dot(rayNormal, normalize(S - P)), 0.0);
+			let bias = (3.0 + 6.0 * grazing) * c.a.z / 1024.0;
+			rayP += rayNormal * bias;
+		}
+		let dz = S.z - rayP.z;
 		if (!(c.b.x > c.a.w)) {
 			if (isSelf || dz == 0.0) { continue; }
-			let k = (c.a.w - P.z) / dz;
+			let k = (c.a.w - rayP.z) / dz;
 			if (k <= 0.0 || k >= 1.0) { continue; }
-			t *= 1.0 - clamp(alphaTap(c, P.xy + k * (S.xy - P.xy)) * c.b.z, 0.0, 1.0);
+			t *= 1.0 - clamp(alphaTap(c, rayP.xy + k * (S.xy - rayP.xy)) * c.b.z, 0.0, 1.0);
 			if (t == 0.0) { return 0.0; }
 			continue;
 		}
-		if (isSelf && P.z <= c.a.w && S.z <= c.a.w) { continue; }
+		if (isSelf && rayP.z <= c.a.w && S.z <= c.a.w) { continue; }
 		var lo = 0.0;
 		var hi = 1.0;
 		if (dz == 0.0) {
-			if (P.z < c.a.w || P.z > c.b.x) { continue; }
+			if (rayP.z < c.a.w || rayP.z > c.b.x) { continue; }
 		} else {
-			let lo0 = (c.a.w - P.z) / dz;
-			let hi0 = (c.b.x - P.z) / dz;
+			let lo0 = (c.a.w - rayP.z) / dz;
+			let hi0 = (c.b.x - rayP.z) / dz;
 			lo = clamp(min(lo0, hi0), 0.0, 1.0);
 			hi = clamp(max(lo0, hi0), 0.0, 1.0);
 			if (hi <= lo || max(lo0, hi0) <= 0.0 || min(lo0, hi0) >= 1.0) { continue; }
 		}
-		let block = shadowSlabBlock(c, P, S, dz, lo, hi, isSelf);
+		let block = shadowSlabBlock(c, rayP, S, dz, lo, hi, isSelf);
 		if (block <= 0.0) { continue; }
 		t *= 1.0 - block * c.b.z;
 		if (t == 0.0) { return 0.0; }
@@ -190,9 +190,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	if (layer.material.x > 0.0 && caster.b.w > 0.5 && caster.c.x > 0.0) {
 		let dropOffset = select(vec2f(0.0), layer.style.zw, layer.style.y > 0.0);
 		let geometryUv = fract((receiver.xy - layer.origin.xy - dropOffset) / layer.origin.w);
-		let solid = solidSurface3d(receiver, geometryUv, caster);
-		receiver = solid.position;
-		n = solid.normal;
+		n = solidNormal3d(receiver, n, geometryUv, caster);
 	}
 	let v = normalize(frame.camera.xyz - receiver);
 	let metallic = clamp(layer.material.z, 0.0, 1.0);
@@ -330,7 +328,7 @@ struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @
 }
 `;
 
-async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView, sdfSampler, slotOf, maxLayers = WGPU3D_LAYER_CAP }) {
+async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView, sdfSampler, normalArrayView, slotOf, maxLayers = WGPU3D_LAYER_CAP }) {
 	const alignment = device.limits.minUniformBufferOffsetAlignment;
 	const uniformStride = Math.ceil(WGPU3D_UNIFORM_BYTES / alignment) * alignment;
 	const frameBuffer = device.createBuffer({ size: 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -342,11 +340,12 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		{ binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
 		{ binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d-array' } },
 		{ binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+		{ binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d-array' } },
 	] });
 	const layerLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: WGPU3D_UNIFORM_BYTES } }] });
 	const frameGroup = device.createBindGroup({ layout: frameLayout, entries: [
 		{ binding: 0, resource: { buffer: frameBuffer } }, { binding: 1, resource: layerArrayView }, { binding: 2, resource: sampler },
-		{ binding: 3, resource: sdfArrayView }, { binding: 4, resource: sdfSampler },
+		{ binding: 3, resource: sdfArrayView }, { binding: 4, resource: sdfSampler }, { binding: 5, resource: normalArrayView },
 	] });
 	const layerGroup = device.createBindGroup({ layout: layerLayout, entries: [{ binding: 0, resource: { buffer: layerBuffer, size: WGPU3D_UNIFORM_BYTES } }] });
 	const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layerLayout] });

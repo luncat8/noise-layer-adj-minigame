@@ -1,5 +1,5 @@
-// owns: WebGPU device, layer uploads, playground/match composition, HDR/SDR presentation and SDR snapshots
-// edit for: GPU pipelines, presentation, resize and resource lifecycle
+// owns: WebGPU device, layer/SDF/shading-field uploads, composition, HDR/SDR presentation and snapshots
+// edit for: GPU pipelines, field synchronization, presentation, resize and resource lifecycle
 
 const wgpuCommon = `
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -180,7 +180,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	let targets = [], targetViews = [], presentGroups = [];
 	let emitTargets = [], emitViews = [];
 	let pointTarget = null, pointView = null, pointGroup = null;
-	let layerStage, mipStage, layerArray, sdfArray, sdfArrayView, sdfSampler, sdfScratch = null, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass, wgpu3dPass;
+	let layerStage, mipStage, layerArray, sdfArray, sdfArrayView, sdfSampler, sdfScratch = null, normalArray, normalArrayView, normalScratch = null, settingsBuffer, composeBuffer, matchBuffer, emitSourceBuffer, emitBuffer, surfaceBuffer, surfacePass, bouncePass, wgpu3dPass;
 	let bounceTargets = null, bounceViews = null, bounceWidth = 0, bounceHeight = 0;
 	let bounceAvailable = true;
 	let matchLower, matchUpper, matchGroup, matchSize = 0, lowerBytes, upperBytes;
@@ -219,6 +219,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		layers.clear();
 		if (wgpu3dPass) wgpu3dPass.dispose();
 		sdfScratch = null;
+		normalScratch = null;
 		clearMatch();
 		releaseBounce();
 		targets.forEach((t) => t.destroy());
@@ -326,18 +327,20 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			surfaceBuffer = makeBuffer(surfaceUniformBytes());
 			// One bounded array holds every layer: Emission binds per-slot 2D views, Surface traces the whole array.
 			layerArray = own(device.createTexture({ size: [tileSize, tileSize, MAX_LAYERS], format: 'rgba16float', usage: textureUsage, mipLevelCount: mipLevels }));
-			// Core filterable r16float alpha SDF per slot (signed source texels); uploaded directly via writeTexture.
+			// Metric distance stays r16float; RGBA stores smooth normal.xy plus the normal-only profile distance.
 			sdfArray = own(device.createTexture({ size: [tileSize, tileSize, MAX_LAYERS], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }));
+			normalArray = own(device.createTexture({ size: [tileSize, tileSize, MAX_LAYERS], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }));
 			layerStage = own(makeTexture(tileSize, tileSize, 'rgba8unorm-srgb', textureUsage));
 			mipStage = own(makeTexture(tileSize, tileSize, 'rgba16float', GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, mipLevels));
 		});
 		const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		sdfArrayView = sdfArray.createView({ dimension: '2d-array' });
+		normalArrayView = normalArray.createView({ dimension: '2d-array' });
 		sdfSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
 		let has3D = false;
 		try {
 			wgpu3dPass = await scoped(() => createWgpu3dPass({
-				device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler, sdfArrayView, sdfSampler,
+				device, layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler, sdfArrayView, sdfSampler, normalArrayView,
 				slotOf: (l) => layers.get(l)?.slot ?? 0,
 			}));
 			has3D = Boolean(wgpu3dPass);
@@ -436,12 +439,13 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			if (!entry) {
 				const slot = freeSlots.pop();
 				const slotView = (level, count) => layerArray.createView({ dimension: '2d', baseArrayLayer: slot, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: count });
-				entry = { slot, view: slotView(0, mipLevels), groups: null, mips: [], sdf: null };
+				entry = { slot, view: slotView(0, mipLevels), groups: null, mips: [], sdf: null, normals: null };
 				for (let level = 0; level < mipLevels - 1; level++) entry.mips.push(makeGroup(pipelines.mip, [{ binding: 0, resource: slotView(level, 1) }]));
 				layers.set(l, entry);
 				rebuildLayerGroups(entry);
 			}
 			entry.sdf = null;
+			entry.normals = null;
 			l.lightAnchor = lightAnchorFor(l.pix, tileSize, l.lightAnchor);
 			device.queue.writeTexture({ texture: layerStage }, l.pix, { bytesPerRow: tileSize * 4 }, [tileSize, tileSize]);
 			const encoder = device.createCommandEncoder();
@@ -558,17 +562,25 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 				return false;
 			}
 		};
-		// Sync lazily built alpha SDFs after buildSurfaceFrame so thin-to-solid switches and alpha edits upload on the same frame.
-		const syncSdf = (world) => {
+		// Sync lazily built fields after the frame owner has requested them, so first-use and pixel edits upload together.
+		const syncSdf = (world, includeNormals = false) => {
 			for (let i = 0; i < world.layers.length; i++) {
 				const l = world.layers[i];
-				if (!l.visible || !l.sdf) continue;
+				if (!l.visible) continue;
 				const entry = layers.get(l);
-				if (!entry || entry.sdf === l.sdf) continue;
-				if (!sdfScratch) sdfScratch = new Uint16Array(tileSize * tileSize);
-				surfaceSdfTextureData(l.sdf, sdfScratch);
-				device.queue.writeTexture({ texture: sdfArray, origin: { x: 0, y: 0, z: entry.slot } }, sdfScratch, { bytesPerRow: tileSize * 2 }, [tileSize, tileSize]);
-				entry.sdf = l.sdf;
+				if (!entry) continue;
+				if (l.sdf && entry.sdf !== l.sdf) {
+					if (!sdfScratch) sdfScratch = new Uint16Array(tileSize * tileSize);
+					surfaceSdfTextureData(l.sdf, sdfScratch);
+					device.queue.writeTexture({ texture: sdfArray, origin: { x: 0, y: 0, z: entry.slot } }, sdfScratch, { bytesPerRow: tileSize * 2 }, [tileSize, tileSize]);
+					entry.sdf = l.sdf;
+				}
+				if (includeNormals && l.normalField && entry.normals !== l.normalField) {
+					if (!normalScratch) normalScratch = new Uint16Array(tileSize * tileSize * 4);
+					surfaceNormalTextureData(l.normalField, normalScratch);
+					device.queue.writeTexture({ texture: normalArray, origin: { x: 0, y: 0, z: entry.slot } }, normalScratch, { bytesPerRow: tileSize * 8 }, [tileSize, tileSize]);
+					entry.normals = l.normalField;
+				}
 			}
 		};
 		// Surface writes only the image target; the cleared emission targets present as zero.
@@ -698,9 +710,12 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			}
 			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
 			updateBackground(world.bg);
-			// The 3D slab march and rim profile read sdfArray; only the Surface renderer computes l.sdf, so ensure it here.
-			for (const l of world.layers) if (l.visible) surfaceLayerSdf(l);
-			syncSdf(world);
+			// The slab march and rim read metric distance; solid shading reads the separate contour-normal field.
+			for (const l of world.layers) if (l.visible) {
+				surfaceLayerSdf(l);
+				if (l.material?.thickness > 0) surfaceLayerNormals(l);
+			}
+			syncSdf(world, true);
 			const encoder = device.createCommandEncoder();
 			clearEmission(encoder);
 			render3dOptions.width = width;

@@ -111,8 +111,11 @@ const PALETTES = [
 // Regenerate a layer's tile bytes from its generator settings. The core never
 // touches canvases: the renderer uploads pix when it sees dirty.
 function regen(l) {
-	l.pix = generate(l.gen);
+	const generated = generateWithSDF(l.gen);
+	l.pix = generated.pix;
+	l.contourSdf = generated.sdf;
 	l.sdf = null;
+	l.normalField = null;
 	l.mesh3d = null;
 	l.lightAnchor = null;
 	l.painted = false;
