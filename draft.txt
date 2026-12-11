@@ -107,6 +107,28 @@ text draw only in solid pixels of layers. wrong angle/phase cause text from deep
 
 settings slider size  mod2 , default 256x256, tiled, seamless
 
+### UI
+
+
+for presets with
+thickness>0.2 set 0.2
+
+default value in panels gui set 0.06
+
+default
+lighting.softness=0.02
+ and range max 0.04
+ investigate is range good. current create very big shift
+
+
+hold shift + mouse move :
+y for change cursor light z
+
+hold ctr + mouse move :
+x for change cursor light size
+y for change cursor light brightness
+
+
 ### save load 
 save load settings to url to easy share
 
