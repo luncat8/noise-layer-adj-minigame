@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-geometry.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'light-presets.js', 'presets.js',
 	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'camera3d.js', 'mesh-extrude.js', 'renderer-wgpu-3d-frame.js', 'renderer-wgpu-3d.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/light-dock.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
-	'ui/camera-controls.js', 'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'main.js',
+	'ui/camera-controls.js', 'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'ui/parameter-copy.js', 'main.js',
 ];
 
 function ctxStub(counter) {
@@ -283,6 +283,37 @@ test('forced CPU never probes WebGPU', () => {
 	} });
 	assert.equal(probes, 0);
 	assert.equal(vm.runInContext('app.renderer.presentation', sandbox), 'cpu');
+});
+
+test('parameter clipboard copies compact settings and checkpoint-relative arg=value changes', async () => {
+	let copied = '';
+	const { sandbox, byId } = boot({ navigator: { clipboard: { async writeText(text) { copied = text; } } } });
+	const g = code => vm.runInContext(code, sandbox);
+	const copyAll = byId['btn-copy-params'];
+	const checkpoint = byId['btn-param-checkpoint'];
+	const copyChanged = byId['btn-copy-changed'];
+	assert.equal(copyChanged.disabled, true);
+
+	await copyAll.listeners.click();
+	const initial = JSON.parse(copied);
+	assert.equal(initial.format, 'noise-field/gui-parameters');
+	assert.equal(initial.scene.layers.length, 4);
+	assert.equal(initial.scene.layers[0].opacity, 1);
+	assert.ok(copied.length < 10000);
+	assert.equal(initial.scene.layers[0].ox, undefined);
+
+	checkpoint.listeners.click();
+	assert.equal(copyChanged.disabled, false);
+	g('app.toggleEditor(true)');
+	const slope = g('panel.genRefs.slopeSlider.input');
+	slope.value = '2.35';
+	slope.listeners.input();
+	await copyChanged.listeners.click();
+	assert.equal(copied, 'layer[1].generator.slope=2.35');
+	checkpoint.listeners.click();
+	await copyChanged.listeners.click();
+	assert.equal(copied, 'layer[1].generator.slope=2.35', 'an unchanged checkpoint leaves the clipboard alone');
+	assert.match(byId['hud-status'].textContent, /No parameters changed/);
 });
 
 

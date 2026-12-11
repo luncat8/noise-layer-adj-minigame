@@ -158,6 +158,29 @@ function wireAndStart(renderer, fallback) {
 		beforeCapture: flushPendingSync,
 		onStatus: (msg, err) => app.setStatus(msg, err),
 	});
+	initParameterCopy({
+		copyButton: $("btn-copy-params"),
+		checkpointButton: $("btn-param-checkpoint"),
+		changedButton: $("btn-copy-changed"),
+		capture: () => {
+			const world = app.world;
+			return buildGuiParameterSnapshot({
+				mode: app.mode,
+				selectedLayer: app.sel,
+				world,
+				paletteName: world && PALETTES[world.pal] ? PALETTES[world.pal].name : undefined,
+				cursorLight,
+				lightPreset: lightPresetState.selected,
+				keepLighting: lightKeepState.enabled,
+				brush: panel.brush,
+				match: matchScene,
+				matchControls: captureMatchControls(),
+				camera: app.camera,
+				cameraOptions: app.cameraOptions,
+			});
+		},
+		onStatus: (msg, err) => app.setStatus(msg, err),
+	});
 	app.startLoop(renderer);
 	app.newScene();
 	app.syncPause();

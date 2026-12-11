@@ -1,0 +1,11 @@
+# parameter-copy.1 worklog
+- plan: `parameter-copy.1-plan.md` — compact GUI setting handoff and checkpoint-relative diffs.
+- changed: `parameter-copy.1-plan.md` — snapshot fields, checkpoint rules and manual validation list.
+- changed: `ui/parameter-copy.js` — versioned compact snapshot, stable `arg=value` diff, checkpoint and clipboard fallback.
+- changed: `index.html`, `style.css`, `main.js` — HUD actions, responsive grouping and boot wiring.
+- changed: `tests/parameter-copy.test.js`, `tests/boot.test.js` — snapshot/diff/fallback coverage and slider-to-clipboard workflow.
+- changed: `AGENTS.md` — source map for the new UI owner.
+- validation: `node --test tests/*.test.js` — 204 passed, 1 skipped (optional WGSL validator not installed).
+- validation: final focused runs — boot + parameter tests 15/15; parameter tests including fallback 4/4; `node --check` and `git diff --check` pass.
+- decisions: snapshots use current model values, not stale controls; exclude pixels and continuously changing offsets/targets so changes stay discussion-sized.
+- next: manually paste the full JSON and changed lines in the target browser; verify clipboard permission and file-friendly fallback.

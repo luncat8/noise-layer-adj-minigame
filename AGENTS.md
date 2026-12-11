@@ -212,5 +212,6 @@ if something is not clear or you have better idea than draft - ask user with few
 - ui/light-dock.js — owns the responsive quick-light dock, all-layer rim/backlight controls and visible-layer solid thickness/edge/bevel controls. edit for easy lighting access and dock lifecycle.
 - ui/match-controls.js — owns match instrument cards: motion dial, phase scope, log meters, adaptive time. edit for match UI and feel.
 - ui/scene-file.js — owns CPU/GPU PNG scene export, raster texture import and image decode checks. edit for file I/O UI.
+- ui/parameter-copy.js — owns compact GUI parameter snapshots, checkpoints, diffs and clipboard actions. edit for copied settings and format.
 - style.css — owns visual design and responsive layout. edit for styling.
 - prototype/ — read-only prototypes and the historical a1-main-247d194 snapshot.
