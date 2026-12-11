@@ -438,6 +438,7 @@ function applyPresetCursor(recipe) {
 function loadBuiltinPreset(id) {
 	const recipe = BUILTIN_PRESETS.find(p => p.id === id);
 	if (!recipe) throw Error('Unknown built-in preset.');
+	const view = app.renderer ? app.viewKey() : null;
 	const scene = buildPresetScene(id);
 	if (recipe.mode === 'scene3d' && !(app.renderer && app.renderer.has3D)) {
 		scene.mode = 'playground';
@@ -449,6 +450,9 @@ function loadBuiltinPreset(id) {
 	}
 	restoreScene(scene);
 	lightPresetState.world = app.world;
+	// A loaded preset is shown as designed (Flat recipes as emission glass, Solid recipes
+	// extruded, 3D recipes orbiting); the next radios click then re-fits it to that view.
+	if (view && recipe.mode !== 'match') app.applyViewCamera(view);
 	app.renderNow();
 	return recipe;
 }

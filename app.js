@@ -22,11 +22,48 @@ const app = {
 const selLayer = () => Math.min(app.sel, app.world.layers.length - 1);
 const solidLayerMemory = new WeakMap();
 const solidWorldMemory = new WeakMap();
-const scene3dWorldMemory = new WeakMap();
+const viewFieldMemory = new WeakMap();
 const DEFAULT_SOLID_THICKNESS = 0.45;
+// 160 mesh rows per tile read the same as 256 at screen size for about 1/3 of the cold cost.
+const VIEW_3D_MESH_QUALITY = "low";
+const SURFACE_SHADING = { mode: "surface", ambient: 0.12, depthScale: 0.12, softness: 0.25 };
 
 function isWorldSolid(world) {
 	return Boolean(world && world.layers.some((l) => l.visible && (l.material?.thickness ?? 0) > 0));
+}
+
+function worldIsDark(w) {
+	return !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
+}
+
+function snapshotSolidWorld(w) {
+	return { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on };
+}
+
+// Restores the emission look a look switch put aside; kept light settings win.
+function restoreSolidWorld(w) {
+	const prev = solidWorldMemory.get(w);
+	if (!prev || lightPresetState.selected !== "scene" || lightKeepState.enabled) return;
+	const current = snapshotSolidWorld(w);
+	w.lighting = prepareLighting(prev.lighting);
+	w.lights = prepareLights(prev.lights);
+	cursorLight.on = prev.cursorOn;
+	solidWorldMemory.set(w, current);
+	resetLightOff();
+}
+
+function worldSolidThickness(w) {
+	let thickness = 0;
+	for (const l of w.layers) if (l.visible && (l.material?.thickness ?? 0) > thickness) thickness = l.material.thickness;
+	return thickness > 0 ? thickness : DEFAULT_SOLID_THICKNESS;
+}
+
+// One view rule for both renderers: the stack depth feeds the Surface plane spacing
+// and the 3D extrusion, so geometry, slab shadows and sprites keep their order. A
+// larger user Depth scale survives; the derived one is what keeps slabs stack-shaped.
+function syncStackDepth(w) {
+	w.lighting.depthScale = Math.max(SURFACE_SHADING.depthScale, worldSolidThickness(w) * SURFACE_DEPTH_SCALE);
+	if (app.camera) app.camera.stackDs = w.lighting.depthScale;
 }
 
 app.setStatus = function (msg, isError) {
@@ -89,11 +126,14 @@ app.flushPendingWork = function () {
 };
 
 app.newScene = function () {
+	const view = app.viewKey();
 	resetLightPreset();
 	app.world = newScene(app.world);
 	applyKeptLightSettings(app.world);
 	app.sel = 0;
 	resetLightOff();
+	// A new scene follows the active view, exactly like a view switch would fit it.
+	if (view && view !== "flat") app.switchView(view);
 	if (app.camera) app.camera.target[2] = app.world.layers.length * 0.5 * (app.world.lighting.depthScale ?? 0.2);
 	$("preset-select").value = "";
 	updateCompass(app.world, 0);
@@ -133,78 +173,154 @@ app.toggleQuickLight = function () {
 	app.syncUi();
 };
 
-app.syncSolidButton = function () {
-	const b = $("btn-solid");
-	if (!b) return;
-	const match = app.mode === "match";
-	const on = !match && isWorldSolid(app.world);
-	b.hidden = match;
-	b.classList.toggle("on", on);
-	b.setAttribute("aria-pressed", String(on));
+const VIEW_SWITCH = {
+	flat: { render: "playground", solid: false, label: "Flat view" },
+	solid: { render: "playground", solid: true, label: "Solid view" },
+	"3d": { render: "scene3d", solid: true, label: "3D view" },
 };
 
-app.toggleSolid = function (force) {
-	const w = app.world;
-	if (!w || app.mode === "match") return false;
-	const visible = w.layers.filter((l) => l.visible);
-	const enable = force === undefined ? !isWorldSolid(w) : Boolean(force);
-	if (enable) {
-		if (!visible.length) {
-			app.setStatus("No visible layers to turn solid.", true);
-			return false;
-		}
-		for (const l of visible) {
-			const m = l.material || (l.material = defaultMaterial());
-			if ((m.thickness ?? 0) > 0) continue;
-			const saved = solidLayerMemory.get(l);
-			if (saved && saved.thickness > 0) {
-				m.thickness = saved.thickness;
-				m.edge = saved.edge;
-				m.edgeWidth = saved.edgeWidth;
-			} else {
-				m.thickness = DEFAULT_SOLID_THICKNESS;
-				if ((m.edge ?? "flat") === "flat") m.edge = "rounded";
-				if (!(m.edgeWidth > 0)) m.edgeWidth = DEFAULT_EDGE_WIDTH;
-			}
-		}
-		const hadSurface = w.lighting.mode === "surface";
-		const dark = !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
-		if (!hadSurface || dark) {
-			solidWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
-			w.lighting.mode = "surface";
-			if (dark) {
-				w.lighting.ambient = 0.12;
-				w.lighting.depthScale = 0.12;
-				w.lighting.softness = 0.25;
-				spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
-			}
-			rememberKeptLightSettings(w);
-		}
-		resetLightOff();
-		app.syncUi();
-		if (typeof syncMaterial === "function") syncMaterial();
-		app.renderNow();
-		app.setStatus("Solid layers on. Tune Thickness and Edge in Editor or Quick light.", false);
-		return true;
+// The radios are a readout of the world, not a second state: thickness picks Solid,
+// mode scene3d picks 3D. Presets and PNG restores therefore land on the right radio.
+app.viewKey = function () {
+	if (app.mode === "match") return null;
+	if (app.mode === "scene3d") return "3d";
+	return isWorldSolid(app.world) ? "solid" : "flat";
+};
+
+// Solid promotes any lit world to Surface shading (rim presets keep their recipe). A
+// world with no light at all gets a default key so slabs are not black.
+app.shadeSolid = function (w) {
+	if (w.lighting.mode === "surface") return;
+	if (!solidWorldMemory.has(w)) solidWorldMemory.set(w, snapshotSolidWorld(w));
+	w.lighting.mode = "surface";
+};
+
+// Keeps the tile mesh quality out of the saved camera in editing views: extrude once
+// at 3D's own detail and give the user's Camera panel choice back on the way into 3D.
+app.applyViewCamera = function (key) {
+	if (key === "3d") {
+		const cam = app.ensureCamera();
+		cam.meshQuality = viewFieldMemory.get(app.world)?.meshQuality ?? cam.meshQuality;
+		return;
 	}
+	const cam = app.camera;
+	if (!cam) return;
+	if (!viewFieldMemory.has(app.world)) viewFieldMemory.set(app.world, {});
+	const m = viewFieldMemory.get(app.world);
+	if (cam.meshQuality !== VIEW_3D_MESH_QUALITY) m.meshQuality = cam.meshQuality;
+	cam.meshQuality = VIEW_3D_MESH_QUALITY;
+};
+
+app.solidPreset = function (key) {
+	if (key === "solid") return { thickness: DEFAULT_SOLID_THICKNESS, edge: "rounded", edgeWidth: DEFAULT_EDGE_WIDTH };
+	for (const id of ["solid-rounded-ceramic", "solid-chamfer-slate", "solid-cursor-relief", "solid-flat-slabs"]) {
+		const recipe = BUILTIN_PRESETS.find((r) => r.id === id);
+		const material = recipe?.layers?.[0]?.material;
+		if (material) return { thickness: material.thickness, edge: material.edge, edgeWidth: material.edgeWidth };
+	}
+	return null;
+};
+
+app.makeWorldSolid = function (w) {
+	const visible = w.layers.filter((l) => l.visible);
+	if (!visible.length) return false;
+	if (worldIsDark(w)) {
+		if (!solidWorldMemory.has(w)) solidWorldMemory.set(w, snapshotSolidWorld(w));
+		w.lighting.mode = "surface";
+		Object.assign(w.lighting, { ambient: SURFACE_SHADING.ambient, softness: SURFACE_SHADING.softness });
+		spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
+	} else {
+		app.shadeSolid(w);
+	}
+	const preset = app.solidPreset(app.mode === "scene3d" ? "3d" : "solid");
+	for (const l of visible) {
+		const m = l.material || (l.material = defaultMaterial());
+		if ((m.thickness ?? 0) > 0) continue;
+		const saved = solidLayerMemory.get(l);
+		if (saved && saved.thickness > 0) {
+			m.thickness = saved.thickness;
+			m.edge = saved.edge;
+			m.edgeWidth = saved.edgeWidth;
+			continue;
+		}
+		m.thickness = preset ? preset.thickness : DEFAULT_SOLID_THICKNESS;
+		const edge = m.edge ?? "flat";
+		if (edge === "flat" && (preset ? preset.edge !== "flat" : app.mode === "scene3d")) m.edge = preset ? preset.edge : "rounded";
+		if (!(m.edgeWidth > 0)) m.edgeWidth = preset ? preset.edgeWidth : DEFAULT_EDGE_WIDTH;
+	}
+	if (typeof syncMaterial === "function") syncMaterial();
+	if (typeof refreshLightDock === "function") refreshLightDock();
+	return true;
+};
+
+app.makeWorldFlat = function (w) {
+	const visible = w.layers.filter((l) => l.visible);
+	let changed = false;
 	for (const l of visible) {
 		const m = l.material || (l.material = defaultMaterial());
 		if (!((m.thickness ?? 0) > 0)) continue;
 		solidLayerMemory.set(l, { thickness: m.thickness, edge: m.edge ?? "flat", edgeWidth: m.edgeWidth ?? DEFAULT_EDGE_WIDTH });
 		m.thickness = 0;
+		changed = true;
 	}
-	const prev = solidWorldMemory.get(w);
-	if (prev && lightPresetState.selected === "scene" && !lightKeepState.enabled) {
-		w.lighting = prepareLighting(prev.lighting);
-		w.lights = prepareLights(prev.lights);
-		cursorLight.on = prev.cursorOn;
-		solidWorldMemory.delete(w);
+	restoreSolidWorld(w);
+	// Flat is emission by definition, even for a preset that ships its own Surface recipe.
+	if (w.lighting.mode !== "emission") {
+		w.lighting.mode = "emission";
+		changed = true;
 	}
-	resetLightOff();
-	app.syncUi();
 	if (typeof syncMaterial === "function") syncMaterial();
+	if (typeof refreshLightDock === "function") refreshLightDock();
+	return changed;
+};
+
+// Geometry and shading fields are deterministic, so a look switch only re-meshes; SDFs,
+// normals and textures stay cached. Hot fields are rebuilt here, inside the busy frame,
+// instead of costing the first frame after the switch.
+function prepareViewFields(key) {
+	if (!app.renderer || !app.world) return;
+	const three = key === "3d";
+	for (const l of app.world.layers) {
+		if (!l.visible) continue;
+		surfaceLayerSdf(l);
+		if (!three) continue;
+		surfaceLayerNormals(l);
+		if (l.material?.thickness > 0) layerMesh3d(l, VIEW_3D_MESH_QUALITY);
+	}
+}
+
+// The next frame consumes what the switch cached; rendering it on top would upload and
+// submit every layer twice before the paint frame the busy badge waits for.
+function deferViewFrame() {
+	if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(app.anim);
+	app.lastTime = 0;
+}
+
+app.switchView = function (key) {
+	const spec = VIEW_SWITCH[key];
+	if (!spec) return false;
+	if (app.mode === "match") app.setMode("playground");
+	if (key === "3d" && !(app.renderer && app.renderer.has3D)) {
+		app.setStatus("3D needs WebGPU on this device; staying in the current view.", true);
+		app.syncUi();
+		return false;
+	}
+	const w = app.world;
+	// Flat is emission by definition, even for a preset that ships its own Surface recipe.
+	if (!spec.solid) app.makeWorldFlat(w);
+	else if (!app.makeWorldSolid(w)) {
+		app.setStatus("No visible layers to extrude.", true);
+		app.syncUi();
+		return false;
+	}
+	syncStackDepth(w);
+	app.applyViewCamera(key);
+	if (app.mode !== spec.render) app.setMode(spec.render);
+	prepareViewFields(key);
+	app.syncUi();
 	app.renderNow();
-	return false;
+	deferViewFrame();
+	return true;
 };
 
 app.togglePause = function (force) {
@@ -250,68 +366,14 @@ app.syncCameraStack = function () {
 	cam.target[2] = app.world.layers.length * 0.5 * ds;
 };
 
-app.enterScene3d = function () {
-	const w = app.world;
-	app.ensureCamera();
-	const hadSurface = w.lighting.mode === "surface";
-	const dark = !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
-	if (!hadSurface || dark) {
-		scene3dWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
-		w.lighting.mode = "surface";
-		if (dark) {
-			w.lighting.ambient = 0.14;
-			w.lighting.depthScale = 0.2;
-			spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
-		}
-		rememberKeptLightSettings(w);
-	}
-	if (!cursorLight.on) {
-		if (!scene3dWorldMemory.has(w)) {
-			scene3dWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
-		}
-		cursorLight.on = true;
-		rememberKeptLightSettings(w);
-	}
-	resetLightOff();
-	app.syncCameraStack();
-	if (!isWorldSolid(w)) app.setStatus("3D planes are thin — turn on Solid or raise Thickness to extrude.", false);
-};
-
-app.leaveScene3d = function () {
-	const w = app.world;
-	const prev = scene3dWorldMemory.get(w);
-	if (prev && lightPresetState.selected === "scene" && !lightKeepState.enabled) {
-		w.lighting = prepareLighting(prev.lighting);
-		w.lights = prepareLights(prev.lights);
-		cursorLight.on = prev.cursorOn;
-		scene3dWorldMemory.delete(w);
-	}
-	// Solid needs Surface shading in 2D: promote a restored emission state and remember it so un-toggling Solid returns to emission.
-	if (isWorldSolid(w) && w.lighting.mode !== "surface") {
-		if (!solidWorldMemory.has(w)) solidWorldMemory.set(w, { lighting: prepareLighting(w.lighting), lights: captureLights(w), cursorOn: cursorLight.on });
-		w.lighting.mode = "surface";
-		const dark = !w.lights.length && !w.lighting.background && !w.lighting.deep && !cursorLight.on && !(w.lighting.ambient > 0);
-		if (dark) {
-			w.lighting.ambient = 0.12;
-			w.lighting.depthScale = 0.12;
-			w.lighting.softness = 0.25;
-			spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
-		}
-		rememberKeptLightSettings(w);
-	}
-	resetLightOff();
-};
-
 app.setMode = function (mode) {
 	if (mode === "scene3d" && !(app.renderer && app.renderer.has3D)) {
 		mode = "playground";
-		app.setStatus("3D requires WebGPU.", true);
+		app.setStatus("3D needs WebGPU on this device; staying in the current view.", true);
 	}
-	if (app.mode === "scene3d" && mode !== "scene3d") app.leaveScene3d();
 	app.mode = mode;
 	document.body.dataset.mode = mode;
 	if (mode === "match" && !matchScene.generated) app.matchGenerate();
-	if (mode === "scene3d") app.enterScene3d();
 	app.syncUi();
 	if ((mode === "playground" || mode === "scene3d") && app.edit && app.ui) openPanel(app.world, selLayer());
 };
@@ -391,20 +453,15 @@ app.syncUi = function () {
 	syncLightDock(app.world, app.ui && !match);
 	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
 	if (typeof syncCameraControls === "function") syncCameraControls(app.world, app.ui && scene3d ? app.controls : null);
-	app.syncSolidButton();
+	if (typeof syncViewSwitch === "function") syncViewSwitch(match, scene3d);
+	const matchButton = $("btn-match");
+	matchButton.classList.toggle("on", match);
+	matchButton.setAttribute("aria-pressed", String(match));
+	matchButton.title = match ? "Back to the playground views" : "Hidden-word phase-matching puzzle";
 	$("light-preset-select").hidden = match;
 	$("btn-realign").hidden = !match;
 	$("btn-new").textContent = match ? "Generate" : "New scene";
 	$("btn-new").title = match ? "New word, seed and hidden target" : "Generate a new scene";
-	$("mode-play").classList.toggle("on", app.mode === "playground");
-	$("mode-match").classList.toggle("on", match);
-	const mode3d = $("mode-3d");
-	if (mode3d) {
-		mode3d.classList.toggle("on", scene3d);
-		mode3d.disabled = !(app.renderer && app.renderer.has3D);
-		const disabledHint = app.renderer && app.renderer.presentation !== "cpu" ? "3D pass unavailable on this device" : "Requires WebGPU";
-		mode3d.title = mode3d.disabled ? disabledHint : "Perspective 3D view of extruded layers";
-	}
 	$("scene-name").textContent = match ? "· match" : scene3d ? "· 3d" : (app.world ? "· " + app.world.name : "");
 	if (!app.ui || match) closePanel();
 };
@@ -449,6 +506,8 @@ app.matchRealign = function () {
 
 app.renderNow = function () {
 	if (!app.renderer) return;
+	// 3D edits can leave a layer thin; render3D would silently draw a flat sheet for it.
+	if (app.mode === "scene3d" && app.renderer.has3D && !isWorldSolid(app.world)) app.makeWorldSolid(app.world);
 	if (app.mode === "scene3d" && app.renderer.has3D) app.renderer.render3D(app.world, app.ensureCamera(), app.cameraOptions);
 	else if (app.mode === "playground") app.renderer.render(app.world);
 	else app.renderer.renderMatch(matchScene);
@@ -458,6 +517,7 @@ app.applyPreparedScene = function (prepared) {
 	app.world = prepared.world;
 	applyKeptLightSettings(app.world);
 	resetLightOff();
+	app.applyViewCamera(app.viewKey());
 	Object.assign(matchScene, prepared.match);
 	restoreMatchControls(prepared.controls);
 	app.paused = prepared.paused;
@@ -477,6 +537,7 @@ app.applyImageTextures = function (pixels) {
 	app.lastTime = 0;
 	updateCompass(app.world, selLayer());
 	app.setMode('playground');
+	app.applyViewCamera(app.viewKey());
 };
 
 // Wheel delta is in notches: down deepens the cursor light, shift-wheel brightens it.

@@ -169,7 +169,7 @@ function buildRows() {
 			l.visible = !l.visible;
 			vis.textContent = l.visible ? "●" : "○";
 			if (typeof refreshLightDock === "function") refreshLightDock();
-			if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
+			if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 		});
 
 		const op = makeRange({ min: 0, max: 1, step: 0.01, value: l.opacity, onInput: (v) => (l.opacity = v) });
@@ -217,7 +217,7 @@ function buildRows() {
 	}
 	refreshLightRange(panel.world.layers.length);
 	if (typeof refreshLightDock === "function") refreshLightDock();
-	if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
+	if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 }
 
 function brushGroup() {
@@ -409,7 +409,7 @@ function materialGroup() {
 	const notifySolid = () => {
 		syncMaterial();
 		if (typeof refreshLightDock === "function") refreshLightDock();
-		if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
+		if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 	};
 	const roughness = makeSlider({ label: "Roughness", min: 0.08, value: m().roughness, onInput: (v) => (m().roughness = v) });
 	roughness.el.title = "Highlight width: low roughness gives tight specular highlights, high roughness spreads diffuse scattering.";
@@ -489,7 +489,7 @@ function syncMaterial() {
 	r.edgeWidth.setDisabled(!solid || edge === "flat");
 	const notes = [];
 	if (edge === "flat") notes.push(typeof app !== "undefined" && app.mode === "scene3d" ? "Flat produces sharp vertical extruded walls." : "Flat is a sharp, shadow-only edge at this top-down view.");
-	if (solid && panel.world.lighting?.mode !== "surface") notes.push("Switch Light mode to Surface to shade solid thickness and bevels.");
+	if (solid && panel.world.lighting?.mode !== "surface") notes.push("Solid needs Surface lighting; the top bar turns it on.");
 	r.edgeNote.textContent = notes.join(" ");
 	r.edgeNote.hidden = !notes.length;
 }

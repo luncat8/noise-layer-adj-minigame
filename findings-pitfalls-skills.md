@@ -83,3 +83,13 @@
 - A separable blur needs two full passes. Reusing one row's horizontal sums in the vertical pass produces an almost constant distance channel; unit tests must assert interior/exterior values and nonconstant contour samples, not only finiteness.
 - Self-shadow offset direction must come from the same metric SDF used by the caster. Offsetting along the smooth shading normal left convex silhouette acne when the two normal sources disagreed near the quantized contour; a fixed ray-prefix skip alone did not fix it.
 - Derived-field invalidation belongs to every `pix` writer: clear `contourSdf`, `sdf`, `normalField` and `mesh3d` together. Include the normal-field reference in the mesh cache key so a mesh built before lazy normal generation cannot retain stale vertex normals.
+
+## View switching (top-bar Flat | Solid | 3D)
+
+- A mode radios group is a *readout* of state the renderer already has (render mode + visible thickness), not a fourth store. Deriving the pressed key keeps presets, PNG restores, `newScene` and panel edits from ever disagreeing with the buttons.
+- `.seg`/`.pick` rules sit *after* the `.hud-*` block in `style.css`; equal specificity then lets the generic `flex: 1` clip a content-sized top-bar group to its first label. Top-bar overrides must outrank them (`.hud .hud-seg.seg`) and keep the group order before the generic rules.
+- `app.viewKey()` may be `null` (Match). Any preset loader that switches views must gate on the null, and a preset that ships its own look should load it unchanged — switch only on the next explicit radio click.
+- Two views that share extrusion (top-down Surface planes, 3D shells) must derive the stack spacing from the same expression, or the same scene reads as a different depth in each. Put the constant in `surface-lighting.js` and mirror it in the 3D frame packer; tests stub the surface module, so the 3D packer needs its own copy.
+- `layerMesh3d`'s cache key excludes thickness, so Flat↔Solid↔3D is a re-mesh-free switch only if the mesh quality stays equal. Hoist the editing-view quality into one constant and swap the user's Camera-panel choice through a per-world WeakMap.
+- A busy job that renders inside its own frame must cancel the queued `requestAnimationFrame` frame, or the switch uploads and submits every layer twice before the paint frame the busy badge is waiting for.
+- `vm` element stubs in `tests/boot.test.js` must implement `querySelector`, not only `querySelectorAll`; `initViewSwitch` looks a button up per key, and a missing stub method fails inside `main.js` before any assertion runs.

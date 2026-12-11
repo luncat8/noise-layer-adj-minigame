@@ -48,19 +48,9 @@ function lightingGroup() {
 	const w = () => sceneControls.world;
 	const remember = () => { if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(w()); };
 	const setLighting = (key, value) => { w().lighting[key] = value; remember(); };
-	const modeRow = elt("label", "row");
-	modeRow.title = "Emission: stylized glow through holes. Surface: layers are lit sheets shaded by source position, distance and occlusion. In 3D, Quality sets shadow steps, Bounce adds mirrored fill, and Emission controls keep their roles.";
-	modeRow.append(elt("span", "row-label", "Mode"));
-	const mode = makeSeg({
-		options: [
-			{ value: "emission", label: "emission" },
-			{ value: "surface", label: "surface" },
-		],
-		get: () => w().lighting.mode ?? "emission",
-		onChange: (v) => { setLighting("mode", v); mode.refresh(); syncSurfaceStatus(); refreshLightDock(); if (typeof syncMaterial === "function") syncMaterial(); },
-	});
-	modeRow.append(mode.el);
-	grp.body.append(modeRow);
+	// Emission (Flat) and Surface (Solid/3D) are the top-bar views; this panel only
+	// explains the shading the active view chose.
+	grp.body.append(elt("p", "compass-note", "Flat draws emission glass; Solid and 3D shade with Surface lighting. Switch views in the top bar."));
 	const status = elt("p", "compass-note");
 	status.title = "Active Surface renderer, lighting resolution, shadow sampling and one-bounce availability.";
 	grp.body.append(status);
@@ -157,7 +147,7 @@ function lightingGroup() {
 		},
 	}));
 
-	sceneControls.lightRefs = { mode, status, ambient, depthScale, softness, quality, indirect, dim, background, deep, shadow, cursor, range };
+	sceneControls.lightRefs = { status, ambient, depthScale, softness, quality, indirect, dim, background, deep, shadow, cursor, range };
 	syncSurfaceStatus();
 	return grp.el;
 }
@@ -178,7 +168,6 @@ function refreshLighting() {
 	r.deep.input.checked = L.deep;
 	r.cursor.input.checked = cursorLight.on;
 	r.shadow.refresh();
-	r.mode.refresh();
 	r.quality.refresh();
 	syncSurfaceStatus();
 	for (const [s, v] of [[r.ambient, L.ambient ?? 0], [r.depthScale, L.depthScale ?? 1], [r.softness, L.softness ?? 0], [r.indirect, L.indirect ?? 0]]) {

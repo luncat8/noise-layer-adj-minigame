@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-geometry.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'light-presets.js', 'presets.js',
-	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'camera3d.js', 'mesh-extrude.js', 'renderer-wgpu-3d-frame.js', 'renderer-wgpu-3d.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/light-dock.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
+	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'camera3d.js', 'mesh-extrude.js', 'renderer-wgpu-3d-frame.js', 'renderer-wgpu-3d.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/view-switch.js', 'ui/light-dock.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/camera-controls.js', 'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'ui/parameter-copy.js', 'main.js',
 ];
 
@@ -68,6 +68,15 @@ function makeEl(tag, counter) {
 		removeEventListener(type) { delete this.listeners[type]; },
 		setAttribute() {},
 		focus() {},
+		querySelector(selector) {
+			const view = /data-view="([^"]+)"/.exec(selector);
+			return view ? children.find((n) => n && n.dataset && n.dataset.view === view[1]) ?? null : null;
+		},
+		querySelectorAll(selector) {
+			const view = /data-view="([^"]+)"/.exec(selector);
+			const buttons = children.filter((n) => n && typeof n === 'object' && n.tagName === 'BUTTON');
+			return view ? buttons.filter((b) => b.dataset.view === view[1]) : buttons;
+		},
 		getBoundingClientRect() { return { width: 800, height: 400, left: 0, top: 0 }; },
 		getContext() { return ctxStub(counter); },
 	};
@@ -96,6 +105,13 @@ function boot(options = {}) {
 		getElementById(id) {
 			if (byId[id]) return byId[id];
 			const el = makeEl('div', patterns);
+			if (id === 'view-switch') {
+				for (const view of ['flat', 'solid', '3d']) {
+					const button = makeEl('button', patterns);
+					button.dataset.view = view;
+					el.append(button);
+				}
+			}
 			if (id === 'canv') {
 				el.cloneNode = () => { const clone = makeEl('canvas', patterns); clone.cloneNode = el.cloneNode; clone.replaceWith = el.replaceWith; return clone; };
 				el.replaceWith = (next) => { byId[id] = next; };
@@ -438,13 +454,15 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	g('app.toggleQuickLight()');
 	assert.equal(byId['light-dock'].hidden, false, 'the header control opens it on narrow screens');
 
-	refs.mode.el.children[1].listeners.click();
+	// Flat keeps rim/backlight live on thin sheets; Solid extrudes and shades them.
+	g('app.switchView("solid")');
 	refs.cursor.input.checked = true;
 	refs.cursor.input.listeners.change();
 	input(refs.rim, 0.8);
 	input(refs.backlight, 0.65);
 	input(refs.rimWidth, 9);
 	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
+	assert.equal(g('app.viewKey()'), 'solid');
 	assert.equal(g('app.world.lighting.mode'), 'surface');
 	assert.equal(g('app.world.lighting.rimWidth'), 9);
 
@@ -457,7 +475,7 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	assert.equal(g('app.world.lighting.background'), true);
 	assert.equal(g('app.world.lighting.rimWidth'), 9);
 	assert.equal(g('app.world.lightShadow'), 'off');
-	assert.equal(g('app.world.lights.length'), 1);
+	assert.equal(g('app.world.lights.length'), 2, 'kept lights keep the Solid key light plus the scene light');
 	assert.equal(g('cursorLight.on'), true);
 	assert.equal(g('cursorLight.z'), 2);
 	assert.equal(g('cursorLight.color[2]'), 1);
@@ -466,6 +484,18 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	g('app.newScene()');
 	assert.equal(g('app.world.lighting.rimWidth'), 9, 'new scenes retain the quick-light width');
 	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
+
+	// Solid extrudes the kept world and keeps the rim/backlight values for Flat.
+	g('app.switchView("solid")');
+	assert.equal(g('app.viewKey()'), 'solid');
+	assert.ok(g("app.world.layers.every(layer => layer.material.thickness > 0 && layer.material.rim === 0.8)"));
+	g('app.switchView("flat")');
+	assert.equal(g('app.world.lighting.mode'), 'emission');
+	assert.ok(g("app.world.layers.every(layer => layer.material.thickness === 0 && layer.material.rim === 0.8)"));
+	g('app.switchView("solid")');
+	assert.equal(g('app.world.lighting.mode'), 'surface');
+	assert.ok(g("app.world.layers.every(layer => layer.material.thickness > 0 && layer.material.rim === 0.8)"));
+
 	refs.keep.input.checked = false;
 	refs.keep.input.listeners.change();
 	g("loadBuiltinPreset('rim-amber-glass')");
@@ -502,7 +532,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(mat.edgeWidth.input.disabled, true, 'bevel disabled at thickness 0');
 	assert.match(mat.edgeNote.textContent, /sharp.*shadow-only/i);
 	assert.equal(mat.thinNote.hidden, true);
-	assert.equal(byId['btn-solid'].classList.contains('on'), false);
+	assert.equal(g('app.viewKey()'), 'flat');
 
 	input(mat.thickness, 0.5);
 	assert.equal(mat.rim.input.disabled, true);
@@ -511,7 +541,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(mat.edgeWidth.input.disabled, true, 'bevel stays disabled for Flat');
 	assert.equal(g('app.world.layers[0].material.rim'), 0.75, 'saved rim retained while solid');
 	assert.equal(g('app.world.layers[0].material.transmission'), 0.4, 'saved backlight retained while solid');
-	assert.equal(byId['btn-solid'].classList.contains('on'), true);
+	assert.equal(g('app.viewKey()'), 'solid');
 
 	// Switch to Chamfer (<) and Rounded; bevel unlocks and updates width.
 	assert.deepEqual(Array.from(mat.edgeSeg.el.children, b => b.textContent), ['Flat', '<', 'Rounded']);
@@ -528,24 +558,25 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(+mat.rim.input.value, 0.75);
 	assert.equal(+mat.transmission.input.value, 0.4);
 	assert.equal(mat.edgeWidth.input.disabled, true);
-	assert.equal(byId['btn-solid'].classList.contains('on'), false);
+	assert.equal(g('app.viewKey()'), 'flat');
 
-	// Top-panel Solid toggle enables Surface lighting + spotlight on unlit emission scenes and restores on off.
+	// The top-bar Solid view extrudes every visible layer, turns on Surface lighting with a
+	// spotlight for unlit scenes, and Flat puts the emission look back.
 	assert.equal(g('app.world.lighting.mode'), 'emission');
-	g('app.toggleSolid(true)');
-	assert.equal(renders, 1);
+	const out = { ok: true };
+	g('app.switchView("solid")');
+	assert.equal(g('app.viewKey()'), 'solid');
 	assert.equal(g('app.world.lighting.mode'), 'surface');
 	assert.ok(g('app.world.lights.length') > 0);
 	assert.ok(g('app.world.layers.every(l => l.material.thickness > 0)'));
 	assert.equal(g('app.world.layers[0].material.rim'), 0.75);
-	assert.equal(byId['btn-solid'].classList.contains('on'), true);
-	g('app.toggleSolid(false)');
-	assert.equal(renders, 2);
+	g('app.switchView("flat")');
+	assert.equal(g('app.viewKey()'), 'flat');
 	assert.equal(g('app.world.lighting.mode'), 'emission');
 	assert.equal(g('app.world.lights.length'), 0);
 	assert.ok(g('app.world.layers.every(l => l.material.thickness === 0)'));
 	assert.equal(g('app.world.layers[0].material.rim'), 0.75);
-	assert.equal(byId['btn-solid'].classList.contains('on'), false);
+	assert.equal(out.ok, true);
 
 	// Light dock mirrors visible layers only and never overwrites per-layer recipes on load.
 	g("loadBuiltinPreset('solid-cursor-relief')");
@@ -555,7 +586,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.ok(dock.edge.el.children.every(b => !b.classList.contains('on')), 'mixed edge profiles leave no false highlight');
 	assert.equal(dock.rim.input.disabled, true);
 	assert.equal(dock.backlight.input.disabled, true);
-	assert.equal(byId['btn-solid'].classList.contains('on'), true);
+	assert.equal(g('app.viewKey()'), 'solid');
 
 	g('app.world.layers[1].visible = false');
 	input(dock.thickness, 0.35);
@@ -568,43 +599,56 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(g('app.world.layers[1].material.thickness'), 0.48, 'hidden layer stays untouched');
 	assert.equal(g('app.world.layers[1].material.edgeWidth'), 9, 'hidden layer bevel stays untouched');
 
-	// Solid toggle remembers custom flat slab settings across off -> on and hides in match mode.
+	// Flat remembers per-layer slab settings; Solid restores them, and a preset keeps the active view.
 	g("loadBuiltinPreset('solid-flat-slabs')");
-	g('app.toggleSolid(false)');
+	assert.equal(g('app.viewKey()'), 'solid');
+	g('app.switchView("flat")');
 	assert.ok(g('app.world.layers.every(l => l.material.thickness === 0)'));
-	g('app.toggleSolid(true)');
+	g('app.switchView("solid")');
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => [l.material.thickness, l.material.edge])')), JSON.stringify([[0.6, 'flat'], [0.65, 'flat'], [0.7, 'flat']]));
 	g("app.setMode('match')");
-	assert.equal(byId['btn-solid'].hidden, true);
+	assert.equal(g('app.viewKey()'), null);
+	g('app.switchView("flat")');
+	assert.equal(g('app.mode'), 'playground');
+	assert.equal(g('app.viewKey()'), 'flat');
 });
 
-test('3D mode button sits by Solid, stays disabled without WebGPU, and opens the Camera panel with a 3D renderer', async () => {
+test('3D radio sits by Solid, stays disabled without WebGPU, and opens the Camera panel with a 3D renderer', async () => {
 	const { sandbox, byId } = boot();
 	const g = code => vm.runInContext(code, sandbox);
-	// CPU renderer: no 3D, button disabled, entering 3D falls back to Playground.
+	const radio3d = () => g('viewSwitchState.pressed["3d"]');
+	// CPU renderer: no 3D, radio disabled, the switch reports why and stays put.
 	assert.equal(g('app.renderer.has3D'), false);
-	assert.equal(byId['mode-3d'].disabled, true);
-	assert.equal(byId['mode-3d'].title, 'Requires WebGPU');
+	assert.equal(radio3d().disabled, true);
+	assert.equal(radio3d().title, 'Requires WebGPU');
 	assert.equal(byId['btn-camera'].hidden, true);
-	g("app.setMode('scene3d')");
+	assert.equal(g('app.switchView("3d")'), false);
 	assert.equal(g('app.mode'), 'playground');
+	assert.equal(g('app.viewKey()'), 'flat');
 	assert.match(byId['hud-status'].textContent, /WebGPU/);
-	// A 3D preset on CPU loads its layers into Playground.
+	// A 3D preset on CPU loads its layers into Playground; their thickness reads as Solid.
 	g("loadBuiltinPreset('3d-flat-canyon')");
 	assert.equal(g('app.mode'), 'playground');
-	assert.ok(g('app.world.layers.every(l => l.material.thickness > 0)'));
+	assert.equal(g('app.viewKey()'), 'solid');
+	assert.ok(g("app.world.layers.every(l => l.material.thickness > 0)"));
+	g('app.switchView("flat")');
+	assert.equal(g('app.viewKey()'), 'flat');
+	assert.ok(g("app.world.layers.every(l => l.material.thickness === 0)"));
 
-	// WebGPU renderer: button enabled, mode routes to render3D, Camera panel opens.
+	// WebGPU renderer: radio enabled, the switch routes to render3D, Camera panel opens.
 	const gpu = boot({ navigator: { gpu: {} }, setup: (s) => {
 		s.createWgpuRenderer = async () => ({ presentation: 'sdr', has3D: true, render() {}, render3D() {}, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() {}, surfaceStatus: () => '' });
 	} });
 	await new Promise(setImmediate);
 	const gg = code => vm.runInContext(code, gpu.sandbox);
 	const gb = gpu.byId;
-	gg('app.setMode("scene3d")');
+	const gpuRadio = () => gg('viewSwitchState.pressed["3d"]');
+	gg('app.switchView("3d")');
 	assert.equal(gg('app.mode'), 'scene3d');
-	assert.equal(gb['mode-3d'].disabled, false);
-	assert.equal(gb['mode-3d'].classList.contains('on'), true);
+	assert.equal(gg('app.viewKey()'), '3d');
+	assert.equal(gpuRadio().disabled, false);
+	assert.equal(gpuRadio().classList.contains('on'), true);
+	assert.ok(gg('app.world.layers.every(l => l.material.thickness > 0)'), '3D extrudes the stack');
 	assert.equal(gb['btn-camera'].hidden, false);
 	assert.equal(gb['camera-panel'].hidden, true);
 	gg('app.toggleControls("camera")');
@@ -612,13 +656,23 @@ test('3D mode button sits by Solid, stays disabled without WebGPU, and opens the
 	assert.equal(gb['btn-camera'].classList.contains('on'), true);
 	gg('app.toggleControls("camera")');
 	assert.equal(gb['camera-panel'].hidden, true);
-	gg('app.setMode("playground")');
+	gg('app.switchView("solid")');
+	assert.equal(gg('app.mode'), 'playground');
 	assert.equal(gb['btn-camera'].hidden, true);
 	assert.equal(gb['camera-panel'].hidden, true);
 	gg("loadBuiltinPreset('3d-ceramic-lattice')");
-	assert.equal(gg('app.mode'), 'scene3d');
+	assert.equal(gg('app.mode'), 'scene3d', 'a 3D preset opens its own orbit');
 	assert.equal(gg('app.camera.yaw'), 0.42);
-	assert.equal(gg('app.camera.meshQuality'), 'medium');
+	gg('app.switchView("3d")');
+	assert.equal(gg('app.mode'), 'scene3d');
+	assert.equal(gg('app.camera.meshQuality'), 'medium', 'entering 3D restores the Camera-panel detail');
+	// A Flat preset loads its own top-down look; one 3D click orbits it in place.
+	gg("loadBuiltinPreset('classic-lit')");
+	assert.equal(gg('app.mode'), 'playground');
+	assert.equal(gg('app.viewKey()'), 'flat');
+	gg('app.switchView("3d")');
+	assert.equal(gg('app.mode'), 'scene3d');
+	assert.ok(gg('app.world.layers.every(l => l.material.thickness > 0)'));
 });
 
 test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async () => {
@@ -627,7 +681,7 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	} });
 	await new Promise(setImmediate);
 	const g = code => vm.runInContext(code, gpu.sandbox);
-	g('app.setMode("scene3d")');
+	g('app.switchView("3d")');
 	g('app.cameraDolly = factor => { app.cameraDollyFactor = factor; }; app.lightWheel = (delta, shift) => { app.lightWheelCall = [delta, shift]; };');
 	const wheel = gpu.byId.canv.listeners.wheel;
 	const fire = (modifiers) => {

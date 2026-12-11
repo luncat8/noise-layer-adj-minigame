@@ -37,30 +37,31 @@ function surfaceEdtLine(f, d, v, z, length) {
 	}
 }
 
+// The torus needs only `pad` wrapped taps on each side of a line: any wrap source farther
+// away lands beyond the distance cap. `pad` = 2x3 W was wasted work (bench 2x, log 12-11).
 function surfaceDistanceToClass(alpha, width, height, targetInside, maxDistance, result) {
-	const maxDim = Math.max(width, height);
-	const maxLineLength = maxDim * 3;
+	const pad = Math.ceil(Math.sqrt(maxDistance * maxDistance + 0.25)) + 1;
+	const maxLineLength = Math.max(width, height) + pad * 2;
 	const f = new Float64Array(maxLineLength);
 	const d = new Float64Array(maxLineLength);
 	const v = new Int32Array(maxLineLength);
 	const z = new Float64Array(maxLineLength + 1);
 	const horizontal = new Float32Array(width * height);
-	const widthLine = width * 3;
-	const heightLine = height * 3;
+	const widthLine = width + pad * 2;
+	const heightLine = height + pad * 2;
 	for (let y = 0; y < height; y++) {
+		const row = y * width;
 		for (let x = 0; x < widthLine; x++) {
-			const sx = x % width;
-			const inside = alpha[y * width + sx] !== 0;
+			const inside = alpha[row + (((x - pad) % width) + width) % width] !== 0;
 			f[x] = inside === (targetInside !== 0) ? 0 : SURFACE_DISTANCE_INFINITY;
 		}
 		surfaceEdtLine(f, d, v, z, widthLine);
-		const offset = y * width;
-		for (let x = 0; x < width; x++) horizontal[offset + x] = d[width + x];
+		for (let x = 0; x < width; x++) horizontal[row + x] = d[pad + x];
 	}
 	for (let x = 0; x < width; x++) {
-		for (let y = 0; y < heightLine; y++) f[y] = horizontal[(y % height) * width + x];
+		for (let y = 0; y < heightLine; y++) f[y] = horizontal[((((y - pad) % height) + height) % height) * width + x];
 		surfaceEdtLine(f, d, v, z, heightLine);
-		for (let y = 0; y < height; y++) result[y * width + x] = d[height + y];
+		for (let y = 0; y < height; y++) result[y * width + x] = d[pad + y];
 	}
 	const cap2 = maxDistance * maxDistance;
 	for (let i = 0; i < result.length; i++) {

@@ -99,11 +99,12 @@ function createRenderer(canvas) {
 		const w = canvas.clientWidth;
 		const h = canvas.clientHeight;
 		const L = world.lighting || noLighting;
+		ctx.globalAlpha = 1;
+		// Surface samples world lights directly; gathering first only costs the pass.
+		if (L.mode === 'surface') { renderSurface(world, w, h); return; }
 		lightCount = gatherLights(world, scratchLights);
 		const shadowMode = world.lightShadow ?? 'offset';
 		const active = L.background || L.deep || lightCount > 0;
-		ctx.globalAlpha = 1;
-		if (L.mode === 'surface') { renderSurface(world, w, h); return; }
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
 		let drawn = 0;

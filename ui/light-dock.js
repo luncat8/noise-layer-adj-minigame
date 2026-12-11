@@ -72,23 +72,6 @@ function initLightDock(host) {
 	host.append(head);
 
 	const body = elt("div", "quick-light-body");
-	const modeRow = elt("label", "row");
-	modeRow.append(elt("span", "row-label", "Mode"));
-	const mode = makeSeg({
-		options: [{ value: "emission", label: "emission" }, { value: "surface", label: "surface" }],
-		get: () => lightDockState.world?.lighting.mode ?? "emission",
-		onChange: (value) => {
-			lightDockState.world.lighting.mode = value;
-			mode.refresh();
-			rememberKeptLightSettings(lightDockState.world);
-			if (typeof refreshLighting === "function") refreshLighting();
-			if (typeof syncMaterial === "function") syncMaterial();
-			refreshLightDock();
-		},
-	});
-	modeRow.append(mode.el);
-	body.append(modeRow);
-
 	const cursor = makeCheck({
 		label: "Cursor light",
 		title: "Toggle the light that follows the pointer. Wheel changes depth; Shift+wheel changes intensity.",
@@ -143,7 +126,7 @@ function initLightDock(host) {
 	const afterSolid = () => {
 		refreshLightDock();
 		if (typeof syncMaterial === "function") syncMaterial();
-		if (typeof app !== "undefined" && app.syncSolidButton) app.syncSolidButton();
+		if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 	};
 	const thickness = makeSlider({
 		label: "Thickness · vis",
@@ -199,7 +182,7 @@ function initLightDock(host) {
 	body.append(elt("div", "gap"), keep.el, elt("p", "compass-note", "Rim and backlight set every layer; solid controls apply to visible layers only without changing saved scene recipes on load."));
 	host.append(body);
 
-	lightDockState.refs = { mode, cursor, rim, backlight, rimWidth, thickness, edge, edgeWidth, solidNote, keep };
+	lightDockState.refs = { cursor, rim, backlight, rimWidth, thickness, edge, edgeWidth, solidNote, keep };
 	refreshLightDock();
 }
 
@@ -213,7 +196,6 @@ function syncLightDock(world, active) {
 function refreshLightDock() {
 	const refs = lightDockState.refs, world = lightDockState.world;
 	if (!refs || !world) return;
-	refs.mode.refresh();
 	refs.edge.refresh();
 	refs.cursor.input.checked = cursorLight.on;
 	refs.keep.input.checked = lightKeepState.enabled;
@@ -244,7 +226,7 @@ function refreshLightDock() {
 	const notes = [];
 	if (allSolid) notes.push("Rim and Backlight disabled while solid (saved values restore at 0).");
 	if (anySolid && sharedEdge === "flat") notes.push("Flat is a sharp, shadow-only edge top-down.");
-	if (anySolid && world.lighting.mode !== "surface") notes.push("Switch Mode to surface to shade solid layers.");
+	if (anySolid && world.lighting.mode !== "surface") notes.push("Solid needs Surface lighting; the top bar turns it on.");
 	refs.solidNote.textContent = notes.join(" ");
 	refs.solidNote.hidden = !notes.length;
 }

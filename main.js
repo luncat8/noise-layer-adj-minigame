@@ -21,6 +21,7 @@ function rendererFallback(renderer) {
 	app.replaceRenderer(cpu);
 	rendererLabel(cpu);
 	if (app.mode === "scene3d") app.setMode("playground");
+	app.applyViewCamera(app.viewKey());
 	app.syncUi();
 	app.setStatus("WebGPU device lost; switched to CPU.", true);
 }
@@ -37,13 +38,10 @@ function wireAndStart(renderer, fallback) {
 	$("btn-scene").addEventListener("click", () => app.toggleControls("scene"));
 	$("btn-light").addEventListener("click", () => app.toggleControls("light"));
 	$("btn-quick-light").addEventListener("click", () => app.toggleQuickLight());
-	$("btn-solid").addEventListener("click", () => {
-		if (isWorldSolid(app.world)) { app.toggleSolid(false); return; }
-		app.runBusy("Building solids…", () => app.toggleSolid(true));
+	initViewSwitch($("view-switch"));
+	$("btn-match").addEventListener("click", () => {
+		app.setMode(app.mode === "match" ? "playground" : "match");
 	});
-	$("mode-play").addEventListener("click", () => app.setMode("playground"));
-	$("mode-3d").addEventListener("click", () => app.setMode("scene3d"));
-	$("mode-match").addEventListener("click", () => app.setMode("match"));
 	$("btn-camera").addEventListener("click", () => app.toggleControls("camera"));
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));
 	$("hud-show").addEventListener("click", () => app.toggleUi(true));

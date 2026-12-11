@@ -19,12 +19,12 @@ session/boot: app · main.
 
 	<header id="hud" class="hud">
 		<span class="hud-title">Drift <span class="dim" id="scene-name"></span></span>
-		<span class="seg hud-seg" role="group" aria-label="Scene mode">
-			<button id="mode-play" type="button" class="on">Playground</button>
-			<button id="mode-3d" type="button" disabled title="Requires WebGPU">3D</button>
-			<button id="mode-match" type="button">Match</button>
+		<span id="view-switch" class="seg hud-seg" role="radiogroup" aria-label="Render style">
+			<button type="button" role="radio" aria-checked="true" class="on" data-view="flat" title="Emission glass: seamless noise panes glowing through their holes">Flat</button>
+			<button type="button" role="radio" aria-checked="false" data-view="solid" title="Lit extruded slabs with bevels, thickness and cast shadows">Solid</button>
+			<button type="button" role="radio" aria-checked="false" data-view="3d" title="Orbit the same extruded slabs in perspective">3D</button>
 		</span>
-		<button id="btn-solid" class="btn" type="button" aria-pressed="false" title="Toggle solid thickness and beveled Surface shading on visible layers (keeps saved rim values)">Solid</button>
+		<button id="btn-match" class="btn" type="button" aria-pressed="false" title="Hidden-word phase-matching puzzle">Match</button>
 		<button id="btn-camera" class="btn" type="button" hidden title="Camera view, FOV, fog and mesh detail" aria-expanded="false">Camera</button>
 		<select id="preset-select" class="pick hud-pick" aria-label="Built-in presets">
 			<option value="" disabled selected>Presets…</option>
@@ -82,6 +82,7 @@ session/boot: app · main.
 	<script src="renderer-wgpu-3d.js"></script>
 	<script src="renderer-wgpu.js"></script>
 	<script src="ui/ui.js"></script>
+	<script src="ui/view-switch.js"></script>
 	<script src="ui/light-dock.js"></script>
 	<script src="ui/compass.js"></script>
 	<script src="ui/panel.js"></script>

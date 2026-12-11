@@ -83,7 +83,7 @@ async function run() {
 			const ctx = canvas.getContext('2d'); ctx.fillStyle = 'rgba(220, 40, 80, 0.5)'; ctx.fillRect(0, 0, 16, 8);
 			return canvas.toDataURL().split(',')[1];
 		});
-		await page.locator('#mode-match').click();
+		await page.locator('#btn-match').click();
 		const prior = await page.evaluate(() => JSON.parse(JSON.stringify({ world: captureWorldScene(app.world), match: captureMatchScene(), controls: captureMatchControls() })));
 		await page.locator('#png-input').setInputFiles({ name: 'texture.png', mimeType: 'image/png', buffer: Buffer.from(texturePNG, 'base64') });
 		await page.locator('#hud-status').filter({ hasText: 'Image applied to all playground layers' }).waitFor();
@@ -109,7 +109,7 @@ async function run() {
 		await page.locator('#hud-status').filter({ hasText: 'Editable scene restored.' }).waitFor();
 		assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(captureScene()))), custom.scene);
 
-		await page.locator('#mode-match').click();
+		await page.locator('#btn-match').click();
 		await page.setViewportSize({ width: 400, height: 800 });
 		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 		assert.equal(await page.locator('#canv').evaluate((el) => getComputedStyle(el).position), 'sticky');

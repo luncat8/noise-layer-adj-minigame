@@ -594,23 +594,29 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			settings[6] = 1.0;
 			present(encoder, 0, false);
 		};
-		const render = (world) => {
-			if (disposed || lost) return;
-			const dpr = resize();
+		// Surface and 3D compute their lights from world state every frame; the emission
+		// composite still reads gathered light records, so it keeps its prepass.
+		const uploadWorld = (world) => {
 			for (const [l, entry] of layers) {
 				if (world.layers.includes(l)) continue;
 				freeSlots.push(entry.slot);
 				layers.delete(l);
 			}
 			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
+		};
+		const render = (world) => {
+			if (disposed || lost) return;
+			const dpr = resize();
+			uploadWorld(world);
 			updateBackground(world.bg);
 			const encoder = device.createCommandEncoder();
+			const surface = world.lighting?.mode === 'surface';
+			if (!surface) lightCount = gatherLights(world, scratchLights);
 			clearEmission(encoder);
-			if (world.lighting?.mode === 'surface') { renderSurface(encoder, world, dpr); return; }
+			if (surface) { renderSurface(encoder, world, dpr); return; }
 			clearPass(encoder, targetViews[0], bg[0], bg[1], bg[2]);
 			let read = 0, slot = 0, drawn = 0;
 			const cw = width / dpr, ch = height / dpr;
-			lightCount = gatherLights(world, scratchLights);
 			const shadowMode = world.lightShadow ?? 'offset';
 			for (let i = world.layers.length - 1; i >= 0; i--) {
 				const l = world.layers[i];
@@ -703,12 +709,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const render3D = (world, camera, options) => {
 			if (disposed || lost || !wgpu3dPass) return;
 			const dpr = resize();
-			for (const [l, entry] of layers) {
-				if (world.layers.includes(l)) continue;
-				freeSlots.push(entry.slot);
-				layers.delete(l);
-			}
-			for (const l of world.layers) if (l.visible && (l.dirty || !layers.has(l))) uploadLayer(l);
+			uploadWorld(world);
 			updateBackground(world.bg);
 			// The slab march and rim read metric distance; solid shading reads the separate contour-normal field.
 			for (const l of world.layers) if (l.visible) {

@@ -359,6 +359,8 @@ const SURFACE_DISK_OFFSETS = [
 	[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5],
 	[0.35, 0], [-0.35, 0], [0, 0.35],
 ];
+// One spacing rule shared with the 3D frame: depth scale = thickness * this factor.
+const SURFACE_DEPTH_SCALE = 0.3;
 // Remaining transmittance below which deeper receivers cannot change an SDR/HDR pixel.
 const SURFACE_OPAQUE = 1 / 4096;
 // Height-aware solid shadows: every crossing is free; only a covering crossing needs the z-visibility
@@ -439,7 +441,10 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	const L = world.lighting;
 	const n = world.layers.length;
 	const m = w < h ? w : h;
-	const ds = L.depthScale ?? 1;
+	// One spacing rule for Surface and 3D: the world's depth scale times the slab thickness
+	// reads as the same stack depth in both views (app.syncStackDepth writes the world value).
+	const thickness = world.layers.length ? (world.layers[0].material?.thickness ?? 0) : 0;
+	const ds = SURFACE_DEPTH_SCALE * thickness > (L.depthScale ?? 1) ? SURFACE_DEPTH_SCALE * thickness : L.depthScale ?? 1;
 	frame.w = w; frame.h = h; frame.minDim = m; frame.depthScale = ds; frame.ambient = L.ambient ?? 0;
 	const rimWidth = L.rimWidth ?? DEFAULT_RIM_WIDTH;
 	frame.rimWidth = rimWidth < 0 ? 0 : rimWidth > MAX_RIM_WIDTH ? MAX_RIM_WIDTH : rimWidth;
@@ -762,7 +767,7 @@ if (typeof module !== 'undefined') module.exports = {
 	srgbToLinear, linearToSrgb, hexToLinear, fresnelSchlick, ggxDistribution, smithG1, smithG,
 	specularBRDF, surfaceRadiance, surfaceDiffuse, ambientTerm, coverageOf, premultiplyCoverage,
 	SURFACE_LIGHT_SCALE, SURFACE_EMITTER_PEAK, SURFACE_BACKGROUND_RGB, SURFACE_BACKGROUND_RADIUS,
-	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_OPAQUE, radialProfile, emitterStrength,
+	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_DEPTH_SCALE, SURFACE_OPAQUE, radialProfile, emitterStrength,
 	createSurfaceFrame, buildSurfaceFrame, shadeSurfaceReceiver, shadeSurfaceBackground, shadeSurfaceSample, shadeSurfaceImage,
 	surfaceAlpha, shadowOcclusion
 };

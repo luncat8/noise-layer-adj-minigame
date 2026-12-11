@@ -43,10 +43,12 @@ summary::-webkit-details-marker { display: none; }
 }
 .hud[hidden] { display: none; }
 .hud-title { padding: 0 8px; text-transform: uppercase; letter-spacing: 0.25em; color: rgba(255, 255, 255, 0.8); }
-.hud-seg { flex: none; border-radius: 6px; background: rgba(255, 255, 255, 0.08); }
-.hud-seg button { padding: 4px 9px; }
-.hud-pick { flex: none; width: 128px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
-.light-pick { width: 150px; }
+/* The top-bar radios are content-sized: .seg (loaded later) would clip them to one label. */
+.hud .hud-seg.seg { flex: none; width: max-content; overflow: visible; border-radius: 6px; background: rgba(255, 255, 255, 0.08); }
+.hud .hud-seg.seg button { flex: none; padding: 4px 9px; }
+/* Note: .pick and .seg below are generic; these top-bar sizes must outrank them. */
+.hud .hud-pick.pick { flex: none; width: 128px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.hud .hud-pick.light-pick { width: 150px; }
 .hud-status {
 	padding: 2px 8px;
 	border-radius: 6px;
@@ -233,6 +235,7 @@ summary::-webkit-details-marker { display: none; }
 .seg button { flex: 1; padding: 4px 8px; border: none; background: none; text-transform: capitalize; color: rgba(255, 255, 255, 0.6); }
 .seg button:hover { color: #fff; }
 .seg button.on { background: rgba(255, 255, 255, 0.9); color: #000; }
+.hud-seg[aria-busy="true"] button:not(.on) { opacity: 0.4; }
 .swatch { flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 6px; background: none; overflow: hidden; cursor: pointer; }
 .swatch::-webkit-color-swatch-wrapper { padding: 0; }
 .swatch::-webkit-color-swatch { border: 0; }
