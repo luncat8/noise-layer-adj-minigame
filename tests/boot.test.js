@@ -90,6 +90,7 @@ class ImageDataStub {
 function boot(options = {}) {
 	const byId = {};
 	const raf = [];
+	const timers = [];
 	const patterns = { count: 0 };
 	const document = {
 		getElementById(id) {
@@ -110,6 +111,8 @@ function boot(options = {}) {
 		window: { innerWidth: options.innerWidth ?? 1280, addEventListener() {} },
 		requestAnimationFrame(fn) { raf.push(fn); return raf.length; },
 		cancelAnimationFrame() {},
+		setTimeout(fn) { timers.push(fn); return timers.length; },
+		clearTimeout() {},
 		ImageData: ImageDataStub,
 		btoa,
 		atob,
@@ -126,7 +129,17 @@ function boot(options = {}) {
 		if (f === 'main.js' && options.setup) options.setup(sandbox);
 		vm.runInContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: f });
 	}
-	return { sandbox, byId, raf, patterns };
+	return { sandbox, byId, raf, timers, patterns };
+}
+
+// Deferred work rides a rAF frame and then a timer. The render loop re-arms itself
+// every frame, so the drain is bounded instead of waiting for empty queues.
+function drain(raf, timers, frames = 4) {
+	for (let i = 0; i < frames; i++) {
+		const frame = raf.shift();
+		if (frame) frame(16 * (i + 1));
+		while (timers.length) timers.shift()();
+	}
 }
 
 test('page loads local scripts in dependency order', () => {
@@ -314,6 +327,49 @@ test('parameter clipboard copies compact settings and checkpoint-relative arg=va
 	await copyChanged.listeners.click();
 	assert.equal(copied, 'layer[1].generator.slope=2.35', 'an unchanged checkpoint leaves the clipboard alone');
 	assert.match(byId['hud-status'].textContent, /No parameters changed/);
+});
+
+test('checkpoint and copy changed flush a preset swap that is still yielding to the paint frame', async () => {
+	let copied = '';
+	const { sandbox, byId, raf, timers } = boot({ navigator: { clipboard: { async writeText(text) { copied = text; } } } });
+	const g = code => vm.runInContext(code, sandbox);
+	const checkpoint = byId['btn-param-checkpoint'];
+	const copyChanged = byId['btn-copy-changed'];
+	g("loadBuiltinPreset('3d-gilded-orbit')");
+
+	// The preset picker defers the swap; the user checkpoints in that same frame.
+	byId['preset-select'].value = '3d-glide2';
+	byId['preset-select'].listeners.change();
+	assert.equal(g('app.world.lighting.softness'), 0.18, 'the swap has not landed yet');
+	checkpoint.listeners.click();
+	assert.equal(g('app.world.lighting.softness'), 0.02, 'the checkpoint flushed the queued swap');
+	assert.equal(g('app.pendingWork'), null);
+	drain(raf, timers);
+	assert.equal(g('app.world.lighting.softness'), 0.02, 'the stale frame callback does not swap again');
+
+	await copyChanged.listeners.click();
+	assert.match(byId['hud-status'].textContent, /No parameters changed/);
+
+	// An edit made after the flush still diffs against the landed glide2 scene.
+	g('app.world.lighting.softness = 0.3, app.world.layers[1].material.thickness = 0.12');
+	await copyChanged.listeners.click();
+	assert.equal(copied, 'layer[2].material.thickness=0.12\nlighting.softness=0.3');
+});
+
+test('queued scene jobs collapse so only the newest one rebuilds the world', () => {
+	const { sandbox, byId, raf, timers } = boot();
+	const g = code => vm.runInContext(code, sandbox);
+	byId['preset-select'].value = '3d-gilded-orbit';
+	byId['preset-select'].listeners.change();
+	byId['preset-select'].value = '3d-glide2';
+	byId['preset-select'].listeners.change();
+	drain(raf, timers);
+	assert.equal(g('app.world.name'), '3D · gilded orbit');
+	drain(raf, timers);
+	assert.equal(g('app.world.name'), '3D · gilded orbit', 'the superseded swap never rebuilds the world');
+	assert.equal(g('app.world.layers.length'), 3);
+	assert.equal(g('app.world.lights.length'), 0);
+	assert.equal(g('cursorLight.z'), 0);
 });
 
 

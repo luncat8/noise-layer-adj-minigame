@@ -267,6 +267,18 @@ const BUILTIN_PRESETS = [
 		]
 	},
 	{
+		id: '3d-glide2', name: '3D · glide2', mode: 'scene3d', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0, sceneName: '3D · gilded orbit',
+		description: 'Low gilded orbit: flat metallic sheets, no scene lights and a cool cursor light sliding through the stack.',
+		camera: { yaw: -0.4632, pitch: 0.0512, distance: 1.85, target: [0, 0, 0.21], fov: 45, meshQuality: 'medium', fog: 0.35 },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.02, quality: 'medium', rimWidth: 9.5 },
+		cursor: { on: true, z: 0, i: 1.15, radius: 0.26, color: [1, 0.88, 0.66] },
+		layers: [
+			{ gen: { seed: 84211, holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, smooth: 0.18, contrast: 1.1, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.07, edge: 'rounded', edgeWidth: 8 } },
+			{ gen: { seed: 92130, holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, smooth: 0.18, contrast: 1.1, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.07, edge: 'rounded', edgeWidth: 8 } },
+			{ gen: { seed: 100049, holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, smooth: 0.18, contrast: 1.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.07, edge: 'rounded', edgeWidth: 8 } }
+		]
+	},
+	{
 		id: 'direction', name: 'Direction / Radar', mode: 'match', seed: 2718,
 		description: 'Find the direction at a fixed speed; use radar to recover phase.',
 		size: 256, hidden: 'direction', word: 'FLOW', assist: 'radar'
@@ -355,8 +367,10 @@ function buildMaterialWorld(recipe) {
 		layer.material = { ...defaultMaterial(), ...spec.material };
 		return layer;
 	});
+	// `sceneName` pins the HUD title to the scene a variant was tuned from, so the
+	// variant's saved parameters keep the original scene name.
 	return {
-		pal, name: recipe.name, bg: recipe.bg, ink: PALETTES[pal].ink,
+		pal, name: recipe.sceneName ?? recipe.name, bg: recipe.bg, ink: PALETTES[pal].ink,
 		fade: recipe.depth ?? 0, shadow: 0, tol: 8, rate: 1, layers,
 		lighting: prepareLighting(recipe.lighting), lights: prepareLights(recipe.lights), textures: []
 	};

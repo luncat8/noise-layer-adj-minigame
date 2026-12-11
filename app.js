@@ -16,6 +16,7 @@ const app = {
 	statusTimer: 0,
 	camera: null,
 	cameraOptions: { msaa: false, wireframe: false },
+	pendingWork: null,
 };
 
 const selLayer = () => Math.min(app.sel, app.world.layers.length - 1);
@@ -45,12 +46,16 @@ app.setStatus = function (msg, isError) {
 };
 
 // Yields one paint frame so the busy badge renders before heavy CPU tile synthesis runs.
+// Only the newest queued job survives: a second request (preset, new scene, solid) must
+// not rebuild the model after the user already changed it, or a checkpoint taken in
+// between captures stale values and Copy changed reports the wrong delta.
 app.runBusy = function (label, work) {
 	const el = $("hud-status");
 	if (!el || typeof setTimeout !== "function") {
 		work();
 		return;
 	}
+	app.pendingWork = work;
 	if (app.statusTimer && typeof clearTimeout === "function") clearTimeout(app.statusTimer);
 	el.textContent = label;
 	el.dataset.error = "false";
@@ -58,12 +63,29 @@ app.runBusy = function (label, work) {
 	el.hidden = false;
 	requestAnimationFrame(() => {
 		setTimeout(() => {
+			const pending = app.pendingWork;
+			if (!pending) return;
+			app.pendingWork = null;
 			el.dataset.busy = "false";
 			el.hidden = true;
 			el.textContent = "";
-			work();
+			pending();
 		}, 0);
 	});
+};
+
+app.flushPendingWork = function () {
+	if (!app.pendingWork) return false;
+	const pending = app.pendingWork;
+	app.pendingWork = null;
+	const el = $("hud-status");
+	if (el) {
+		el.dataset.busy = "false";
+		el.hidden = true;
+		el.textContent = "";
+	}
+	pending();
+	return true;
 };
 
 app.newScene = function () {

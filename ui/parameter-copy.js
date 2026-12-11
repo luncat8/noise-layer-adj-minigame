@@ -4,7 +4,7 @@
 const PARAMETER_COPY_FORMAT = "noise-field/gui-parameters";
 const PARAMETER_COPY_VERSION = 1;
 
-const parameterCopy = { buttons: null, capture: null, checkpoint: null, onStatus: null };
+const parameterCopy = { buttons: null, capture: null, beforeCapture: null, checkpoint: null, onStatus: null };
 
 function parameterNumber(value, fallback = 0) {
 	if (!Number.isFinite(value)) return fallback;
@@ -144,16 +144,21 @@ function buildGuiParameterSnapshot(state) {
 			})),
 			lights: (world.lights || []).map(parameterLight),
 		};
-		snapshot.cursorLight = {
-			on: Boolean(state.cursorLight?.on),
-			depth: parameterNumber(state.cursorLight?.z),
-			intensity: parameterNumber(state.cursorLight?.i, 1),
-			color: parameterVector(state.cursorLight?.color, [1, 0.9, 0.7]),
-			radius: parameterNumber(state.cursorLight?.radius, 0.3),
-		};
-		snapshot.lightPreset = state.lightPreset ?? "scene";
-		snapshot.keepLighting = Boolean(state.keepLighting);
 	}
+
+	// These live outside the world, so a scene swap must not be able to drop them from
+	// the snapshot: the diff would then report whole blocks as added or removed.
+	if (state.cursorLight) {
+		snapshot.cursorLight = {
+			on: Boolean(state.cursorLight.on),
+			depth: parameterNumber(state.cursorLight.z),
+			intensity: parameterNumber(state.cursorLight.i, 1),
+			color: parameterVector(state.cursorLight.color, [1, 0.9, 0.7]),
+			radius: parameterNumber(state.cursorLight.radius, 0.3),
+		};
+	}
+	if (state.lightPreset !== undefined) snapshot.lightPreset = state.lightPreset ?? "scene";
+	snapshot.keepLighting = Boolean(state.keepLighting);
 
 	if (state.brush) {
 		snapshot.brush = {
@@ -307,8 +312,16 @@ function parameterCopyStatus(message, isError = false) {
 	if (parameterCopy.onStatus) parameterCopy.onStatus(message, isError);
 }
 
+// Deferred scene work (preset, new scene, solid build) must land before a snapshot,
+// otherwise a checkpoint captures the outgoing scene and Copy changed reports the
+// whole scene as edited.
+function parameterSnapshot() {
+	if (parameterCopy.beforeCapture) parameterCopy.beforeCapture();
+	return parameterCopy.capture();
+}
+
 async function copyAllGuiParameters() {
-	const text = JSON.stringify(parameterCopy.capture());
+	const text = JSON.stringify(parameterSnapshot());
 	if (!await writeParameterClipboard(text)) {
 		parameterCopyStatus("Clipboard copy failed. Allow clipboard access and try again.", true);
 		return;
@@ -317,7 +330,7 @@ async function copyAllGuiParameters() {
 }
 
 function setGuiParameterCheckpoint() {
-	parameterCopy.checkpoint = JSON.stringify(parameterCopy.capture());
+	parameterCopy.checkpoint = JSON.stringify(parameterSnapshot());
 	parameterCopy.buttons.changed.disabled = false;
 	parameterCopyStatus("Parameter checkpoint set. Copy changes compares against this point.");
 }
@@ -328,7 +341,7 @@ async function copyChangedGuiParameters() {
 		return;
 	}
 	const before = JSON.parse(parameterCopy.checkpoint);
-	const after = parameterCopy.capture();
+	const after = parameterSnapshot();
 	const changes = guiParameterChanges(before, after);
 	if (!changes.length) {
 		parameterCopyStatus("No parameters changed since the checkpoint.");
@@ -349,6 +362,7 @@ function initParameterCopy(options) {
 		changed: options.changedButton,
 	};
 	parameterCopy.capture = options.capture;
+	parameterCopy.beforeCapture = options.beforeCapture || null;
 	parameterCopy.onStatus = options.onStatus;
 	parameterCopy.checkpoint = null;
 	parameterCopy.buttons.changed.disabled = true;

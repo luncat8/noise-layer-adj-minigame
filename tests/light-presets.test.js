@@ -92,6 +92,33 @@ test('rim scenes isolate background and cursor light and persist their layered m
 	Object.assign(cursorLight, prior);
 });
 
+test('glide2 keeps the gilded orbit tuning, retitled 3D and lit only by its cursor light', () => {
+	const recipe = scenePresets.BUILTIN_PRESETS.find(p => p.id === '3d-glide2');
+	const orbit = scenePresets.BUILTIN_PRESETS.find(p => p.id === '3d-gilded-orbit');
+	assert.ok(recipe, 'glide2 is listed as a built-in preset');
+	assert.equal(recipe.name, '3D · glide2');
+	assert.equal(recipe.mode, 'scene3d');
+	const built = scenePresets.buildPresetWorld(recipe);
+	assert.equal(built.name, '3D · gilded orbit', 'the HUD keeps the scene the variant was tuned from');
+	assert.equal(built.pal, orbit.pal);
+	assert.equal(built.bg, orbit.bg);
+	assert.equal(built.ink, PALETTES[orbit.pal].ink);
+	assert.deepEqual(built.lights, [], 'no scene lights: the cursor light carries the frame');
+	assert.equal(built.lighting.mode, 'surface');
+	assert.equal(built.lighting.ambient, orbit.lighting.ambient);
+	assert.equal(built.lighting.softness, 0.02);
+	assert.equal(built.lighting.rimWidth, 9.5);
+	assert.equal(built.layers.length, 3);
+	assert.deepEqual(built.layers.map(l => l.material.thickness), [0.07, 0.07, 0.07]);
+	assert.deepEqual(built.layers.map(l => l.material.edgeWidth), [8, 8, 8]);
+	assert.deepEqual(built.layers.map(l => l.material.edge), orbit.layers.map(() => 'rounded'));
+	assert.deepEqual(built.layers.map(l => l.gen.seed), [84211, 92130, 100049]);
+	assert.deepEqual(built.layers.map(l => l.gen.smooth), [0.18, 0.18, 0.18]);
+	const prepared = prepareWorldScene(built);
+	assert.equal(prepared.name, '3D · gilded orbit');
+	assert.deepEqual(captureWorldScene(prepared).layers.map(l => l.material), built.layers.map(l => l.material));
+});
+
 test('solid presets cover rounded, chamfer, cursor and flat profiles and round-trip through v7', () => {
 	const ids = ['solid-rounded-ceramic', 'solid-chamfer-slate', 'solid-cursor-relief', 'solid-flat-slabs'];
 	const prior = { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, radius: cursorLight.radius, color: cursorLight.color };

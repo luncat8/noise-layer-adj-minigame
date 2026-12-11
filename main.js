@@ -162,6 +162,10 @@ function wireAndStart(renderer, fallback) {
 		copyButton: $("btn-copy-params"),
 		checkpointButton: $("btn-param-checkpoint"),
 		changedButton: $("btn-copy-changed"),
+		beforeCapture: () => {
+			flushPendingSync();
+			app.flushPendingWork();
+		},
 		capture: () => {
 			const world = app.world;
 			return buildGuiParameterSnapshot({

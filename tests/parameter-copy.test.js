@@ -95,3 +95,18 @@ test('clipboard fallback selects a temporary textarea and removes it after copyi
 		else delete globalThis.document;
 	}
 });
+
+test('cursor light and light preset survive a snapshot taken while no world is loaded', () => {
+	const current = state();
+	const full = buildGuiParameterSnapshot(current);
+	const worldless = buildGuiParameterSnapshot({ ...current, world: null });
+	assert.equal(worldless.scene, undefined);
+	assert.deepEqual(worldless.cursorLight, full.cursorLight, 'cursor light is not part of the world');
+	assert.equal(worldless.lightPreset, 'warm');
+	assert.equal(worldless.keepLighting, true);
+
+	// A missing world may only add scene paths; whole blocks must not read as edits.
+	const outside = guiParameterChanges(worldless, full).map((change) => change.path)
+		.filter((path) => /^(cursorLight|lightPreset|keepLighting|brush|match|camera)\b/.test(path));
+	assert.deepEqual(outside, []);
+});
