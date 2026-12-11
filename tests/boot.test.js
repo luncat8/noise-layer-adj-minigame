@@ -697,3 +697,28 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	assert.ok(Math.abs(g('app.cameraDollyFactor') - Math.exp(0.14)) < 1e-12);
 	assert.equal(JSON.stringify(g('app.lightWheelCall')), '[1,true]', 'Ctrl+wheel does not adjust the light');
 });
+
+test('view switches keep the render loop alive for subsequent quick-light edits', async () => {
+	const cancelled = new Set();
+	let renders = 0;
+	const { sandbox, raf } = boot({ navigator: { gpu: {} }, setup: (s) => {
+		s.cancelAnimationFrame = id => cancelled.add(id);
+		s.createWgpuRenderer = async () => ({ presentation: 'sdr', has3D: true,
+			render() { renders++; }, render3D() { renders++; }, renderMatch() {},
+			refreshMatch() {}, wordMask() {}, dispose() {}, surfaceStatus: () => '' });
+	} });
+	await new Promise(setImmediate);
+	const g = code => vm.runInContext(code, sandbox);
+	for (const view of ['solid', '3d', 'flat']) {
+		g(`app.switchView('${view}')`);
+		const scheduled = g('app.anim');
+		assert.equal(cancelled.has(scheduled), false, `${view} must not cancel the render loop`);
+		const before = renders;
+		const refs = g('lightDockState.refs');
+		refs.rimWidth.input.value = '7';
+		refs.rimWidth.input.listeners.input();
+		assert.equal(g('app.world.lighting.rimWidth'), 7);
+		raf[scheduled - 1](100);
+		assert.equal(renders, before + 1, `quick-light edits render in ${view}`);
+	}
+});

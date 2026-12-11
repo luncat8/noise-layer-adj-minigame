@@ -289,10 +289,8 @@ function prepareViewFields(key) {
 	}
 }
 
-// The next frame consumes what the switch cached; rendering it on top would upload and
-// submit every layer twice before the paint frame the busy badge waits for.
+// Exclude the time spent preparing the view without stopping the animation loop.
 function deferViewFrame() {
-	if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(app.anim);
 	app.lastTime = 0;
 }
 
