@@ -1,0 +1,463 @@
+Now let me read main.js fully to see the current mouse input handling, and lighting.js cursor light state.
+
+
+Ran commands
+1
+
+Thought for 3 seconds
+
+Now the input map is clear. Current behavior:
+
+Playground mode: pointermove sets cursorLight.x/y (light follows cursor). Click spawns a light. Wheel: lightWheel(delta, shift) — presumably wheel changes light depth and shift+wheel intensity.
+3D mode: pointer drag orbits/pans, ctrl+wheel dollies, wheel = lightWheel.
+New gestures requested:
+
+hold Shift + *** move: y changes cursor light z
+hold Ctrl + *** move: x changes cursor light size (radius), y changes cursor light brightness (i)
+These should presumably work in playground mode (cursor light exists there mainly; in 3D mode cursor light is used too — packWgpu3dLight includes cursorLight). But in 3D mode, pointermove does cameraPointer (look-at for spawn) and dragging. Shift+drag = pan currently. Hmm.
+
+The user says "hold shift + *** move" — no mention of dragging or buttons. So while Shift is held, moving the *** (no button) adjusts cursor light z based on y movement. But wait — in 3D mode shift+drag = cameraPan. If we make shift+move adjust light z, it would conflict with shift+drag pan... Actually no — the gesture could work on move regardless; but shift+drag pan also uses dy. Hmm.
+
+Wait, maybe the cursor light gestures should apply in playground mode only (cursor light is a playground feature mostly — "lightWheel" exists in both). Let me check app.lightWheel.
+
+Let me look at app.js for lightWheel and related cursor handling. Also lighting.js for cursorLight clamp (z, i, radius ranges).
+
+
+Ran commands
+2
+
+Thought for 1 second
+
+
+Ran commands
+1
+
+Thought for 13 seconds
+
+Now let me study the bevel implementation — surface-geometry.js and mesh-extrude.js.
+
+
+Ran commands
+1
+
+Thought for 1 second
+
+
+Ran commands
+1
+
+Thought for 1 second
+
+Now let me look at mesh-extrude.js — the 3D mesh bevel geometry. This is likely where "not good geometry and not fast" comes from.
+
+
+Ran commands
+1
+
+Thought for 1 second
+
+This is a complex Marching Squares-based mesh extraction. Let me see the rest — the bevel mesh construction (walls, flanks), and where the "bevel" geometry quality/speed issues might be. Let me read more of mesh-extrude.js.
+
+
+Ran commands
+1
+
+Thought for 1 second
+
+This is a huge and intricate mesh extraction system. Let me look at the rest of mesh-extrude.js and then look at the geometry plans for what the bevel "should" do — geometry.1-plan.md, geometry.2-plan.md, geometry.3-plan.md. Also let me run the benchmark to see current speed: experiments/mesh-extrude-bench.cjs.
+
+
+Ran commands
+1
+
+Thought for 13 seconds
+
+Let me look at the design docs for the bevel semantics and check the benchmark setup.
+
+
+Ran commands
+2
+
+Thought for 2 seconds
+
+Let me run the mesh benchmark to see current bevel build performance, and check the tests.
+
+
+Ran commands
+2
+
+Thought for 1 minute and 11 seconds
+
+Let me look at the GPU Surface bevel path and the 3D fragment bevel to complete my picture.
+
+
+Ran commands
+2
+
+Thought for 1 second
+
+Let me look at the WGSL solidReceiver function (lines160-200 in renderer-wgpu-surface.js) to see exactly how the GPU computes bevel normals/heights.
+
+
+Ran commands
+1
+
+Thought for 3 seconds
+
+Now I have the full picture of the bevel implementation in all three paths:
+
+CPU Surface (surfaceSolidSurface): s = raw SDF sample, u = s/edgeWidth, gradient ±3 texels from raw SDF for the normal.
+GPU Surface (solidReceiver in WGSL): same — raw SDF tap, ±3 texel gradient from raw SDF.
+3D mesh (meshProfileVertex): z from raw field point.s, normals from normalField (smooth) or smoothed field gradient.
+All three use the raw binary EDT as the profile parameter u. The EDT of a binary mask is piecewise-linear-ish (sqrt of quadratic Voronoi pieces) with gradient discontinuities at Voronoi boundaries → the u parameter ribbing. The findings note "±1 texel central-difference gradient produces mild 1-texel normal ripples... Sub-pixel contour extraction or filtered/antialiased distance gradients avoid staircase highlights".
+
+Also note the Surface paths use ±3 texel gradient already (findings line 70 says widening to ±3 reduced error0.110 → 0.033) — but ripples remain ("mild 1-texel normal ripples on curved low-roughness rounded diagonals near u→0").
+
+So the remaining quality issue is real and documented. The fix that geometry.3 introduced (smooth B channel profile distance) exists but only the 3D fragment uses it (renderer-wgpu-3d.js — let me verify). The CPU Surface and GPU Surface still use raw s for u, and the 3D mesh uses raw s for z heights.
+
+Let me verify the 3D fragment uses the normalField B channel for the profile:
+
+
+Ran commands
+2
+
+Thought for 29 seconds
+
+Let me check how the Surface GPU pipeline binds textures, to see how hard it is to give it the smooth field.
+
+
+Ran commands
+2
+
+Thought for 6 seconds
+
+
+Ran commands
+1
+
+Thought for 17 seconds
+
+Let me verify the disk sample offsets in the WGSL mirror and check scene.js softness validation.
+
+
+Ran commands
+1
+
+Thought for 2 seconds
+
+Interesting details:
+
+The WGSL DISK array mirrors the same asymmetric offsets.
+prepareLighting clamps softness 0..1 and throws on out-of-range (tests/lighting.***.js:49 assert.throws(() => lighting.prepareLighting({ softness: -1 })) — hmm wait, num(data.softness, 0, 1, base.softness) — throws when out of range? Let me look at num.
+Tests use softness values like 0.5, 1 in surface-frame tests to *** penumbra widening. If I clamp to 0.04, those tests break/need updating.
+tests/light-presets.***.js:109 expects built.lighting.softness === 0.02 — interesting!! Let me look at that *** — maybe there's already a "softness 0.02" somewhere. Wait, this is a *** for light presets... expecting 0.02? Hmm, let me look. That's suspicious — 0.02 is exactly the user's requested default! Let me read that ***.
+
+Ran commands
+1
+
+Thought for 3 seconds
+
+The 3d-glide2 preset (presets.js line 273) has softness: 0.02 already — "3d-glide2 keeps the gilded orbit tuning" with softness 0.02. That's the preset the user LIKES (thin thickness 0.07, softness 0.02) — this explains the user's request! They tuned 3d-glide2 with softness 0.02 and thickness 0.07 and now want that to be the standard scale: thickness defaults small (0.06-0.07), softness small (0.02, *** 0.04).
+
+That's why "for presets with thickness>0.2 set 0.2"... hmm wait, if glide2 uses thickness 0.07, then capping at 0.2 leaves 0.42→0.2 still much bigger than 0.07. OK.
+
+And "default value in panels gui set 0.06"≈ 0.07 thickness of glide2. And softness 0.02 default with *** 0.04 = double the default.
+
+So the user has found a good look (glide2: thin slabs, subtle softness) and wants the app defaults/presets rescaled toward it. This all makes sense now!
+
+So for preset softness values 0.18-0.45 — given the glide2 precedent (0.02), and the user's "range *** 0.04"... they'd probably want them scaled into range. Hmm. glide2 (0.02) vs gilded-orbit (its base): let me check what orbit's softness is — presets.js line 273 area. The orbit preset is "3d-gilded-orbit" — let me look at the 3D presets in presets.js around lines 268-280.
+
+
+Ran commands
+2
+
+Thought for 5 seconds
+
+Confirmed: 3d-glide2 is the user's hand-tuned preset (softness 0.02, thickness 0.07) — the look they want as baseline. All the other presets have thickness 0.38–0.7 and softness 0.18–0.45.
+
+Now I have all the info I need. Time to decide what to ask vs implement.
+
+Unambiguous — implement directly:
+
+presets.js: thickness > 0.2 → 0.2 (clamp in preset data).
+app.js DEFAULT_SOLID_THICKNESS 0.45 → 0.06.
+lighting.softness default 0.02 (defaultLighting) + slider *** 0.04.
+Wait — is the "default lighting.softness=0.02" for defaultLighting() (new scenes) or for presets? defaultLighting currently has softness: 0. New scenes → 0.02. OK, and the slider default value... the slider reads current value. Fine.
+
+Also, prepareLighting clamps num(data.softness, 0, 1) — the ceiling 1 → 0.04. But careful: tests use softness 0.5/1 for penumbra tests (surface-frame.***.js:269-271). Those tests would break if prepareLighting clamps to 0.04. Hmm — the tests set s.lighting.softness = 0.5 directly on the frame fixture... let me check: const s = scene([front, back], { softness: 0, quality: 'high' }, ...) — that's a *** helper scene() building world.lighting directly presumably, then s.lighting.softness = 0.5 then buildSurfaceFrame clamps frame.softness = so < 0 ? 0 : so > 1 ? 1 : so — clamps to 0..1 in surface-lighting. The tests exercise the frame level clamp (0..1). If I keep the frame-level clamp at 0..1 but the world-level at 0..0.04... inconsistent.
+
+Decision: introduce the softness range as a shared constant (e.g. ***_SOFTNESS = 0.04 in world.js next to ***_THICKNESS), use it in:
+
+defaultLighting: softness 0.02... wait, but is default 0.02 in defaultLighting (new scene) AND the GUI slider default? The slider just shows the current value.
+prepareLighting (lighting.js): num(data.softness, 0, ***_SOFTNESS) — throws on out-of-range? Let me look at num semantics... assert.throws(() => lighting.prepareLighting({ softness: -1 }), /lighting/) — so num THROWS when value is out of range! Interesting — strict validation. Hmm wait, really? num(data.softness, 0, 1, base.softness) — if softness=-1 → throws. So prepareLighting is a strict validator used at scene load. If a v7 scene file has softness 0.25 and ***_SOFTNESS is 0.04, loading would THROW?? That breaks scene compat. Let me look at num and how scene.js handles softness.
+Let me check num semantics and how scene.js validates lighting (for old scene files).
+
+
+Ran commands
+2
+
+Thought for 6 seconds
+
+Important: prepareLighting is a strict validator — out-of-range values THROW (scene file rejects). So scene.js prepareLighting(data.lighting) at load: old scene files with softness 0.25 would THROW if I change the accepted range to 0..0.04! That would break loading of saved scenes ("no legacy support" per AGENTS.md — hmm: "no legacy support, no old versions..."). The AGENTS.md style says "no legacy support" — clean architecture. The scene schema is versioned (v7, accepts v3–v6). If we change the softness range, old scenes with softness 0.45 would fail to load. Is that acceptable? "no legacy support" suggests they don't care about old data much... but scenes are user content (PNG-embedded scene files!). Rejecting a user's saved PNG because softness=0.25 > 0.04 would be harsh. But per the strict-validation philosophy ("Invalid lighting settings" throws), the schema defines valid ranges; changing the range changes schema validity.
+
+Hmm. But practically: the user's own saved scenes from before would break. The v7 schema accepts v3-v6 migrations. I could clamp at scene migration (accept old values, clamp to new range) while strict-validating new saves. Hmm, but "no legacy support"...
+
+Wait, actually — how does prepareLighting handle version upgrades? Scene files carry version numbers; prepareWorldScene runs prepareLighting(data.lighting) regardless of version I think. Let me check scene.js more carefully... Actually line 337 lighting: prepareLighting(data.lighting) — always strict. So if someone loads an old v7 PNG with softness 0.45 → throws "Invalid lighting settings." That's how the schema evolves apparently — older scenes become invalid?! Hmm, that seems harsh but it's their explicit design ("validation and atomic preparation").
+
+Hmm wait, let me reconsider. Maybe I should keep the accepted range 0..1 in prepareLighting (scene files stay valid) and only change the GUI slider range + defaults + presets? The user said "range *** 0.04" — the GUI range. If a scene loads with 0.25, the slider would show... value 0.25 clamped to *** 0.04 visually = confusing.
+
+Hmm. Hmm. Let me think about what the user actually wants: "default lighting.softness=0.02 and range *** 0.04" — they're talking about the control range. The cleanest coherent system: softness semantic range = [0, 0.04] everywhere (world.js ***_SOFTNESS constant like ***_THICKNESS), scene validation accepts that range... but old scenes...
+
+You know what — ***_THICKNESS precedent: world.js ***_THICKNESS = 0.8, scene.js sceneNumber(data.material.thickness, 0, ***_THICKNESS). Let me check how scene.js handles thickness > ***... thickness: data.material.thickness === undefined ? base.thickness : sceneNumber(data.material.thickness, 0, ***_THICKNESS) — let me check sceneNumber: probably clamps or throws. If clamps → old scenes with thickness 0.7 fine (0.7 < 0.8). For softness 0.25 > 0.04: would throw or clamp depending on sceneNumber semantics. Let me check sceneNumber.
+
+
+Ran commands
+2
+
+Thought for 16 seconds
+
+OK so validation is strict everywhere (throws). The scene schema will reject old softness values above the new ***. AGENTS.md says "no legacy support" — so strict schema with the new range is in line with house style. But saved user scenes... The scene version is v7 — changing the valid range without bumping version means v7 files with softness 0.25 fail validation ("Invalid lighting settings") — a confusing error for users. Hmm. But this repo is a prototype/minigame, the user is the developer-owner, and they explicitly said "no legacy support" in AGENTS.md. I'll go strict: softness valid range [0, 0.04]...
+
+hmm, wait, wait. Let me re-think. Actually, maybe keep prepareLighting accepting [0,1] (the physical model range — frame.softness clamp stays 0..1) and only change:
+
+defaultLighting softness: 0.02
+GUI slider: min 0, *** 0.04
+presets: clamp softness to 0.04
+Then a scene with softness 0.3 loads fine, slider shows overflow... The slider input.value=0.3 with ***=0.04 → the browser clamps the display to 0.04 but the value stays 0.3?? Actually setting input.value beyond ***: the input shows at *** but input.value returns... it clamps to ***. So the UI would misreport and then any interaction snaps to ≤0.04. Messy but not fatal.
+
+OR the slider *** could be dynamic... no, ugly.
+
+Cleanest per the user's ask AND house style ("no legacy support"): one shared ***_SOFTNESS = 0.04 (world.js), default DEFAULT_SOFTNESS = 0.02, used by defaultLighting, prepareLighting num(), the GUI slider, and clamps in the frame builders stay 0..***. Presets bring values into range. Old scene files with softness > 0.04 get rejected by validation — consistent with the strict schema philosophy. Hmm...
+
+Hmm, but that would also break tests: tests/lighting..js:40 prepareLighting({ ..., softness: 0.5, ...}) expects 0.5 accepted! I'd need to update tests. surface-frame..js uses 0.5/1.0 on frame builders directly (frame clamp 0..1 — if I change frame clamp to 0..***_SOFTNESS those tests break too; if I leave frame clamp at 0..1 they pass but the frame supports values the world can't have...). Hmm, hmm.
+
+Let me think about what the frame-level clamp means: buildSurfaceFrame clamps world softness to 0..1 — defense for the shader. If world softness range becomes 0..0.04, the frame clamp could stay 0..1 harmlessly (the shader model supports it), and the tests that exercise the sampling model at 0.5/1 keep working (they *** penumbra widening monotonicity — a model ***, not a UI-range ***). That's pragmatic: keep the math range 0..1 in the frame, restrict the settings schema to 0..0.04.
+
+But prepareLighting is the settings schema... tests/lighting.***.js:40 passes softness 0.5 → would need to change to 0.03 or similar. That *** checks "prepareLighting accepts and passes through values" — updating it to the new range is appropriate (tests follow schema).
+
+And old scene files: strict validation rejects. I'll note it in the worklog. Actually hmm, let me look at how scene.js treats versioned migration — maybe there's a migration path where I could clamp old softness values. Line 337 lighting: prepareLighting(data.lighting) — no version-based leniency visible. Per "no legacy support", strict is fine.
+
+Hmm, OK wait. But honestly — I keep going back and forth on the softness-preset question (clamp vs rescale). glide2 shows the user's taste: softness 0.02 vs the source preset's 0.18. Ratio ≈ 0.11. If I rescale presets' softness by ~0.1: 0.18→0.018, 0.25→0.025, 0.45→0.045→ over ***... by 0.09: 0.45→0.04. Hmm interesting: glide2 0.02 = gilded-orbit 0.18 × 0.111. If rescale factor = 0.04/0.45 ≈ 0.089: 0.18 → 0.016. Both fine.
+
+The thickness rule was "set 0.2" (clamp). For softness the user gave "range *** 0.04" but no preset rule. Given glide2 keeps softness 0.02 in the preset data (unchanged), and thickness rule is clamp... I think the user wants clamp-to-*** consistently. But then all soft presets lose their softness variety (all at 0.04 ***). Hmm — but wait: with the NEW scale, 0.04 is the *** penumbra. The old presets at 0.18-0.45 were tuned on the old visual scale where those values looked "moderately soft". Clamping to 0.04 makes them "maximally soft" in the new scale — relative order preserved only partially (0.18 and 0.45 both → 0.04). Rescaling ×0.0889 preserves order: 0.18→0.016, 0.2→0.018, 0.25→0.022, 0.3→0.027, 0.35→0.031, 0.4→0.036, 0.45→0.04. That's elegant: order preserved, *** reached by the softest preset.Hmm, that's suspiciously clean: factor 0.04/0.45 = 2/45. Meh.
+
+OK, decision: ASK the user — it's one question with clear options. Similarly the *** mapping. And for the bevel, I'll ask about the target edge look while I implement quality/speed improvements that are look-independent... actually no, the look question affects implementation. Hmm. But the quality improvements (smooth profile parameter) apply regardless of the edge look choice. The refit/speed improvements too. The semantics (symmetric vs top-only) — that's a bigger change; I'll propose and ask.
+
+Hmm, actually, let me reconsider asking about the bevel look. The user said "bevel create not good geometry and not fast think is possible to good improve it and is what it actually should do". Maybe "is what it actually should do" = "[figure out] what it actually should do" — i.e., they want me to decide/propose what a bevel should be. So my deliverable: explain + improve + state the semantics. Asking a variant question is also allowed ("if you have better idea... ask user with few variants"). I'll ask —3 questions total in one call. Good balance.
+
+Let me now also decide the *** gesture recommendation. I'll recommend relative deltas... hmm. Let me think once more.
+
+"hold shift + *** move: y for change cursor light z" — thinking about it practically: the cursor light follows the pointer x/y. To change z with shift... if ABSOLUTE: hold shift and the vertical pointer position sets z ∈ [0, n]. To adjust z slightly from current, you'd have to position the pointer at exactly the right height — while the light's y follows too (in playground). The light would move around during the gesture. Clunky but predictable.
+
+If RELATIVE: hold shift, move up/down — z nudges with dy; the light keeps following the pointer (x and y!) in playground — the y-follow fights the z gesture slightly but it's like "steering with a modifier". Blender-style would freeze position...
+
+Hmm, actually, for the playground the cursor light IS the pointer — freezing its position while shift held = the light stops following while you adjust depth. Then on release it snaps to the pointer... which is now somewhere else. Ugly-ish. If it keeps following, moving up while shift held both raises light-y and changes z — the mapping direction can be made natural: move up = deeper? or shallower?
+
+With relative, at least the change is proportional to movement and any position drift is the familiar follow. I lean relative for z (like the wheel: adjustCursorLight(delta*0.25, ...) per notch). For ctrl: x → size, y → brightness, relative too — "move right = bigger light, move up = brighter". The light position freezes x/y during ctrl (both axes consumed) — or keeps following? If it keeps following, moving right to enlarge also moves the light right — annoying. Freeze position during ctrl, and during shift freeze y-follow only? Hmm...
+
+Honestly this is exactly the "ask, don't guess" case. Options:
+A) Relative: while held, *** movement nudges values (position follow paused during the gesture).
+B) Relative, light keeps following the pointer too.
+C) Absolute: while held, pointer position sets the value(s).
+
+Let me prepare the questions now. Actually — one more thing to investigate for the bevel: what does "not fast" mean concretely — I have mesh build numbers (26ms @ 256² disc). Let me quickly profile which part of the build dominates so my speed fix is targeted. Quick instrument run.
+
+Let me quickly profile where the mesh build time goes, to target the speed fix properly.
+
+
+Ran commands
+1
+
+Thought for 2 seconds
+
+Interesting — surfaceLayerSdf needs TILE global. And the 1024² SDF build takes 185ms! That's the real "not fast" monster. But it's cached on layer.sdf... but wait — in meshLayerSdf, when sourceSize === TILE the sdf is cached on layer.sdf. The EDT is computed once per layer pix change. But 185ms is huge — is that the EDT itself? Let me profile inside — the two surfaceDistanceToClass passes over 1024² with Float64 lines... In the browser it would be similar. When does it get recomputed? On every pix write (brush stroke commit, regen)! world.regen clears caches... The user's "not fast" complaint might be about this too.
+
+Let me fix the profile script to measure without surfaceLayerSdf (pass sdf directly), and also measure the EDT breakdown. Also measure normalField (needs TILE too? surfaceNormalField is standalone - only surfaceLayerSdf uses TILE).
+
+
+Ran commands
+1
+command
+
+$ cat > /tmp/profile-mesh.cjs <<'EOF' const M = require('/home/user/noise-layer-adj-minigame/mesh-extrude.js'); const SG = require('/home/user/noise-layer-adj-minigame/surface-geometry.js'); const size = 1024, pix = new Uint8ClampedArray(size * size * 4); for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) pix[(y * size + x) * 4 + 3] = Math.hypot(x + 0.5 - 512, y + 0.5 - 512) < 320 ? 255 : 0; let t = performance.now(); const alpha = new Uint8Array(size * size); for (let i = 0; i < size * size; i++) alpha[i] = pix[i * 4 + 3]; const sdf = SG.surfaceSignedDistance(alpha, size, size, new Float32Array(size * size), 64); console.log('sdf_1024_ms', (performance.now() - t).toFixed(1)); t = performance.now(); SG.surfaceNormalField(null, sdf, size); console.log('normalField_1024_ms', (performance.now() - t).toFixed(1)); // warm sdf (simulating cached layer.sdf): only mesh build at each res for (const res of [128, 256, 512]) { const times = []; for (let run = 0; run < 5; run++) { const l2 = { pix, scale: 1, sdf, material: { edge: 'rounded', edgeWidth: 8 } }; const s = performance.now(); M.buildExtrudedMesh(l2, 'medium', { resolution: res }); times.push(performance.now() - s); } times.sort((a, b) => a - b); console.log('warm_build_res', res, 'ms', times[2].toFixed(1)); } EOF node /tmp/profile-mesh.cjs
+stdout
+
+sdf_1024_ms 143.2
+normalField_1024_ms 59.7
+warm_build_res 128 ms 25.4
+warm_build_res 256 ms 34.4
+warm_build_res 512 ms 108.0
+
+Thought for 1 minute and 1 second
+
+Numbers (Node, this machine):
+
+1024² SDF (EDT): ~143-185 ms (cold, once per pix change; cached afterwards).
+1024² normalField: ~60 ms (once per pix change, lazy for 3D).
+Mesh build warm (sdf cached): 25ms @128², 34ms @256², 108ms @512².
+Interesting: warm 128² is 25ms here vs bench11ms (bench ran 9 runs with warm caches and the layer reused; also the bench disc has no normalField so meshOutwardNormal falls to smooth-field gradient — my l2 has no normalField either... wait the earlier bench: 11ms@128, 26ms@256, 91ms@512. My warm build: 25/34/108 — slower at 128 because each run builds a fresh layer including... no wait, sdf was passed in cached. Hmm, meshLayerSdf — if (layer.sdf && layer.sdf.length === length) return layer.sdf; length = sourceSize² = 1024² — passed sdf length matches → cached ✓. Why slower at 128? The bench does a warmup run then 9 runs and takes times[1] (2nd fastest) — I take median of 5. JIT warmup differences. Whatever — same ballpark.
+
+So the cost breakdown for a fresh layer in 3D: 143 (SDF) + 60 (normalField) + 34 (mesh@256) ≈ 240ms once, then 34ms per edge/edgeWidth change, and thickness changes are free (shader scale). SDF+normalField also run for Surface mode (SDF yes — surfaceLayerSdf used by Surface shadows/bevel; normalField only for 3D).
+
+Big speed win candidates:
+
+Faster EDT (143ms → maybe 60-80ms with Float32 lines instead of Float64? or the pad trick... the current implementation allocates Float64 lines — surfaceDistanceToClass allocates 4 line buffers per call, 2 calls... The allocation of horizontal (Float32 1024² = 4MB) per call, 2 calls = churn. Reusing scratch buffers across calls would help. Also Float64 → Float32... the math ((f[q] + q*q) - (f[p] + p*p)) / (2*(q-p)) needs precision; Float32 fine for 1024² (q² ~ 1M, sums ~ 1e6-1e7, Float32 has 24-bit mantissa ~16M — borderline; Float64 safer).
+Actually 143ms for 2 EDT passes over 1M pixels = 143ns/pixel... that's slow for EDT (each pass = O(n²) with the envelope algorithm≈ 2-3 ops/pixel + the wrap indexing (((x - pad) % width) + width) % width — double modulo per texel! That's the killer. alpha[row + (((x - pad) % width) + width) % width] per texel per pass. Modulo is slow. Could hoist index computation.
+mesh build 34ms@256: dominated by meshCellPolygons allocations + per-cell work + meshContourUv Newton + profile calls.
+Refit path for edge/edgeWidth changes: skip extraction, reuse cached polygons+points → sub-ms.
+Scope reality check: this is a LOT of work. The session so far is a settings tweak + two gestures + a geometry/speed rework. I need to be strategic. The bevel rework quality+speed could be its own project ("geometry.4"). The user asked me to investigate + improve — but also the AGENTS.md culture is plan-first for big subjects ("geometry.4-plan.md") and the current-workstream says "Next is text-layers.4-plan.md" — interesting, the workstream expects text-layers next, but the user's current ask overrides.
+
+My decision:
+
+Implement items 1-3 (settings + gestures) fully now.
+For the bevel: implement the highest-value, lowest-risk improvements NOW:
+a) smooth profile parameter for mesh z (quality),
+b) cache-based refit for edge/edgeWidth/slider changes (speed),
+c) hoist the modulo in the EDT + reuse scratch (speed) — maybe,
+d) write geometry.4-plan.md documenting what the bevel should do + remaining ideas (sub-pixel distance, GPU Surface binding parity...).
+And ask the user the 2-3 clarifying questions FIRST (softness presets, *** mapping, bevel look) so the work isn't wasted.
+Hmm — wait. But asking first delays everything. The thickness changes are unambiguous — I could implement those first, then ask. But ask_user pauses until the user answers... actually the flow: I call ask_user, the turn pauses, user answers, I continue in the same turn (the tool result comes back with their answers). So it's fine to ask early and then implement everything.
+
+Actually hmm, one consideration on Q3 (bevel look). Let me think about what's wrong with the current look more concretely before asking, so the options are grounded:
+
+Current 3D bevel = symmetric shells: top face descends from z=T/2... wait no. Let me recompute. In mesh-extrude, meshProfileVertex passes MESH_SHELL_HALF=0.5 as thickness to surfaceGeometryProfile → depth in [0, 0.5]. Front z = depth, back z = 1 - depth. At contour u=0: depth = 0.5 (chamfer: thickness*(1-u) = 0.5) → front z = 0.5, back z = 0.5 — meet at mid-plane. At u=1: depth 0 → front z=0, back z=1. So the slab spans [0,1] and BOTH faces slope inward to meet at the contour — a double chamfer, knife edge at the silhouette. Interior: front z=0 ("front face at z=0") hmm wait, but which is "front"? The vertex shader: z = layer.origin.z + pos.z * layer.material.x — z=0 is the layer's front plane... and thickness scales pos.z. So the slab occupies [origin.z, origin.z + thickness]... but then the "front" shell at z=depth∈[0,0.5] slopes from0 (interior) to 0.5 (contour) — the front face is at z=0 and the bevel descends? "depth below the front face" — depth = how far below the front face. Front shell z = depth means z grows INTO the slab (away from viewer). OK so: top face at z=0 (nearest viewer), bevel slopes down/inward to z=0.5 at the contour, bottom shell mirrors at z=1-... wait back z = 1 - depth: interior back = 1, contour back = 0.5. So bottom face at z=1 (farthest), its bevel rises to 0.5 at the contour. The two bevels meet at the contour at z=0.5. Symmetric double-bevel with a knife edge at the silhouette. ✓ my earlier reading.
+
+Wait, that's interesting — so in Surface mode (top-down), surfaceEdgeHeight: "Top-surface depth below the front face at band position u" = thickness*(1-u) at contour for chamfer → the top face dips by full thickness at the contour... hmm, that doesn't match the 3D symmetric bevel where each face dips only thickness/2! Surface: depth = thickness*(1-u) — dips to FULL thickness at contour. 3D: edgeHeight3d: thickness * 0.5 * (1 - u) — HALF. So Surface (2D) shows a one-sided bevel (top face only, depth to full T at the edge) while 3D shows a symmetric one (each face to T/2). Different! The3D shadow code (edgeHeight3d) matches the 3D mesh. The Surface shadow code (surfaceEdgeHeight) matches the Surface shading. OK so each renderer is internally consistent, but the two views disagree about the edge shape. "is what it actually should do" — the user wants ONE coherent bevel definition!
+
+For a top-down2D view of a one-sided-beveled plate: top face dips to depth T at contour = the edge profile reaches the BOTTOM of the slab at the silhouette (like a pyramid frustum edge — the whole side is sloped, no vertical wall). In 3D symmetric: bevels meet mid-height.
+
+Hmm OK. So the semantics question is real. What SHOULD it be? Physical bevel: a chamfer/roundover of the edge between the top face and the side wall. Standard: the bevel width W is horizontal; the slope drops the top face by the bevel height h at the contour, and below that the side wall is vertical down to the bottom face. If h = T (full thickness), no wall remains (pyramid edge). Typically h < T... or h = T is fine for thin plates.
+
+The symmetric version (both faces beveled, meeting at a knife edge) = "lens/diamond edge" — unusual for plates but pretty for floating glass/metal sheets.
+
+The Surface renderer's surfaceEdgeHeight dips the top face to full T at the contour — i.e., the top-face profile alone spans the full thickness; combined with a vertical wall implied below... in 2D only the top face is visible so it doesn't matter. But the shadow height (surfaceEdgeHeight used in shadowSlabBlock) treats the caster's height at the bevel as the top surface — for rays crossing the bevel band.
+
+Coherent options for "what it should do":
+A) Top-only bevel: top face slopes within band W, dropping up to the bevel height (= thickness, or min(thickness, W·slope)); vertical wall below to the bottom face. 2D and 3D agree (top surface shape identical); 3D gains a vertical wall + bottom face. This is the classic "chamfered tile".
+B) Symmetric bevel (current 3D): both faces slope to the mid-plane knife edge at the silhouette; 2D Surface shading should then drop only T/2 at the contour (currently T — mismatch!). Fix 2D to match 3D.
+C) Rounded pill edge: top face + rounded edge + short wall + rounded bottom — most "manufactured object" look but most geometry.
+
+The user's complaint "bevel create not good geometry" might literally be about this incoherence + the ribbing.
+
+OK, I'm confident about the questions now. Let me also prepare the third question about gesture style. Let me formulate everything and ASK.
+
+Actually — hold on, let me reconsider asking 3 questions. The softness-preset handling... you know, thinking about it more: the user's message structure "for presets with thickness>0.2 set 0.2" — this is literally the preset rule they want. For softness they said "default lighting.softness=0.02 and range *** 0.04" with "investigate is range good". The preset rule for softness is genuinely unspecified. ASK.
+
+For gestures: "y for change cursor light z" — relative vs absolute. ASK (with my recommendation).
+
+For bevel: what it should do. ASK (with my recommendation A=top-only... hmm, or B=keep symmetric? Let me think about which to recommend).
+
+Which bevel semantics to recommend? Consider the presets: "rounded ceramic plates", "chamfered slate" — plates! Tiles! A chamfered/rounded tile usually has the bevel on top only (like a bathroom tile bevel, or a chamfered phone edge — hmm phone edges are symmetric-ish). Floating sci-fi slabs — often symmetric. Hmm.
+
+But practical consideration: symmetric (current) requires NO wall geometry and closes at the contour — simplest mesh, no z-fighting at silhouette. Top-only needs the wall + bottom edge junction. Symmetric keeps "solid" reading from both sides (view from below in 3D — camera orbit can go under!). With top-only + wall, orbiting below shows a flat bottom face + wall — fine.
+
+Also for Surface (2D) consistency: top-only matches the current2D profile exactly (depth T at contour)... hmm wait does it? 2D surfaceEdgeHeight: depth = T·(1-u) — at contour T, at band edge 0 — the top surface dips the FULL thickness at the contour. For a top-only bevel with vertical wall, the top surface at the contour is at depth T = the bottom of the slab — so the bevel height = T = the slab is fully "sloped" at the band — the vertical wall has zero height at the contour... no wait. Let me re-think: top-only bevel: top face at height T above bottom (slab from 0 to T). At distance u·W from contour, top height = T·u (chamfer, dropping to 0 at the contour). Below the top surface, the wall is vertical at the contour down to bottom 0. But at the contour the top surface is AT height 0 = the bottom → wall height 0. So it IS "bevel height = full thickness": the entire edge is the slope, meeting the bottom face at the silhouette. From below, the bottom face is flat; the silhouette is a sharp corner between slope and bottom.
+
+Hmm OK so "top-only bevel with bevel height = T" = a frustum edge: top face inset by W, slopes down to the silhouette at bottom level. That's the classic "chamfered slab" and matches the current Surface profile EXACTLY. The 3D mesh then = top shell with slope + vertical... no wall (zero height) + flat bottom face at z=T. The current 3D symmetric mesh instead ALSO slopes the bottom face up to mid.
+
+So option A (top-only, matching current 2D): top shell z from profile (0 at contour... orientation: front z=depth where depth=T at contour → front z=T means z into slab: front face at z=0, contour at z=T = back plane) + flat back face at z=1 (full slab) + NO walls (slope meets back face at silhouette — a sharp edge at the bottom rim). Mesh: front shell = profiled, back shell = flat at z=1. Very simple!
+
+Option B (symmetric, current 3D): fix the 2D Surface profile to dip only T/2 (surfaceEdgeHeight thickness*0.5) — changes 2D look subtly (edge highlight narrower/shallower).
+
+Hmm hmm. Which is "what a bevel should actually do"? A real-world bevel: think of a beveled mirror, a chamfered keycap, a beveled card — the bevel is on the visible (top) face edge; the bottom is flat or plain. A symmetric knife-edge is like a guitar pick / lens. For slabs/plates: top-only reads more "plate-like". BUT for floating layered sheets seen from an angle, symmetric reads more "glass panel".
+
+My recommendation: A) top-only bevel + flat bottom — it matches the current Surface (2D) contract exactly (2D and 3D become one surface contract — the geometry.3 philosophy!), simplifies the mesh (flat back shell — fewer profile evals = faster!), and is the classic plate bevel. And the knife-edge pinch disappears.
+
+Wait, but careful — with top-only, the bevel slope meets the bottom face at the silhouette edge — from the side, the profile is a right triangle. Rounded profile: quarter-round from top face to the silhouette corner... The current surfaceGeometryProfile chamfer: depth=T(1-u) with slope -T/W — that's the "bevel height = T" case. Rounded: depth = T(1-sqrt(1-t²)) — quarter ellipse. Both = option A shape. So option A = "keep the profile functions, apply to top face only; flat bottom" — and the 2D stays as-is! Minimal change to the 2D contract; the 3D mesh becomes: front shell profiled (same as now but with depth∈[0,T] not [0,T/2]), back shell FLAT at z=1, walls only where... the slope reaches z=T at the contour which equals the back plane → at the contour, front shell edge meets back plane → still no wall needed! Just a sharp rim. Actually meshEmitWalls is only for flat edges anyway.
+
+Hmm, but wait: is the rim edge at the silhouette going to look "knife sharp" still? The top surface meets the bottom face at zero angle... the slope arrives at the contour at height z=T(1-u)=T... no wait. Orient again: depth = T(1-u): at contour u=0 → depth T; at u=1 → 0. z_front = depth... z measured from front plane into the slab. At the contour the front shell is at z=T = the bottom plane. So the top surface slopes from z=0 (interior) down... into the slab to z=T at the silhouette, meeting the flat bottom plane AT the silhouette — the wedge angle is the slope angle, not a knife point (the two surfaces meet at an angle = chamfer angle, e.g. 45° if W=T). Only for W→∞ would it go knife. Fine — that's a normal chamfer edge. For rounded: the quarter-round is tangent to the bottom plane at the silhouette — tangent meeting = smooth, fine.
+
+And the 2D Surface: unchanged! The 3D fragment solidNormal3d + edgeHeight3d currently use thickness*0.5 — would become thickness (full). And the mesh z scale... meshProfileVertex passes MESH_SHELL_HALF=0.5 — would pass 1.0 and back shell flat.
+
+Hmm wait, careful: with top-only, back vertices: z = 1 always (flat), normal (0,0,1). Currently back ? 1 - depth : depth with mirrored normals. Simple change.
+
+But the 3D self-shadow reject logic (z <= hFront || z >= hBack with hBack = thickness - hFront) assumes symmetric! For top-only: the solid spans [hFront(s), thickness] at band position s... hmm no wait: top surface at z=depth(s) measured from front... I keep flip-flopping on orientation. Let me define cleanly in slab coords z∈[0, T], z=0 front/top face plane... ugh, actually from updateWgpu3dFrame: frontZ = (i+0.5)depthScale, backZ = frontZ + thickness — casters span [frontZ, backZ]. The mesh: pos.z ∈ {depth..} with z = origin.z + pos.zthickness — pos.z=0 at origin=frontZ. So slab z∈[frontZ, frontZ+T], and the FRONT shell z = depth ∈ [0, T/2] currently: interior front at z=0 (the front plane), contour at T/2. BACK shell z = 1-depth ∈[T/2, T]: interior at T (back plane), contour at T/2. So z=frontZ is the FRONT face. depth = "depth below the front face" ✓.
+
+Top-only option A: front shell depth ∈ [0, T]: contour at T (= back plane!). Back shell flat at 1. The solid at band position s occupies z ∈ [depth(s)·T, T]... the top surface is at z=depth(s) (below front face) and material fills below it to the back face. Hmm wait — that's inverted from "front face": the visible TOP face is the front (z=0 plane, normal -z toward viewer). Interior: top at z=0, material from 0 to T. At contour: top surface at z=T — the material has zero thickness?? No: material from z=T to T = nothing! Ugh.
+
+I think I have the sign flipped. Let me recheck meshProfileVertex: return [point.x, point.y, back ? 1 - depth : depth, nx, ny, back ? -nz : nz, uv[0], uv[1]]. And in surfaceGeometryProfile, at u=1 (interior): chamfer depth = thickness·(1-1) = 0 → front z=0. At u=0 (contour): depth=thickness·1 = thickness → front z = thickness·(MESH_SHELL_HALF=0.5)... in unit slab z=0.5.
+
+Front shell interior z=0, contour z=0.5. Back shell interior z=1, contour z=0.5. So the solid occupies z from front shell to back shell: interior [0,1] ✓; contour [0.5, 0.5] = zero thickness ✓ knife edge. OK so with my "depth below front face" reading: the front shell surface is at z=depth — WAIT that means at the contour the front shell is at z=0.5 = BELOW (deeper than) its interior z=0. The top face slopes DOWN from the interior toward the contour, losing half the slab. So the front/top face is at z=0 plane in the interior and dips to mid at the rim. So the top surface z = depth(s) measured from the front plane — "depth below the front face" ✓ — the bevel cuts INTO the slab from the front side.
+
+Option A top-only, bevel height = full T: top surface dips to z=T at the contour?? Then the top surface reaches the BACK plane at the silhouette, and the back face is flat at z=1·T — they meet at the silhouette ✓ zero-thickness rim?! NO WAIT. If the top surface dips to z=T at the contour and the bottom face is at z=T, the material between them has zero thickness AT THE CONTOUR and the wedge opens inward. The silhouette is a knife edge again but with the wedge angle = chamfer angle (45° for W=T)... no wait — zero thickness at the contour means the two faces MEET at the contour — it IS a knife edge, just with an angle (both faces flat, meeting at 45-90°) vs the symmetric version (both sloped, meeting at thinner angle). Hmm right — any "bevel height = thickness" design makes the faces meet at the rim. To have a vertical wall at the rim (like a real plate), the bevel height must be < T: top surface dips only h < T at the contour, and a vertical wall of height T-h remains at the silhouette.
+
+AH. THIS is the semantics question! Current designs:
+
+Current 3D symmetric: bevel height T/2 per face, faces meet at mid-plane rim (knife).
+Current 2D Surface: bevel height T on top face (faces would meet at the rim if3D matched).
+Real plate bevel: bevel height h ≤ T, vertical wall remains (h < T) or knife rim (h = T).
+The "not good geometry" could be the knife-edge rim! With thickness 0.42 (old presets) and edgeWidth 8-12px, the knife rim is very visible from the side in 3D — plates should have a side wall!
+
+So the option set for "what the bevel should do":
+A) Plate bevel: top face bevel with bevel height = min(T, W) (45° *** slope), vertical side wall below to the flat bottom. Rim = wall (real plate).2D Surface profile height should become min(T, W·slope)...B) Knife/lens edge (current 3D symmetric, fix 2D to match): bevels on both faces meeting at the mid-plane rim.
+C) Full-slope edge (current 2D, fix 3D to match): top face slopes full T to the rim; bottom flat; knife rim at bottom edge.
+
+Hmm. For "plates" presets (ceramic plates, slate slabs), A is right. And A with h=min(T,W)... the profile functions take (u, thickness, bevelWidth): for chamfer, slope = T/W. If T > W the slope is steeper than 45°. Physically fine too (steep chamfer). The wall height = T - h where h = bevel height. If we define bevel height = min(T, W·k)... hmm, what's the natural definition? Standard chamfer: width W horizontal, depth D vertical (often D=W at 45°). Here one parameter (W=edgeWidth) controls both: slope = T/W (bevel height = T = full). To keep a wall, the bevel height should be its own thing... but the GUI has only Thickness + Bevel (edgeWidth) + profile.
+
+Simplest coherent rule keeping one width parameter: bevel height = min(thickness, edgeWidth·(thickness/…)) hmm. OR: bevel height h = min(T, W_css normalized?) ...Actually — what if the rule is: the slope is always 45°-***: h = min(T, W_world)? With W in CSS px and T in layer-spacing units... they're different units (T is normalized to depth scale, W to minDim). Hmm, T·depthScale vs W/minDim — comparable world units! h_world = min(T·ds, W/minDim)... The current profile: slope dz/ds = T/W (dz in world = T·ds, ds in world = W/minDim) — can be anything.
+
+OK OK. I'll stop rabbit-holing. The semantics detail (bevel height vs wall) is exactly what to ASK about, with2-3 clear options and a picture-like description. My recommendation: A (plate bevel with wall) — it matches "plates/slabs" language in the presets, fixes "not good geometry" (no knife rim), and keeps 2D/3D one contract.
+
+Hmm, although — hmm, with glide2's thin slabs (thickness 0.07!) and edgeWidth 8px, T·ds = 0.07·(0.3·0.07?? no — SURFACE_DEPTH_SCALE·thickness>depthScale... ds = ***(0.3·0.07, 0.14) = 0.14. T_world = 0.07·0.14 = 0.0098 minDim ≈ 10px @1080p. W = 8 CSS px ≈ 8px. So h = min(10px, 8px) = 8px wall 2px... nearly knife. For thin slabs the wall barely exists regardless. For thick plates (T=0.2·0.18=0.036≈39px, W=10px): wall = 29px ✓ plate look.
+
+Alright, good. Let me now also decide my recommendation on gestures: I'll recommend relative-delta with position follow paused during the gesture... hmm. Hmm, let me think about "hold ctr + *** move: x for change cursor light size, y for change cursor light brightness" — with absolute mapping, holding ctrl instantly sets size/brightness from pointer position — one-handed, no drift, discoverable. With relative, you can fine-tune from current values.
+
+Actually, you know what — in playground the light follows the pointer. With absolute ctrl mapping, you hold ctrl and the light freezes... where? and size = pointer.x mapped 0..2? The moment you press ctrl, size jumps to wherever the pointer is — surprising jump. Relative avoids jumps: press ctrl, move to adjust. Relative feels better for a "modal adjust" gesture. And for shift+z, relative avoids jumps too.
+
+But relative drift: you must look at the result, not absolute position — fine for artistic control.
+
+I'll recommend relative (deltas), position follow continues on unconsumed axes: shift→dy adjusts z (x still follows); ctrl→dx size, dy brightness (position frozen... or not?). Hmm — for ctrl both axes are consumed so position can't follow meaningfully — freeze. For shift, only y consumed — x keeps following, y frozen? or y follows too? If y follows, moving up to adjust z ALSO moves the light up. Consumed axis should freeze: y frozen while shift held. OK.
+
+Hmm wait, actually — one more consideration. Sensitivity: z range [0, n≈6]: a full-range adjustment should need a comfortable gesture distance, e.g. ~500px of travel → dz = -movementY · n/500. Size range [0.02, 2]... maybe multiplicative (log) control: dx → radius *= exp(dx·k) — nicer for sizes. Brightness [0.1, 3]: also multiplicative? or linear ±. Keep simple: linear-ish with clamps, or exp for both. I'll do exp for radius, linear for i... Actually simplicity per AGENTS.md — small helper adjustCursorLight extended. Let me design:
+
+text
+
+function nudgeCursorLight(dz, di, dr, maxZ) — hmm
+Existing: adjustCursorLight(dz, di, maxZ). I'll add radius adjustment: adjustCursorLight(dz, di, dr, maxZ)? Hmm — dr multiplicative. Hmm, maybe cleaner: cursorLightGesture(kind, dx, dy, maxZ). I'll figure out the code shape later.
+
+OK let me now ask the 3 questions. Actually wait — should I really ask about gesture style? It's a small thing... but wrong guess = rework of input handling + user annoyance. AGENTS.md explicitly says ask. OK.
+
+Hmm, and one more softness sub-question: fix the asymmetric disk samples? That's just a bug fix — do it (make medium/high sets centroid-neutral), mirror in WGSL. No need to ask.
+
+Also the softness "investigate is range good" — I'll present my finding: *** 0.04 with default radius 0.3 gives ≤9px penumbra @1080p — a good "subtle softening" range IF the intent is subtle softening; if they want visibly soft shadows the useful range would be up to ~0.1. I'll put this in the question: is 0.04 confirmed or should *** be a bit higher? Hmm — the user asked "investigate is range good" — so the question "*** 0.04 vs 0.08 vs other" IS the question to answer. Let me make Q1 about that with the data.
+
+Wait, but I realize I should double check the penumbra math claim about "radius". reach = radius * softness — radius = light radius (0.3 default). Sample offsets up to 0.5 (coordinate) → displacement up to 0.5·reach = 0.5·0.3·0.04 = 0.006 minDim = 6.5px at 1080p. But hold on — is that the penumbra width? The penumbra is the shadow-space displacement of the visibility samples: sample displaced by δ at the light moves the shadow edge by δ·(d_receiver-caster / d_light-caster)... the projection factor. The 5-tap 3D version spreads taps at ±reach → penumbra ~2·reach projected. Roughly: *** penumbra ≈ 2·0.5·radius·softness·projection. With projection ~0.5-2 depending on geometry. So at 0.04: penumbra ≈ 0.006·(1-2)·1080 ≈ 7-13px. At 0.25 (old preset): 43-86px ✓ "very big shift". Good.
+
+Also worth noting: the softness acts ONLY on shadow diffusion (visibility term) — not on the specular highlight size (that's roughness/radius in falloff). So "softness" range = shadow penumbra control only. 0.04 *** = subtle penumbra. The presets' names ("Soft · moonlight" at 0.45) suggest they wanted dramatic soft shadows... changing to 0.04 *** kills that drama. Hmm! "Soft · moonlight" preset: softness 0.45 → in new range *** 0.04 — it becomes hard-shadow moonlight. UNLESS we rescale the whole model: e.g. redefine reach = radius·softness·something bigger so 0.04 produces the old 0.45-ish look?! Hmm — "current create very big shift" says the current look is TOO MUCH, so no.
+
+Hmm, hmm. But then what preserves "Soft · moonlight"'s softness variety? Rescale old→new ×0.089 keeps order. OK whatever — ASK with options: (a) clamp all to 0.04, (b) rescale ×0.089 keeping order, (c) set all to 0.02 default.
+
+Let me write the questions now. Keep them short with clear labels. 3 questions.
+
+Q1 — Softness range + presets:
+"The softness slider: default 0.02, *** 0.04 (my check: current presets 0.18–0.45 spread shadow samples up to ±50px at 1080p — that's the 'very big shift'; 0.04 *** keeps penumbra ≤ ~10px, good for subtle edge softening. I'll also fix the 4-tap sample set which is asymmetric and literally offsets shadows ~10px.) Existing presets ship softness 0.18–0.45 — above the new ***. How should preset softness values be brought in?"
+
+clamp to 0.04 (same rule as thickness)
+rescale proportionally into 0–0.04 (keeps their relative softness)
+set all to 0.02
+Q2 — Cursor-light gestures:
+"Shift+move y → light z; Ctrl+move x → size, y → brightness. Which mapping style?"
+
+relative: movement adjusts values from current (light follows on unconsumed axes; no jumps)
+absolute: pointer position sets the value while held (Shift: y = depth over stack; Ctrl: x = size, y = brightness)
+Q3 — Bevel edge look:
+"What should the bevel look like in 3D? Current: both faces slope to a knife-edge rim at the silhouette (3D) while the 2D Surface bevel dips the top face the full thickness — the two views disagree, and the knife rim is what looks wrong on plates."
+
+plate bevel: top-face bevel + vertical side wall + flat bottom (classic plate; 2D and 3D share one profile)
+symmetric lens edge: both faces bevel to a mid-plane knife rim (current 3D; fix 2D to dip only half)
+full wedge: top face slopes full thickness to the bottom rim, flat bottom (current 2D; fix 3D)
+Plus regardless: smooth the bevel profile distance (fixes ribbing/comb artifacts) and make edge/bevel slider changes fast (cached refit).
+
+Hmm wait — with option "plate bevel", the bevel height needs defining (how much of the thickness the slope consumes). I'll define: the slope consumes min(thickness, edgeWidth_world-ish)... let me think — cleanest: bevel height = min(T, W·(T/W)... no. Let me think — cleanest: bevel height h = min(thickness_world, edgeWidth_world) → slope ≤ 45°, wall = T - h. For glide2 (T=10px, W=8px): h=8px, wall 2px. For thick plates (T=39px, W=10px): h=10px, wall 29px. That reads well as "plate with chamfered rim". For rounded: quarter-round radius = h...= min(T, W). OK I'll state that in the option description: "slope height = min(thickness, bevel width), 45° ***, remaining thickness is a vertical wall".
+
+Alright — before asking, let me also quickly implement the unambiguous stuff? No — ask first, then implement all in one coherent pass. Actually the instructions say I should keep momentum; asking 3 questions in one call is one interruption. Let me do it.
+
+Actually hmm, hold on. Let me reconsider Q2 once more. The user wrote the gesture spec in a terse imperative style — like a feature request from someone who knows exactly what they want... but they didn't say relative/absolute. "y for change cursor light z" — "y is for changing cursor light z" — axis assignment language. In many DCC tools (e.g. Nuke, Houdini MMB-drag), gestures are relative. In this app's existing idiom: wheel = relative nudges. Hmm. But "hold shift + *** move" as a hover gesture (not drag)... if relative and you just move the *** with shift held, values drift as long as you move — could feel twitchy; absolute is deterministic and self-centering... but jumps on activation.
+
+I'll ask. Fine.
+
+One more consideration — should the gestures work in 3D mode too? In 3D, shift+drag = pan (button pressed). The hover gesture (no button) can coexist. I'll implement for both modes (cursor light is global). Not asking.
+
+Let me also reconsider — maybe I'm over-asking. The AGENTS.md says "if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean" — "few variants" — yes this is exactly the sanctioned pattern. Go.
+
+Then after answers, implement everything: presets, defaults, softness + sample-set fix + tests, gestures, bevel (per answer), benchmarks, worklog, plan if needed. Big session — let's go.
