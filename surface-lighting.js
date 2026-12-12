@@ -83,6 +83,7 @@ function casterUV(caster, qx, qy, minDim, out) {
 const surfaceUV = { u: 0, v: 0 };
 const surfaceRimUV = { u: 0, v: 0 };
 const surfaceShadowUV = { u: 0, v: 0 };
+const surfaceShadowField = { x: 0, y: 0, distance: 0, feature: 64 };
 
 // Bounded height-aware occlusion through one solid slab [c.z, c.z1] over parameter range [lo, hi].
 // Self-shadowing skips the first two source texels and adds a small depth bias so a convex bevel
@@ -105,17 +106,26 @@ function shadowSlabBlock(c, px, py, pz, sx, sy, sz, dz, lo, hi, minDim, isSelf) 
 	let fx = (px + k0 * dx) * scale - c.ox * texPerCss;
 	let fy = (py + k0 * dy) * scale - c.oy * texPerCss;
 	const dfx = step * dx * scale, dfy = step * dy * scale;
-	let zRay = taps === 1 ? Math.max(pz + lo * dz, pz + hi * dz) : pz + k0 * dz;
-	const dzStep = taps === 1 ? 0 : step * dz;
+	const zA = pz + lo * dz, zB = pz + hi * dz;
+	const zMin = Math.min(zA, zB), zMax = Math.max(zA, zB);
+	let zRay = pz + k0 * dz;
+	const dzStep = step * dz;
 	const sdf = c.sdf;
 	let block = 0;
 	for (let s = 0; s < taps; s++, fx += dfx, fy += dfy, zRay += dzStep) {
 		const texels = surfaceSdfSample(sdf, TILE, fx, fy);
 		if (texels <= -0.5) continue;
-		if (band > 0 && texels < band) {
-			const u = texels <= 0 ? 0 : texels / band;
-			if (zRay - c.z <= surfaceEdgeHeight(c.profile, u, c.thickness) + bias) continue;
-		} else if (isSelf && zRay - c.z <= bias) {
+		if (band > 0 && texels < band + 2) {
+			let feature = 64, distance = texels;
+			if (c.normals && typeof surfaceNormalSample === 'function') {
+				const field = surfaceNormalSample(c.normals, TILE, fx, fy, surfaceShadowField);
+				feature = field.feature; distance = surfaceProfileDistance(texels, field.distance, feature);
+			}
+			const effective = typeof surfaceProfileBand === 'function' ? surfaceProfileBand(band, feature) : band;
+			const u = distance <= 0 ? 0 : distance / effective;
+			const h = surfaceEdgeHeight(c.profile, u, c.thickness), z = zRay - c.z;
+			if (taps === 1 ? zMax - c.z <= h + bias || zMin - c.z >= c.thickness - h - bias : z <= h + bias || z >= c.thickness - h - bias) continue;
+		} else if (isSelf && (taps === 1 ? zMax - c.z <= bias || zMin - c.z >= c.thickness - bias : zRay - c.z <= bias || zRay - c.z >= c.thickness - bias)) {
 			continue;
 		}
 		const hit = texels >= 0.5 ? 1 : texels + 0.5;
@@ -356,9 +366,10 @@ const SURFACE_CPU_STEP = { low: 8, medium: 4, high: 2 };
 // Same offsets in the WGSL shader so CPU and GPU average the identical sample set.
 const SURFACE_DISK_SAMPLES = { low: 1, medium: 4, high: 8 };
 const SURFACE_DISK_OFFSETS = [
-	[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5],
-	[0.35, 0], [-0.35, 0], [0, 0.35],
+	[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5],
+	[0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5],
 ];
+const SURFACE_DISK_CENTER = [0, 0];
 // One spacing rule shared with the 3D frame: depth scale = thickness * this factor.
 const SURFACE_DEPTH_SCALE = 0.3;
 // Remaining transmittance below which deeper receivers cannot change an SDR/HDR pixel.
@@ -394,10 +405,10 @@ function emitterStrength(radius) { return SURFACE_EMITTER_PEAK / 6 * radius * ra
 function createSurfaceFrame() {
 	const planes = [], sources = [];
 	for (let i = 0; i < MAX_LAYERS; i++) {
-		planes.push({ layer: null, visible: false, index: 0, z: 0, z1: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
+		planes.push({ layer: null, visible: false, index: 0, z: 0, z1: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, normals: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
-	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, heightShadows: false, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: 0, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, heightShadows: false, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: DEFAULT_LIGHT_SOFTNESS, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
 function texelOffset(u, v) {
@@ -425,6 +436,7 @@ function fillPlane(p, l, i, ds) {
 	p.edgeWidth = m ? m.edgeWidth ?? 0 : 0;
 	p.profile = m ? m.edge ?? 'flat' : 'flat';
 	p.sdf = solid ? surfaceLayerSdf(l) : null;
+	p.normals = solid && p.profile !== 'flat' && p.edgeWidth > 0 && typeof surfaceLayerNormals === 'function' ? surfaceLayerNormals(l) : null;
 	p.transmission = solid ? 0 : m ? m.transmission : 0;
 	p.rim = solid ? 0 : m ? m.rim ?? 0 : 0;
 	p.edge = 0; p.edgeX = 0; p.edgeY = 0;
@@ -449,8 +461,8 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	const rimWidth = L.rimWidth ?? DEFAULT_RIM_WIDTH;
 	frame.rimWidth = rimWidth < 0 ? 0 : rimWidth > MAX_RIM_WIDTH ? MAX_RIM_WIDTH : rimWidth;
 	frame.sampleCount = SURFACE_DISK_SAMPLES[L.quality] ?? SURFACE_DISK_SAMPLES.medium;
-	const so = L.softness ?? 0;
-	frame.softness = so < 0 ? 0 : so > 1 ? 1 : so;
+	const so = L.softness ?? DEFAULT_LIGHT_SOFTNESS;
+	frame.softness = so < 0 ? 0 : so > MAX_LIGHT_SOFTNESS ? MAX_LIGHT_SOFTNESS : so;
 	const indirect = L.indirect ?? 0;
 	frame.indirect = indirect < 0 ? 0 : indirect > 1 ? 1 : indirect;
 	if (frame.bgHex !== world.bg) { hexToLinear(world.bg, frame.bg); frame.bgHex = world.bg; }
@@ -506,7 +518,7 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, self, out,
 	const reach = radius * frame.softness;
 	let kr = 0, kg = 0, kb = 0;
 	for (let i = 0; i < frame.sampleCount; i++) {
-		const o = SURFACE_DISK_OFFSETS[i];
+		const o = frame.sampleCount === 1 ? SURFACE_DISK_CENTER : SURFACE_DISK_OFFSETS[i];
 		surfaceS.x = sx + o[0] * reach; surfaceS.y = sy + o[1] * reach; surfaceS.z = sz;
 		const edx = surfaceS.x - P.x, edy = surfaceS.y - P.y;
 		const edist = Math.sqrt(edx * edx + edy * edy + dz * dz);
@@ -674,7 +686,7 @@ const surfaceSolidOut = { depth: 0, nx: 0, ny: 0, nz: -1 };
 function placeSolidReceiver(frame, pl, x, y) {
 	const uv = tileUV(pl, x, y, surfaceSolidUV);
 	const s = surfaceSolidOut;
-	surfaceSolidSurface(pl.sdf, TILE, uv.u * TILE, uv.v * TILE, pl.period / TILE, frame.minDim, pl, s);
+	surfaceSolidSurface(pl.sdf, TILE, uv.u * TILE, uv.v * TILE, pl.period / TILE, frame.minDim, pl, s, pl.normals);
 	surfaceP.z = pl.z + s.depth;
 	pl.nx = s.nx; pl.ny = s.ny; pl.nz = s.nz;
 }
@@ -754,7 +766,7 @@ function shadeSurfaceImage(frame, sw, sh, step, bytes, bounce) {
 // Shared Surface status label: shadow diffusion depends on quality and softness together.
 function surfaceShadowLabel(L) {
 	const n = SURFACE_DISK_SAMPLES[L.quality] ?? SURFACE_DISK_SAMPLES.medium;
-	return (L.softness ?? 0) > 0 ? 'soft shadows (' + n + ' samples)' : 'hard shadows';
+	return n > 1 && (L.softness ?? DEFAULT_LIGHT_SOFTNESS) > 0 ? 'soft shadows (' + n + ' samples)' : 'hard shadows';
 }
 
 if (typeof module !== 'undefined') module.exports = {

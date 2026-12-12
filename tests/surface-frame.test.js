@@ -260,25 +260,29 @@ test('CPU renderer Surface path draws a reduced-resolution image and never build
 
 test('finite-source sampling diffuses shadows: penumbra widens with softness, hard stays exact at 0', () => {
 	// Opaque right half: the probe sits behind the hole, the caster blocks the direct ray.
-	const rightHalf = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = u >= 0.5 ? a : 0; });
+	const rightHalf = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = u >= 81 / SIZE ? a : 0; });
 	const back = plane(solid(200, 120, 60));
 	const front = plane(rightHalf(230, 230, 230));
-	const s = scene([front, back], { softness: 0, quality: 'high' }, [light({ x: 0.625, radius: 0.3 })]);
-	const hard = sample(s, 48.5, 64.5);
+	const s = scene([front, back], { softness: 0, quality: 'high' }, [light({ x: 100 / SIZE, radius: 0.8 })]);
+	const hard = sample(s, 44.5, 64.5);
 	assert.equal(hard[0], 0, 'the direct ray is fully blocked at the penumbra point');
-	s.lighting.softness = 0.5;
-	const mid = sample(s, 48.5, 64.5);
-	s.lighting.softness = 1;
-	const soft = sample(s, 48.5, 64.5);
-	assert.ok(mid[0] > hard[0] && soft[0] > mid[0], 'penumbra widens monotonically with softness');
+	s.lighting.softness = 0.01;
+	const mid = sample(s, 44.5, 64.5);
+	s.lighting.softness = 0.04;
+	const soft = sample(s, 44.5, 64.5);
+	assert.equal(mid[0], hard[0], 'subtle softness stays hard before the source disk crosses the edge');
+	assert.ok(soft[0] > mid[0], 'penumbra widens monotonically with softness');
+	s.lighting.softness = 0.02;
+	assert.ok(sample(s, 44.5, 64.5)[0] > hard[0], 'default softness diffuses the edge for a larger source');
+	s.lighting.softness = 0.04;
 	// Same frame settings reproduce the same sample: no temporal flicker while paused.
-	const again = sample(s, 48.5, 64.5);
+	const again = sample(s, 44.5, 64.5);
 	close(again, soft, 1e-12, 'sampling is deterministic');
 	// More source samples resolve more of the disk: quality lifts the penumbra at fixed softness.
 	s.lighting.quality = 'low';
-	const sparse = sample(s, 48.5, 64.5);
+	const sparse = sample(s, 44.5, 64.5);
 	s.lighting.quality = 'medium';
-	const dense = sample(s, 48.5, 64.5);
+	const dense = sample(s, 44.5, 64.5);
 	assert.ok(dense[0] > sparse[0] && soft[0] > dense[0], 'sample count follows quality');
 	// The open side stays brighter than the diffused penumbra: diffusion never adds energy.
 	const open = sample(s, 20.5, 64.5);
@@ -290,7 +294,7 @@ test('finite-source sampling diffuses shadows: penumbra widens with softness, ha
 	assert.ok(Math.max(...covered) < 1e-9, 'a caster wider than the source reach keeps the shadow at zero');
 	// Softness 0 collapses every quality to the hard point model.
 	s.lighting.softness = 0; s.lighting.quality = 'low';
-	const hardLow = sample(s, 48.5, 64.5);
+	const hardLow = sample(s, 44.5, 64.5);
 	s.lighting.quality = 'high';
-	assert.deepEqual(hardLow, sample(s, 48.5, 64.5), 'softness 0 collapses sampling to the centre');
+	assert.deepEqual(hardLow, sample(s, 44.5, 64.5), 'softness 0 collapses sampling to the centre');
 });

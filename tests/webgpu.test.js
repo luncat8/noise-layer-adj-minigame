@@ -458,7 +458,7 @@ test('Surface mode draws one lit compose into the image target and never writes 
 		assert.deepEqual(src.slice(0, 8), [0.75, 1, 6, 0.30000001192092896, 1, 0.8999999761581421, 0.699999988079071, 0], 'deep-first lights, depth clamped to the stack');
 		assert.deepEqual(src.slice(8, 15), [0.25, 1, 0, 0.10000000149011612, 2, 1, 0.5]);
 		assert.equal(u[16], 4, 'medium quality samples four source points');
-		assert.equal(u[17], 0, 'default softness keeps hard shadows');
+		assert.ok(Math.abs(u[17] - 0.02) < 1e-6, 'default softness is 0.02');
 		assert.equal(u[18], 3, 'bounce buffer count includes the background');
 		assert.equal(u[19], 0, 'default indirect strength keeps bounce off');
 		const textures = h.calls.textures.length;
@@ -493,7 +493,8 @@ test('Surface bounce allocates reduced arrays once, draws all direct passes befo
 		assert.ok(draws.slice(0, 3).every((d) => !d.pipeline.fragment.module.code.includes('directBounce')));
 		assert.ok(draws.slice(3).every((d) => d.pipeline.fragment.module.code.includes('directBounce')));
 		const compose = surfaceDraws(h).at(-1);
-		assert.equal(compose.group.entries.length, 6, 'bounce compose binds the gathered array plus the SDF field');
+		assert.equal(compose.group.entries.length, 7, 'bounce compose binds gather, SDF and normals');
+		assert.ok(compose.group.entries.some((e) => e.binding === 7));
 		assert.equal(compose.group.entries[3].resource.dimension, '2d-array');
 		const uniform = h.calls.writes.filter((w) => w.buffer.size === surfaceUniformBytes()).at(-1).data;
 		assert.deepEqual([uniform[18], uniform[19]], [3, 1]);
@@ -503,7 +504,7 @@ test('Surface bounce allocates reduced arrays once, draws all direct passes befo
 		scene.lighting.indirect = 0;
 		r.render(scene);
 		assert.ok(small().every((t) => t.destroyed), 'disabled bounce releases optional targets');
-		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 5, 'direct compose has no bounce binding');
+		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 6, 'direct compose has SDF and normals but no bounce binding');
 		scene.lighting.indirect = 1;
 		r.render(scene);
 		assert.ok(small().some((t) => !t.destroyed), 're-enabling recreates the tier');
@@ -527,7 +528,7 @@ test('Surface reports bounce unavailable on devices below the array limit', asyn
 		r.render(scene);
 		assert.equal(h.calls.textures.filter((t) => t.size[2] === MAX_LAYERS + 1).length, 0);
 		assert.match(r.surfaceStatus(scene.lighting), /bounce unavailable/);
-		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 5, 'unavailable bounce uses the direct pipeline');
+		assert.equal(surfaceDraws(h).at(-1).group.entries.length, 6, 'unavailable bounce uses the direct pipeline');
 	} finally {
 		r.dispose();
 	}
@@ -573,6 +574,18 @@ test('Surface shader binds shared constants and bounded arrays', () => {
 	assert.equal(surfaceUniformBytes(), (SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS + (MAX_LIGHTS + 1) * SURFACE_SOURCE_FLOATS) * 4);
 });
 
+test('normal texture packing preserves RGBA feature caps and accepts square RGB fields', () => {
+	const rgba = new Float32Array(16);
+	for (let i = 0; i < 4; i++) { rgba[i * 4] = 1; rgba[i * 4 + 1] = -1; rgba[i * 4 + 2] = 2; rgba[i * 4 + 3] = 2.5; }
+	const packed = surfaceNormalTextureData(rgba);
+	assert.deepEqual(Array.from(packed.slice(0, 4)), [15360, 48128, 16384, 16640]);
+	const rgb = new Float32Array(48);
+	for (let i = 0; i < 16; i++) { rgb[i * 3] = 1; rgb[i * 3 + 1] = -1; rgb[i * 3 + 2] = 2; }
+	const fallback = surfaceNormalTextureData(rgb);
+	assert.equal(fallback.length, 64);
+	assert.deepEqual(Array.from(fallback.slice(0, 4)), [15360, 48128, 16384, 21504]);
+});
+
 test('3D shading field uploads separately from metric SDF and caches until invalidation', async () => {
 	const h = gpuHarness();
 	const r = await createWgpuRenderer(h.canvas);
@@ -591,7 +604,7 @@ test('3D shading field uploads separately from metric SDF and caches until inval
 		assert.equal(normalUploads().length, 1);
 		assert.equal(normalUploads()[0].layout.bytesPerRow, TILE * 8);
 		assert.equal(normalUploads()[0].data.length, TILE * TILE * 4);
-		assert.ok(l.normalField.length === TILE * TILE * 3);
+		assert.ok(l.normalField.length === TILE * TILE * 4);
 		assert.ok(h.calls.uploads.some((u) => u.dst.texture === sdfTex), 'metric SDF remains a separate upload');
 		r.render3D(scene, camera);
 		assert.equal(normalUploads().length, 1, 'steady 3D frames reuse the uploaded field');

@@ -4,13 +4,17 @@
 const MAX_LAYERS = 6;
 const DEFAULT_RIM_WIDTH = 4;
 const MAX_THICKNESS = 0.8;
+const DEFAULT_SOLID_THICKNESS = 0.06;
 const MAX_EDGE_WIDTH = 24;
 const DEFAULT_EDGE_WIDTH = 8;
+const DEFAULT_LIGHT_SOFTNESS = 0.02;
+const MAX_LIGHT_SOFTNESS = 0.04;
+const LEGACY_MAX_LIGHT_SOFTNESS = 0.45;
 const EDGE_PROFILES = ["flat", "chamfer", "rounded"];
 
 // Existing scenes keep their appearance until a light is explicitly enabled.
 function defaultLighting() {
-	return { dim: false, background: false, deep: false, mode: "emission", ambient: 0, depthScale: 1, softness: 0, quality: "medium", indirect: 0, rimWidth: DEFAULT_RIM_WIDTH };
+	return { dim: false, background: false, deep: false, mode: "emission", ambient: 0, depthScale: 1, softness: DEFAULT_LIGHT_SOFTNESS, quality: "medium", indirect: 0, rimWidth: DEFAULT_RIM_WIDTH };
 }
 
 // Dielectric defaults: no metal, no emission, thin one-sided sheet (thickness 0), no rim.
@@ -263,4 +267,4 @@ function step(w, dt) {
 }
 
 if (typeof module !== "undefined")
-	module.exports = { MAX_LAYERS, MAX_SPEED, DEFAULT_RIM_WIDTH, MAX_THICKNESS, MAX_EDGE_WIDTH, DEFAULT_EDGE_WIDTH, EDGE_PROFILES, HUES, BLENDS, PALETTES, defaultLighting, defaultMaterial, recipe, regen, makeLayer, newScene, addLayer, solve, step };
+	module.exports = { MAX_LAYERS, MAX_SPEED, DEFAULT_RIM_WIDTH, MAX_THICKNESS, DEFAULT_SOLID_THICKNESS, MAX_EDGE_WIDTH, DEFAULT_EDGE_WIDTH, DEFAULT_LIGHT_SOFTNESS, MAX_LIGHT_SOFTNESS, LEGACY_MAX_LIGHT_SOFTNESS, EDGE_PROFILES, HUES, BLENDS, PALETTES, defaultLighting, defaultMaterial, recipe, regen, makeLayer, newScene, addLayer, solve, step };

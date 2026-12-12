@@ -60,8 +60,8 @@ function lightingGroup() {
 	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => setLighting("depthScale", v) });
 	depthScale.el.title = "Layer spacing in units of the shorter viewport side in Surface and 3D. Larger spacing moves lights farther away, reducing brightness roughly with distance squared; 0.1 is a good starting point. Light depth is in layer steps.";
 	grp.body.append(depthScale.el);
-	const softness = makeSlider({ label: "Softness", value: w().lighting.softness ?? 0, onInput: (v) => setLighting("softness", v) });
-	softness.el.title = "Source softness: how far finite-source diffusion widens shadows. Hard at 0.";
+	const softness = makeSlider({ label: "Softness", max: MAX_LIGHT_SOFTNESS, step: 0.001, value: w().lighting.softness ?? DEFAULT_LIGHT_SOFTNESS, show: (v) => v.toFixed(3), onInput: (v) => setLighting("softness", v) });
+	softness.el.title = "Subtle finite-source shadow softening (0–0.04). Hard at 0; 0.02 is the default.";
 	grp.body.append(softness.el);
 	const qualityRow = elt("label", "row");
 	qualityRow.title = "Surface: source samples and lighting resolution. 3D Solid: shadow-march steps (3/6/12); low also uses one soft-shadow tap. Camera Detail controls mesh tessellation. Low is fastest.";
@@ -110,11 +110,11 @@ function lightingGroup() {
 
 	const cursor = makeCheck({
 		label: "Cursor light",
-		title: "Light following the pointer. Wheel changes its depth, Shift+wheel its intensity; clicks spawn lights with the current values.",
+		title: "Light following the pointer. Shift+move Y changes depth; Ctrl+move X/Y changes size/brightness. Wheel also changes depth; Shift+wheel changes intensity. Clicks spawn lights.",
 		checked: cursorLight.on,
 		onChange: (v) => { cursorLight.on = v; remember(); refreshLightDock(); },
 	});
-	grp.body.append(cursor.el);
+	grp.body.append(cursor.el, elt("p", "compass-note", "Hover: Shift+Y depth · Ctrl+X size · Ctrl+Y brightness. Down deepens; up brightens; right enlarges."));
 
 	const range = makePick({
 		label: "Light z",
@@ -170,7 +170,7 @@ function refreshLighting() {
 	r.shadow.refresh();
 	r.quality.refresh();
 	syncSurfaceStatus();
-	for (const [s, v] of [[r.ambient, L.ambient ?? 0], [r.depthScale, L.depthScale ?? 1], [r.softness, L.softness ?? 0], [r.indirect, L.indirect ?? 0]]) {
+	for (const [s, v] of [[r.ambient, L.ambient ?? 0], [r.depthScale, L.depthScale ?? 1], [r.softness, L.softness ?? DEFAULT_LIGHT_SOFTNESS], [r.indirect, L.indirect ?? 0]]) {
 		s.input.value = v;
 		s.fmt();
 	}

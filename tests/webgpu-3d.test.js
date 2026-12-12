@@ -56,7 +56,7 @@ function harness() {
 
 const meshFor = () => ({
 	vertices: new Float32Array([0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1]),
-	indices: new Uint32Array([0, 1, 2]), triCount: 1, originOffset: 0.002, sheet: false,
+	indices: new Uint32Array([0, 1, 2]), triCount: 1, originOffset: 0.002, sheet: false, version: 0,
 });
 const makeLayer = () => ({ visible: true, scale: 1, ox: 0, oy: 0, opacity: 1, material: { thickness: 0.5, roughness: 0.35, metallic: 0.2 }, mesh3d: meshFor(), pix: new Uint8ClampedArray(16) });
 
@@ -121,6 +121,13 @@ test('mesh uploads are cached, one indexed instanced draw per layer, and removed
 	const meshBuffers = allMeshUsage.slice(4);
 	assert.equal(allMeshUsage.length, 10, 'two cached mesh vertex/index/wire buffers plus shared instance/sheet/sprite buffers');
 	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1 });
+	assert.equal(h.calls.buffers.filter((v) => v.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)).length, 10);
+	const vertex = meshBuffers[0], index = meshBuffers[1], wire = meshBuffers[2];
+	const writes = h.calls.writes.length;
+	a.mesh3d.version++;
+	p.render(h.encoder, {}, world, camera, { width: 800, height: 600, dpr: 1 });
+	assert.equal(h.calls.writes.filter((w, i) => i >= writes && w.buffer === vertex).length, 1, 'refit uploads only the vertex buffer');
+	assert.equal(h.calls.writes.filter((w, i) => i >= writes && (w.buffer === index || w.buffer === wire)).length, 0);
 	assert.equal(h.calls.buffers.filter((v) => v.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)).length, 10);
 	const old = a.mesh3d;
 	a.mesh3d = meshFor();

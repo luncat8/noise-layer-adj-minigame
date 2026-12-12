@@ -1,5 +1,7 @@
 # geometry.2 — WebGPU real 3D geometry and perspective camera mode
 
+[Geometry.4](geometry.4-plan.md) supersedes the midpoint knife-edge profile below with matching 40% face bevels and a 20% central wall; the mesh, camera and renderer architecture remain unchanged.
+
 ## Goal
 
 Add a third top-level mode, **3D** (`scene3d`), alongside **Playground** and **Match**. Layers render as real extruded 3D triangle meshes viewed through an interactive perspective camera on **WebGPU only** — no CPU render fallback and no WebGL backend.

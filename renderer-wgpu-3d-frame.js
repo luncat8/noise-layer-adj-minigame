@@ -71,7 +71,9 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	frame[23] = lighting.ambient || 0;
 	frame[24] = width; frame[25] = height;
 	frame[27] = Math.max(1, camera.fog * camera.distance * 8);
-	frame[92] = lighting.softness ?? 0;
+	const softness = lighting.softness ?? (typeof DEFAULT_LIGHT_SOFTNESS === 'number' ? DEFAULT_LIGHT_SOFTNESS : 0.02);
+	const maxSoftness = typeof MAX_LIGHT_SOFTNESS === 'number' ? MAX_LIGHT_SOFTNESS : 0.04;
+	frame[92] = softness < 0 ? 0 : softness > maxSoftness ? maxSoftness : softness;
 	frame[94] = world.lightShadow === 'off' ? 0 : 1;
 	frame[95] = emission ? 1 : 0;
 	frame[96] = WGPU3D_QUALITY_STEPS[lighting.quality] || WGPU3D_QUALITY_STEPS.medium;

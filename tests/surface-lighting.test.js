@@ -201,7 +201,12 @@ test('ambient, coverage and premultiply helpers stay bounded', () => {
 test('disk sampling is deterministic, bounded and maps quality to sample counts', () => {
 	assert.deepEqual(surface.SURFACE_DISK_SAMPLES, { low: 1, medium: 4, high: 8 });
 	assert.equal(surface.SURFACE_DISK_OFFSETS.length, 8);
-	assert.deepEqual(surface.SURFACE_DISK_OFFSETS[0], [0, 0], 'first sample is the centre');
+	assert.deepEqual(surface.SURFACE_DISK_OFFSETS[0], [0.5, 0], 'medium starts with a balanced cardinal disk');
+	for (const count of [4, 8]) {
+		const offsets = surface.SURFACE_DISK_OFFSETS.slice(0, count);
+		assert.equal(offsets.reduce((sum, p) => sum + p[0], 0), 0);
+		assert.equal(offsets.reduce((sum, p) => sum + p[1], 0), 0);
+	}
 	for (const [x, y] of surface.SURFACE_DISK_OFFSETS) assert.ok(Math.hypot(x, y) <= 1, 'offsets stay on the unit disk');
 });
 
@@ -210,13 +215,13 @@ test('Surface frame maps quality and softness into bounded sampling settings', (
 	const scn = { layers: [], bg: '#000000', lighting: { ...world.defaultLighting(), mode: 'surface' } };
 	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
 	assert.equal(frame.sampleCount, 4, 'medium quality samples four points');
-	assert.equal(frame.softness, 0);
+	assert.equal(frame.softness, 0.02);
 	assert.equal(frame.indirect, 0);
 	scn.lighting.indirect = 1.5;
 	scn.lighting.quality = 'high'; scn.lighting.softness = 1.5;
 	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
 	assert.equal(frame.sampleCount, 8);
-	assert.equal(frame.softness, 1, 'softness clamps to 1');
+	assert.equal(frame.softness, 0.04, 'softness clamps to 0.04');
 	assert.equal(frame.indirect, 1, 'bounce strength clamps to 1');
 	scn.lighting.softness = -0.2; scn.lighting.indirect = -0.2;
 	surface.buildSurfaceFrame(scn, 512, 512, [], 0, frame);
@@ -336,7 +341,7 @@ test('v7 scenes persist lighting settings, lights and solid materials; v3-v6 sce
 	w.lighting.mode = 'surface';
 	w.lighting.ambient = 0.3;
 	w.lighting.depthScale = 2;
-	w.lighting.softness = 0.4;
+	w.lighting.softness = 0.036;
 	w.lighting.quality = 'high';
 	w.lighting.indirect = 0.2;
 	w.lighting.rimWidth = 7.5;

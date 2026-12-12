@@ -36,10 +36,12 @@ const SHADOW_STEPS: i32 = ${SURFACE_SHADOW_STEPS};
 const EDGE_FLAT: f32 = ${SURFACE_EDGE_PROFILES.flat}.0;
 const EDGE_CHAMFER: f32 = ${SURFACE_EDGE_PROFILES.chamfer}.0;
 const EDGE_ROUNDED: f32 = ${SURFACE_EDGE_PROFILES.rounded}.0;
+const BEVEL_FACE: f32 = ${SURFACE_BEVEL_FACE};
+const FEATURE_NONE: f32 = ${SURFACE_FEATURE_NONE}.0;
 const RIM_CARDINALS: array<vec2f, 4> = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0), vec2f(0.0, -1.0));
 const DISK: array<vec2f, 8> = array<vec2f, 8>(
-	vec2f(0.0, 0.0), vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5),
-	vec2f(0.35, 0.0), vec2f(-0.35, 0.0), vec2f(0.0, 0.35));
+	vec2f(0.5, 0.0), vec2f(-0.5, 0.0), vec2f(0.0, 0.5), vec2f(0.0, -0.5),
+	vec2f(0.5, 0.5), vec2f(-0.5, 0.5), vec2f(0.5, -0.5), vec2f(-0.5, -0.5));
 // geo: ox, oy, period (device px), z (world) | mat: opacity, roughness, metallic, transmission
 // emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v | srf: rim
 // solid: thickness (world), bevel width (CSS px), profile index, back z (world, = front when thin)
@@ -58,6 +60,7 @@ struct LightResult { total: vec3f, diffuse: vec3f };
 // r16float wrapped alpha SDF per layer (source texels), same slot as the layer array.
 @group(0) @binding(4) var sdfField: texture_2d_array<f32>;
 @group(0) @binding(5) var sdfSamp: sampler;
+@group(0) @binding(7) var normalField: texture_2d_array<f32>;
 
 fn tap(pl: Plane, q: vec2f) -> vec4f {
 	return textureSampleLevel(layers, samp, (q - pl.geo.xy) / pl.geo.z, i32(pl.extra.x), pl.emit.w);
@@ -156,13 +159,29 @@ fn sdfAt(pl: Plane, q: vec2f, dx: f32, dy: f32) -> f32 {
 	return textureSampleLevel(sdfField, sdfSamp, sdfUV(pl, q) + vec2f(dx, dy) / ${TILE}.0, i32(pl.extra.x), 0.0).r;
 }
 
-// Bevel top-surface depth below the front face at band position u (0 = contour, 1 = front face).
+fn profileDistance(raw: f32, smoothed: f32, feature: f32) -> f32 {
+	let d = max(raw, 0.0);
+	if (feature < FEATURE_NONE - 0.01 && d >= feature - 0.25) { return feature; }
+	let a = clamp(d / 3.0, 0.0, 1.0);
+	let b = clamp((feature - 4.0) / 4.0, 0.0, 1.0);
+	let weight = a * a * (3.0 - 2.0 * a) * b * b * (3.0 - 2.0 * b);
+	return max(0.0, d + clamp(smoothed - d, -2.0, 2.0) * weight);
+}
+fn profileBand(width: f32, feature: f32) -> f32 {
+	return select(min(width, max(0.25, feature)), width, feature >= FEATURE_NONE - 0.01);
+}
+fn fieldTap(pl: Plane, q: vec2f) -> vec4f {
+	return textureSampleLevel(normalField, sdfSamp, sdfUV(pl, q), i32(pl.extra.x), 0.0);
+}
+
+// A small central wall leaves matching front/back bevels instead of a knife-edge silhouette.
 fn edgeHeight(profile: f32, u: f32, thickness: f32) -> f32 {
 	if (u >= 1.0 || profile < EDGE_FLAT + 0.5) { return 0.0; }
-	if (u <= 0.0) { return thickness; }
-	if (profile < EDGE_CHAMFER + 0.5) { return thickness * (1.0 - u); }
+	let face = thickness * BEVEL_FACE;
+	if (u <= 0.0) { return face; }
+	if (profile < EDGE_CHAMFER + 0.5) { return face * (1.0 - u); }
 	let t = 1.0 - u;
-	return thickness * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
+	return face * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
 }
 
 // Solid receiver at one covered point: (depth below front face, viewer-facing unit normal).
@@ -171,27 +190,36 @@ fn solidReceiver(pl: Plane, q: vec2f) -> vec4f {
 	let width = pl.solid.y;
 	if (pl.solid.z < EDGE_FLAT + 0.5 || thickness <= 0.0 || width <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
 	let texelCss = pl.geo.z / f.carrier.w / ${TILE}.0;
-	let s = sdfTap(pl, q) * texelCss;
-	if (s >= width) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-	let gx = sdfAt(pl, q, 3.0, 0.0) - sdfAt(pl, q, -3.0, 0.0);
-	let gy = sdfAt(pl, q, 0.0, 3.0) - sdfAt(pl, q, 0.0, -3.0);
-	let gl = length(vec2f(gx, gy));
+	let raw = sdfTap(pl, q);
+	let widthTexels = width / texelCss;
+	if (raw >= widthTexels + 2.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+	let field = fieldTap(pl, q);
+	let feature = select(field.a, FEATURE_NONE, field.a <= 0.0);
+	let distance = profileDistance(raw, field.b, feature);
+	let band = profileBand(widthTexels, feature);
+	if (distance >= band) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+	var lateral = field.rg;
+	if (length(lateral) <= 0.01) {
+		let gx = sdfAt(pl, q, 3.0, 0.0) - sdfAt(pl, q, -3.0, 0.0);
+		let gy = sdfAt(pl, q, 0.0, 3.0) - sdfAt(pl, q, 0.0, -3.0);
+		lateral = -vec2f(gx, gy);
+	}
+	let gl = length(lateral);
 	if (gl <= 1e-8) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-	let u = clamp(s / width, 0.0, 1.0);
-	let ox = -gx / gl;
-	let oy = -gy / gl;
-	let bevel = width * f.carrier.w / f.view.x;
+	let ox = lateral.x / gl;
+	let oy = lateral.y / gl;
+	let u = clamp(distance / band, 0.0, 1.0);
+	let bevel = band * texelCss * f.carrier.w / f.view.x;
+	let face = thickness * BEVEL_FACE;
 	if (pl.solid.z < EDGE_CHAMFER + 0.5) {
-		let slope = -thickness / bevel;
-		let g = normalize(vec3f(-slope * ox, -slope * oy, -1.0));
-		return vec4f(thickness * (1.0 - u), g);
+		let slope = -face / bevel;
+		return vec4f(face * (1.0 - u), normalize(vec3f(-slope * ox, -slope * oy, -1.0)));
 	}
 	let t = 1.0 - u;
 	let root = sqrt(max(0.0, 1.0 - t * t));
-	if (u <= 0.0 || root <= 1e-6) { return vec4f(thickness, ox, oy, 0.0); }
-	let slope = -(thickness / bevel) * t / root;
-	let g = normalize(vec3f(-slope * ox, -slope * oy, -1.0));
-	return vec4f(thickness * (1.0 - root), g);
+	if (u <= 0.0 || root <= 1e-6) { return vec4f(face, ox, oy, 0.0); }
+	let slope = -(face / bevel) * t / root;
+	return vec4f(face * (1.0 - root), normalize(vec3f(-slope * ox, -slope * oy, -1.0)));
 }
 
 // Bounded height-aware occlusion through one solid slab [z, z1], mirroring shadowSlabBlock.
@@ -212,18 +240,29 @@ fn shadowSlabBlock(pl: Plane, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 	let bias = select(0.0, pl.solid.x * 0.02, isSelf);
 	let taps = select(1i, SHADOW_STEPS, span > 1.0);
 	let stepK = (hi - lo) / f32(taps);
-	let zEnd = select(0.0, max(P.z + lo * dz, P.z + hi * dz), taps == 1i);
+	let zA = P.z + lo * dz;
+	let zB = P.z + hi * dz;
+	let zMin = min(zA, zB);
+	let zMax = max(zA, zB);
 	var block = 0.0;
 	for (var si = 0i; si < taps; si++) {
 		let k = lo + stepK * (f32(si) + 0.5);
 		let q = q0 + k * (qs - q0);
 		let texels = sdfTap(pl, q);
 		if (texels <= -0.5) { continue; }
-		let zRay = select(P.z + k * dz, zEnd, taps == 1i);
-		if (band > 0.0 && texels < band) {
-			let u = max(texels, 0.0) / band;
-			if (zRay - pl.geo.w <= edgeHeight(pl.solid.z, u, pl.solid.x) + bias) { continue; }
-		} else if (isSelf && zRay - pl.geo.w <= bias) {
+		let zRay = P.z + k * dz;
+		if (band > 0.0 && texels < band + 2.0) {
+			let field = fieldTap(pl, q);
+			let feature = select(field.a, FEATURE_NONE, field.a <= 0.0);
+			let effective = profileBand(band, feature);
+			let distance = profileDistance(texels, field.b, feature);
+			let u = max(distance, 0.0) / effective;
+			let h = edgeHeight(pl.solid.z, u, pl.solid.x);
+			let z = zRay - pl.geo.w;
+			if (taps == 1i) {
+				if (zMax - pl.geo.w <= h + bias || zMin - pl.geo.w >= pl.solid.x - h - bias) { continue; }
+			} else if (z <= h + bias || z >= pl.solid.x - h - bias) { continue; }
+		} else if (isSelf && ((taps == 1i && (zMax - pl.geo.w <= bias || zMin - pl.geo.w >= pl.solid.x - bias)) || (taps != 1i && (zRay - pl.geo.w <= bias || zRay - pl.geo.w >= pl.solid.x - bias)))) {
 			continue;
 		}
 		let hit = min(texels + 0.5, 1.0);
@@ -341,7 +380,7 @@ fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, N: vec3f, o
 	let n = i32(f.sample.x);
 	var sum = vec3f(0.0);
 	for (var i = 0i; i < n; i++) {
-		let o = DISK[i];
+		let o = select(DISK[i], vec2f(0.0), n == 1i);
 		let Ss = S + vec3f(o.x * reach, o.y * reach, 0.0);
 		let ds = length(Ss - P);
 		var vis = 1.0;
@@ -484,14 +523,15 @@ function surfaceSdfTextureData(sdf, out, limit = SURFACE_SDF_LIMIT) {
 }
 
 function surfaceNormalTextureData(normals, out) {
-	const pixels = normals.length / 3;
+	const rgba = normals.length % 4 === 0 && Number.isInteger(Math.sqrt(normals.length / 4));
+	const stride = rgba ? 4 : 3, pixels = normals.length / stride;
 	const target = out && out.length === pixels * 4 ? out : new Uint16Array(pixels * 4);
 	for (let i = 0; i < pixels; i++) {
-		const src = i * 3, dst = i * 4;
+		const src = i * stride, dst = i * 4;
 		target[dst] = floatToHalf(normals[src]);
 		target[dst + 1] = floatToHalf(normals[src + 1]);
 		target[dst + 2] = floatToHalf(normals[src + 2]);
-		target[dst + 3] = 0;
+		target[dst + 3] = stride === 4 ? floatToHalf(normals[src + 3]) : floatToHalf(SURFACE_FEATURE_NONE);
 	}
 	return target;
 }
@@ -533,7 +573,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 	return { pack, frame };
 }
 
-async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, layerArrayView, sampler, sdfArrayView, sdfSampler, slotOf, lodOf }) {
+async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, layerArrayView, sampler, sdfArrayView, sdfSampler, normalArrayView, slotOf, lodOf }) {
 	const makePipeline = async (code) => {
 		const shader = device.createShaderModule({ code });
 		return device.createRenderPipelineAsync({
@@ -546,7 +586,7 @@ async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, l
 	const group = makeGroup(pipeline, [
 		{ binding: 0, resource: layerArrayView },
 		{ binding: 1, resource: sampler }, { binding: 2, resource: { buffer: surfaceBuffer } },
-		{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler },
+		{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler }, { binding: 7, resource: normalArrayView },
 	]);
 	const packer = createWgpuSurfacePacker(slotOf, lodOf);
 	let bounceGroup = null, bounceView = null;
@@ -561,7 +601,7 @@ async function createWgpuSurfacePass({ device, makeGroup, surfaceBuffer, draw, l
 			bounceGroup = view ? makeGroup(bouncePipeline, [
 				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
 				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: view },
-				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler },
+				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler }, { binding: 7, resource: normalArrayView },
 			]) : null;
 		},
 		render(encoder, targetView) {

@@ -389,12 +389,12 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		surfacePass = await scoped(() => createWgpuSurfacePass({
 			device, makeGroup, surfaceBuffer, draw,
 			layerArrayView: layerArray.createView({ dimension: '2d-array' }),
-			sampler, sdfArrayView, sdfSampler, slotOf: (l) => layers.get(l).slot, lodOf,
+			sampler, sdfArrayView, sdfSampler, normalArrayView, slotOf: (l) => layers.get(l).slot, lodOf,
 		}));
 		bouncePass = await scoped(() => createWgpuBouncePass({
 			device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw,
 			layerArrayView: layerArray.createView({ dimension: '2d-array' }), sampler,
-			sdfArrayView, sdfSampler,
+			sdfArrayView, sdfSampler, normalArrayView,
 		}));
 		const rebuildLayerGroups = (entry) => {
 			entry.groups = targetViews.map((view) => makeGroup(pipelines.compose, [
@@ -587,7 +587,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 		const renderSurface = (encoder, world, dpr) => {
 			lightCount = gatherLights(world, scratchLights);
 			const bounceCount = surfacePass.update(world, width / dpr, height / dpr, dpr, scratchLights, lightCount);
-			syncSdf(world);
+			syncSdf(world, true);
 			if (!bounceCount) releaseBounce();
 			else if (ensureBounce()) bouncePass.render(encoder, bounceCount);
 			surfacePass.render(encoder, targetViews[0]);

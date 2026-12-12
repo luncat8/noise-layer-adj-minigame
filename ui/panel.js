@@ -433,10 +433,10 @@ function materialGroup() {
 	grp.body.append(thinNote, elt("div", "gap"));
 
 	const thickness = makeSlider({ label: "Thickness", min: 0, max: MAX_THICKNESS, step: 0.01, value: m().thickness ?? 0, onInput: (v) => { m().thickness = v; notifySolid(); } });
-	thickness.el.title = "Solid depth normalized to layer spacing (0 = thin sheet). Solid bevels and slab shadows render in Surface mode.";
+	thickness.el.title = "Solid depth normalized to layer spacing (0 = thin sheet; Solid defaults to 0.06). Solid bevels and slab shadows render in Surface mode.";
 	grp.body.append(thickness.el);
 	const edgeRow = elt("label", "row");
-	edgeRow.title = "Solid contour edge profile: Flat is sharp and shadow-only top-down; < is a straight chamfer bevel; Rounded is a quarter-ellipse bevel.";
+	edgeRow.title = "Solid contour edge: Flat is sharp; < is a straight bevel; Rounded is a smooth quarter-ellipse. Both faces bevel and keep a central wall; tiny features shrink the bevel to fit.";
 	edgeRow.append(elt("span", "row-label", "Edge"));
 	const edgeSeg = makeSeg({
 		options: [

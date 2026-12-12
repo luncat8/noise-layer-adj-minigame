@@ -66,29 +66,48 @@ fn sdfTap(c: Caster, q: vec2f) -> f32 {
 fn alphaTap(c: Caster, q: vec2f) -> f32 {
 	return textureSampleLevel(layers, tileSampler, (q - c.a.xy) / c.a.z, i32(c.b.y), 0.0).a;
 }
-// Symmetric shells meet at the contour: each face descends half the slab thickness.
+fn profileDistance3d(raw: f32, smoothed: f32, feature: f32) -> f32 {
+	let d = max(raw, 0.0);
+	if (feature < 63.99 && d >= feature - 0.25) { return feature; }
+	let a = clamp(d / 3.0, 0.0, 1.0);
+	let b = clamp((feature - 4.0) / 4.0, 0.0, 1.0);
+	let weight = a * a * (3.0 - 2.0 * a) * b * b * (3.0 - 2.0 * b);
+	return max(0.0, d + clamp(smoothed - d, -2.0, 2.0) * weight);
+}
+fn profileBand3d(width: f32, feature: f32) -> f32 {
+	return select(min(width, max(0.25, feature)), width, feature >= 63.99);
+}
+// Matching face bevels leave a small central wall at the contour.
 fn edgeHeight3d(profile: f32, u: f32, thickness: f32) -> f32 {
 	if (u >= 1.0 || profile < 0.5) { return 0.0; }
-	if (u <= 0.0) { return thickness * 0.5; }
-	if (profile < 1.5) { return thickness * 0.5 * (1.0 - u); }
+	let face = thickness * 0.4;
+	if (u <= 0.0) { return face; }
+	if (profile < 1.5) { return face * (1.0 - u); }
 	let t = 1.0 - u;
-	return thickness * 0.5 * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
+	return face * (1.0 - sqrt(max(0.0, 1.0 - t * t)));
 }
-// RG supplies continuous lateral direction; B supplies a smooth metric-distance profile parameter.
-// Neither channel changes mesh positions, and the exact EDT remains the width/topology/shadow metric.
+// RG supplies continuous lateral direction; B smooths the profile and A caps narrow features.
+// The rasterized receiver position stays authoritative; the exact EDT remains the topology/shadow metric.
 fn solidNormal3d(P: vec3f, fallback: vec3f, uv: vec2f, c: Caster) -> vec3f {
 	if (c.b.w < 0.5 || !(c.c.x > 0.0)) { return fallback; }
 	let thickness = c.c.y;
+	let face = thickness * 0.4;
 	let back = P.z > c.a.w + thickness * 0.5;
 	let height = clamp(select(P.z - c.a.w, c.b.x - P.z, back), 0.0, thickness * 0.5);
 	if (height <= thickness * 0.00001) { return vec3f(0.0, 0.0, select(-1.0, 1.0, back)); }
-	let field = textureSampleLevel(normalField, sdfSampler, uv, i32(c.b.y), 0.0).rgb;
+	let field = textureSampleLevel(normalField, sdfSampler, uv, i32(c.b.y), 0.0);
 	let fieldLength = length(field.rg);
 	if (!(fieldLength > 0.01)) { return fallback; }
-	let band = c.c.x * 1024.0 / c.a.z;
-	let u = clamp(field.b / band, 0.0, 1.0);
+	if (height > face + thickness * 0.0001) { return normalize(vec3f(field.rg / fieldLength, 0.0)); }
+	let feature = select(field.a, 64.0, field.a <= 0.0);
+	let width = c.c.x * 1024.0 / c.a.z;
+	let band = profileBand3d(width, feature);
+	let raw = textureSampleLevel(sdfField, sdfSampler, uv, i32(c.b.y), 0.0).r;
+	let u = clamp(profileDistance3d(raw, field.b, feature) / band, 0.0, 1.0);
+	if (u >= 1.0) { return vec3f(0.0, 0.0, select(-1.0, 1.0, back)); }
 	let t = 1.0 - u;
-	let slope = select(-0.5 * thickness / c.c.x, -(0.5 * thickness / c.c.x) * t / sqrt(max(1e-8, 1.0 - t * t)), c.b.w > 1.5);
+	let bevel = band * c.a.z / 1024.0;
+	let slope = select(-face / bevel, -(face / bevel) * t / sqrt(max(1e-8, 1.0 - t * t)), c.b.w > 1.5);
 	return normalize(vec3f(-slope * field.x / fieldLength, -slope * field.y / fieldLength, select(-1.0, 1.0, back)));
 }
 // Periodic slab occlusion through one caster [z, z1], mirroring the Surface shadow march.
@@ -105,6 +124,10 @@ fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 	let bias = select(0.0, thickness * 0.02, isSelf);
 	let taps = select(1i, max(1i, min(i32(frame.lighting.x), ${WGPU3D_SHADOW_STEP_CAP}i)), span > 1.0);
 	let stepK = (hi - lo) / f32(taps);
+	let zA = P.z + lo * dz - c.a.w;
+	let zB = P.z + hi * dz - c.a.w;
+	let zMin = min(zA, zB);
+	let zMax = max(zA, zB);
 	var block = 0.0;
 	for (var si = 0i; si < taps; si++) {
 		let k = lo + stepK * (f32(si) + 0.5);
@@ -112,13 +135,17 @@ fn shadowSlabBlock(c: Caster, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 		let texels = sdfTap(c, q);
 		if (texels <= -0.5) { continue; }
 		let zRel = P.z + k * dz - c.a.w;
-		if (band > 0.0 && texels < band) {
-			let hFront = edgeHeight3d(c.b.w, max(texels, 0.0) / band, thickness);
+		if (band > 0.0 && texels < band + 2.0) {
+			let field = textureSampleLevel(normalField, sdfSampler, (q - c.a.xy) / c.a.z, i32(c.b.y), 0.0);
+			let feature = select(field.a, 64.0, field.a <= 0.0);
+			let effective = profileBand3d(band, feature);
+			let distance = profileDistance3d(texels, field.b, feature);
+			let hFront = edgeHeight3d(c.b.w, max(distance, 0.0) / effective, thickness);
 			let hBack = thickness - hFront;
-			if (isSelf) {
-				if (zRel <= hFront + bias || zRel >= hBack - bias) { continue; }
-			} else if (zRel < hFront || zRel > hBack) { continue; }
-		} else if (isSelf && (zRel <= bias || zRel >= thickness - bias)) {
+			if (taps == 1i) {
+				if (zMax <= hFront + bias || zMin >= hBack - bias) { continue; }
+			} else if (zRel <= hFront + bias || zRel >= hBack - bias) { continue; }
+		} else if (isSelf && ((taps == 1i && (zMax <= bias || zMin >= thickness - bias)) || (taps != 1i && (zRel <= bias || zRel >= thickness - bias)))) {
 			continue;
 		}
 		let hit = min(texels + 0.5, 1.0);
@@ -458,7 +485,10 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 	const meshGpu = (layer, quality) => {
 		const mesh = layerMesh3d(layer, quality);
 		let entry = buffers.get(layer);
-		if (entry?.mesh === mesh) return entry;
+		if (entry?.mesh === mesh) {
+			if (entry.version !== mesh.version) { device.queue.writeBuffer(entry.vertex, 0, mesh.vertices); entry.version = mesh.version; }
+			return entry;
+		}
 		if (entry) destroyBuffers(entry);
 		const vertex = device.createBuffer({ size: mesh.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
 		const index = device.createBuffer({ size: mesh.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
@@ -474,7 +504,7 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			wire = device.createBuffer({ size: lines.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
 			device.queue.writeBuffer(wire, 0, lines);
 		}
-		entry = { mesh, vertex, index, wire };
+		entry = { mesh, vertex, index, wire, version: mesh.version };
 		buffers.set(layer, entry);
 		return entry;
 	};

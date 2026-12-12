@@ -1,5 +1,7 @@
 # geometry.1 — SDF-driven solid layers with controllable edge profiles
 
+[Geometry.4](geometry.4-plan.md) supersedes the one-sided/full-depth profile below with matching 40% face bevels and a 20% central wall; the remaining solid ownership and material controls still apply.
+
 ## Goal
 
 Give each alpha layer an optional solid-material mode. Thin sheets retain their current look and rendering path. A solid layer has a front face, a back face, thickness into scene depth, and one of three contour treatments: **Flat** (sharp edge), **Chamfer** (`<`, straight bevel), or **Rounded** (elliptic quarter-round). Holes are contours too: bevel and wall normals face into the hole. The surface lighting should reveal front-lit bevels, cast/self-shadow, and keep the thin-sheet rim behavior intact when solids are disabled.

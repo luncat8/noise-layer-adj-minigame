@@ -3,13 +3,13 @@
 const LIGHT_PRESETS = [
 	{ id: 'scene', name: 'Light: scene values' },
 	{ id: 'off', name: 'Light: off · ambient', lighting: { mode: 'surface', ambient: 0.35, depthScale: 0.1 }, lights: [] },
-	{ id: 'warm', name: 'Light: warm spotlight', lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.25 }, lights: [
+	{ id: 'warm', name: 'Light: warm spotlight', lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.022 }, lights: [
 		{ x: 0.42, y: 0.4, z: 0, i: 0.65, color: [1, 0.75, 0.48], radius: 0.35 }
 	] },
-	{ id: 'cool', name: 'Light: cool wash', lighting: { mode: 'surface', ambient: 0.16, depthScale: 0.1, softness: 0.45 }, lights: [
+	{ id: 'cool', name: 'Light: cool wash', lighting: { mode: 'surface', ambient: 0.16, depthScale: 0.1, softness: 0.04 }, lights: [
 		{ x: 0.62, y: 0.35, z: 0, i: 0.55, color: [0.55, 0.75, 1], radius: 0.4 }
 	] },
-	{ id: 'duo', name: 'Light: colored duo', lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.1, softness: 0.35 }, lights: [
+	{ id: 'duo', name: 'Light: colored duo', lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.1, softness: 0.031 }, lights: [
 		{ x: 0.3, y: 0.4, z: 0, i: 0.5, color: [0.4, 0.75, 1], radius: 0.35 },
 		{ x: 0.72, y: 0.6, z: 1, i: 0.65, color: [1, 0.4, 0.5], radius: 0.35 }
 	] }

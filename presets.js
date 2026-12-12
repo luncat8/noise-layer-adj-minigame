@@ -1,6 +1,7 @@
 // owns: compact built-in scene recipes, seeded compositions and preset cursor defaults
 // edit for: preset names, layer/material recipes, cursor setup and preset picker wiring
 const HOLE_SIZE_STEP = { 1: 0, 4: 1 / 6, 8: 2 / 6, 16: 3 / 6, 32: 4 / 6, 64: 5 / 6, 128: 1 };
+const MAX_PRESET_THICKNESS = 0.2;
 
 const BUILTIN_PRESETS = [
 	{
@@ -88,7 +89,7 @@ const BUILTIN_PRESETS = [
 		description: 'Classic crossing fields under a warm surface spotlight.',
 		distribution: 'white', color: 'gray', holeSize: 32, depth: 0.1,
 		vectors: [[12, 5], [-8, 13], [10, -10], [-12, -6]],
-		lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.25 },
+		lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.022 },
 		lights: [{ x: 0.4, y: 0.4, z: 0, i: 0.6, color: [1, 0.72, 0.43], radius: 0.3 }]
 	},
 	{
@@ -96,21 +97,21 @@ const BUILTIN_PRESETS = [
 		description: 'Soft currents illuminated by cool moonlight.',
 		distribution: 'brown', color: 'gray', holeSize: 64, depth: 0.08,
 		vectors: [[3, 1], [-2, 4], [1, -3], [-4, -1]],
-		lighting: { mode: 'surface', ambient: 0.16, depthScale: 0.1, softness: 0.45 },
+		lighting: { mode: 'surface', ambient: 0.16, depthScale: 0.1, softness: 0.04 },
 		lights: [{ x: 0.63, y: 0.35, z: 0, i: 0.5, color: [0.55, 0.72, 1], radius: 0.4 }]
 	},
 	{
 		id: 'iris-lit', name: 'Iris · aurora', mode: 'playground', seed: 90817, palette: 'Iris', heading: 300,
 		description: 'Iris fog in overlapping cyan and rose surface light.',
 		depth: 0.04, stack: 'glow', overrides: { 1: { dist: 'ridged', slope: 2.8, smooth: 0.5, amount: 0.5, edge: 6 } },
-		lighting: { mode: 'surface', ambient: 0.18, depthScale: 0.1, softness: 0.3 },
+		lighting: { mode: 'surface', ambient: 0.18, depthScale: 0.1, softness: 0.027 },
 		lights: [{ x: 0.3, y: 0.4, z: 0, i: 0.45, color: [0.35, 0.8, 1], radius: 0.35 }, { x: 0.7, y: 0.6, z: 1, i: 0.55, color: [1, 0.35, 0.65], radius: 0.35 }]
 	},
 	{
 		id: 'copper-dusk', name: 'Copper dusk', mode: 'playground', seed: 14031, palette: 'Kiln', heading: 155,
 		description: 'Warm drifting embers with a low copper glow and cool fill.',
 		depth: 0, stack: 'glow', overrides: { 0: { amount: 0.42 }, 2: { slope: 3, smooth: 0.4 } },
-		lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.4 },
+		lighting: { mode: 'surface', ambient: 0.12, depthScale: 0.1, softness: 0.036 },
 		lights: [{ x: 0.35, y: 0.65, z: 0, i: 0.7, color: [1, 0.52, 0.22], radius: 0.38 }, { x: 0.75, y: 0.3, z: 0, i: 0.25, color: [0.4, 0.6, 1], radius: 0.4 }]
 	},
 	{
@@ -118,20 +119,20 @@ const BUILTIN_PRESETS = [
 		description: 'Wide drifting windows crossed by cool and warm lights at different depths.',
 		distribution: 'brown', color: 'gray', holeSize: 64, depth: 0.1,
 		vectors: [[8, 3], [-6, 4], [5, -7], [-3, -5]],
-		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.1, softness: 0.35 },
+		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.1, softness: 0.031 },
 		lights: [{ x: 0.3, y: 0.35, z: 0, i: 0.55, color: [0.35, 0.7, 1], radius: 0.35 }, { x: 0.72, y: 0.6, z: 2, i: 0.8, color: [1, 0.6, 0.3], radius: 0.3 }]
 	},
 	{
 		id: 'moss-lantern', name: 'Moss lantern', mode: 'playground', seed: 88512, palette: 'Lichen', heading: 75,
 		description: 'A lantern among slowly moving moss and ochre fields.',
 		depth: 0, stack: 'glow', overrides: { 0: { amount: 0.55 }, 3: { smooth: 0.5, edge: 12 } },
-		lighting: { mode: 'surface', ambient: 0.14, depthScale: 0.1, softness: 0.3 },
+		lighting: { mode: 'surface', ambient: 0.14, depthScale: 0.1, softness: 0.027 },
 		lights: [{ x: 0.52, y: 0.45, z: 0, i: 0.65, color: [1, 0.85, 0.48], radius: 0.4 }]
 	},
 	{
 		id: 'rim-amber-glass', name: 'Rim · amber glass', mode: 'playground', seed: 48151, stack: 'rim', pal: 1, bg: '#020306', depth: 0,
 		description: 'Warm background light through three torn-colour sheets; no ambient or cursor light.',
-		lighting: { mode: 'surface', ambient: 0, background: true, depthScale: 0.22, softness: 0.25, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0, background: true, depthScale: 0.22, softness: 0.022, quality: 'medium' },
 		cursor: { on: false },
 		layers: [
 			{ gen: { holes: 'veins', amount: 0.3, hsize: 0.74, hslope: 0.9, edge: 7, a: '#8a3c50', b: '#25101b' }, angle: 0.3, speed: 3, scale: 0.9, opacity: 0.95, material: { transmission: 0.72, rim: 1 } },
@@ -142,7 +143,7 @@ const BUILTIN_PRESETS = [
 	{
 		id: 'rim-cursor-veil', name: 'Rim · cursor veil', mode: 'playground', seed: 74117, stack: 'rim', pal: 4, bg: '#020306', depth: 0,
 		description: 'Move the pointer through dark veils lit only by the cursor light beneath them.',
-		lighting: { mode: 'surface', ambient: 0, depthScale: 0.22, softness: 0.18, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0, depthScale: 0.22, softness: 0.016, quality: 'medium' },
 		cursor: { on: true, z: 3, i: 1.1, radius: 0.22, color: [0.55, 0.82, 1] },
 		layers: [
 			{ gen: { holes: 'veins', amount: 0.34, hsize: 0.78, hslope: 1, edge: 8, a: '#74558e', b: '#161126' }, angle: 0.2, speed: 2, scale: 0.95, opacity: 0.96, material: { transmission: 0.78, rim: 1 } },
@@ -152,118 +153,118 @@ const BUILTIN_PRESETS = [
 	},
 	{
 		id: 'solid-rounded-ceramic', name: 'Solid · rounded ceramic', mode: 'playground', seed: 61907, stack: 'solid', pal: 3, bg: '#080c10', depth: 0,
-		description: 'Three thick rounded-bevel ceramic plates with glossy organic holes under warm and cool surface lights.',
-		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.14, softness: 0.25, quality: 'medium', indirect: 0.2 },
+		description: 'Three rounded-bevel ceramic plates with glossy organic holes under warm and cool surface lights.',
+		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.14, softness: 0.022, quality: 'medium', indirect: 0.2 },
 		lights: [
 			{ x: 0.32, y: 0.34, z: 0, i: 0.85, color: [1, 0.82, 0.62], radius: 0.32 },
 			{ x: 0.74, y: 0.66, z: 1.3, i: 0.75, color: [0.42, 0.82, 1], radius: 0.32 }
 		],
 		cursor: { on: false },
 		layers: [
-			{ gen: { holes: 'cells', amount: 0.56, hsize: 0.72, slope: 2.1, a: '#efe5d4', b: '#c9b89f' }, angle: 0.35, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.24, metallic: 0.08, thickness: 0.42, edge: 'rounded', edgeWidth: 12 } },
-			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1.1, slope: 1.9, a: '#d27c54', b: '#7b3c27' }, angle: 2.05, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.3, metallic: 0.12, thickness: 0.48, edge: 'rounded', edgeWidth: 11 } },
-			{ gen: { holes: 'dots', amount: 0.4, hsize: 0.72, slope: 2.2, a: '#4a8f96', b: '#183b44' }, angle: -0.95, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.36, metallic: 0.14, thickness: 0.54, edge: 'rounded', edgeWidth: 10 } }
+			{ gen: { holes: 'cells', amount: 0.56, hsize: 0.72, slope: 2.1, a: '#efe5d4', b: '#c9b89f' }, angle: 0.35, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.24, metallic: 0.08, thickness: 0.2, edge: 'rounded', edgeWidth: 12 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1.1, slope: 1.9, a: '#d27c54', b: '#7b3c27' }, angle: 2.05, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.3, metallic: 0.12, thickness: 0.2, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'dots', amount: 0.4, hsize: 0.72, slope: 2.2, a: '#4a8f96', b: '#183b44' }, angle: -0.95, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.36, metallic: 0.14, thickness: 0.2, edge: 'rounded', edgeWidth: 10 } }
 		]
 	},
 	{
 		id: 'solid-chamfer-slate', name: 'Solid · chamfered slate', mode: 'playground', seed: 53129, stack: 'solid', pal: 7, bg: '#06070a', depth: 0,
 		description: 'Crisp chamfered (<) cutouts in metallic slate, brass and deep indigo casting depth-aware shadows.',
-		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.12, softness: 0.2, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.12, softness: 0.018, quality: 'medium' },
 		lights: [
 			{ x: 0.28, y: 0.38, z: 0, i: 0.9, color: [1, 0.72, 0.42], radius: 0.3 },
 			{ x: 0.72, y: 0.58, z: 1.2, i: 0.7, color: [0.52, 0.76, 1], radius: 0.32 }
 		],
 		cursor: { on: false },
 		layers: [
-			{ gen: { holes: 'squares', amount: 0.55, hsize: 4 / 6, slope: 1.8, a: '#b5bec9', b: '#5c6673' }, angle: 0.18, speed: 6, scale: 0.95, opacity: 1, material: { roughness: 0.32, metallic: 0.35, thickness: 0.38, edge: 'chamfer', edgeWidth: 10 } },
-			{ gen: { holes: 'cells', amount: 0.5, hsize: 0.7, slope: 2, dist: 'ridged', a: '#d8b475', b: '#73572a' }, angle: 1.72, speed: 4, scale: 1.2, opacity: 1, material: { roughness: 0.28, metallic: 0.55, thickness: 0.46, edge: 'chamfer', edgeWidth: 9 } },
-			{ gen: { holes: 'squares', amount: 0.42, hsize: 5 / 6, slope: 1.6, a: '#5d6b8a', b: '#232a3d' }, angle: -1.1, speed: 3, scale: 1.45, opacity: 1, material: { roughness: 0.38, metallic: 0.25, thickness: 0.55, edge: 'chamfer', edgeWidth: 8 } }
+			{ gen: { holes: 'squares', amount: 0.55, hsize: 4 / 6, slope: 1.8, a: '#b5bec9', b: '#5c6673' }, angle: 0.18, speed: 6, scale: 0.95, opacity: 1, material: { roughness: 0.32, metallic: 0.35, thickness: 0.2, edge: 'chamfer', edgeWidth: 10 } },
+			{ gen: { holes: 'cells', amount: 0.5, hsize: 0.7, slope: 2, dist: 'ridged', a: '#d8b475', b: '#73572a' }, angle: 1.72, speed: 4, scale: 1.2, opacity: 1, material: { roughness: 0.28, metallic: 0.55, thickness: 0.2, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'squares', amount: 0.42, hsize: 5 / 6, slope: 1.6, a: '#5d6b8a', b: '#232a3d' }, angle: -1.1, speed: 3, scale: 1.45, opacity: 1, material: { roughness: 0.38, metallic: 0.25, thickness: 0.2, edge: 'chamfer', edgeWidth: 8 } }
 		]
 	},
 	{
 		id: 'solid-cursor-relief', name: 'Solid · gilded cursor', mode: 'playground', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0,
 		description: 'Move the pointer over metallic rounded and chamfered reliefs; scroll wheel sinks the light between slabs.',
-		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.18, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.016, quality: 'medium' },
 		cursor: { on: true, z: 0.15, i: 1.15, radius: 0.26, color: [1, 0.88, 0.66] },
 		layers: [
-			{ gen: { holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.42, edge: 'rounded', edgeWidth: 11 } },
-			{ gen: { holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.48, edge: 'chamfer', edgeWidth: 9 } },
-			{ gen: { holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.55, edge: 'rounded', edgeWidth: 10 } }
+			{ gen: { holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.2, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.2, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.2, edge: 'rounded', edgeWidth: 10 } }
 		]
 	},
 	{
 		id: 'solid-flat-slabs', name: 'Solid · flat slabs', mode: 'playground', seed: 39443, stack: 'solid', pal: 6, bg: '#090706', depth: 0,
-		description: 'Thick sharp-edged slabs (shadow-only vertical walls top-down) blocking front and mid-stack lights.',
-		lighting: { mode: 'surface', ambient: 0.09, depthScale: 0.18, softness: 0.2, quality: 'medium' },
+		description: 'Sharp-edged slabs (shadow-only vertical walls top-down) blocking front and mid-stack lights.',
+		lighting: { mode: 'surface', ambient: 0.09, depthScale: 0.18, softness: 0.018, quality: 'medium' },
 		lights: [
 			{ x: 0.34, y: 0.32, z: 0, i: 0.72, color: [1, 0.84, 0.66], radius: 0.32 },
 			{ x: 0.68, y: 0.62, z: 1.35, i: 0.95, color: [1, 0.54, 0.28], radius: 0.28 }
 		],
 		cursor: { on: false },
 		layers: [
-			{ gen: { holes: 'squares', amount: 0.56, hsize: 5 / 6, slope: 1.9, a: '#e2cba5', b: '#8f724d' }, angle: 0.12, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.55, metallic: 0.05, thickness: 0.6, edge: 'flat', edgeWidth: 8 } },
-			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1, slope: 1.7, a: '#ad7a52', b: '#543522' }, angle: 2.2, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.6, metallic: 0.05, thickness: 0.65, edge: 'flat', edgeWidth: 8 } },
-			{ gen: { holes: 'dots', amount: 0.36, hsize: 0.7, slope: 2, a: '#6b5344', b: '#2b1e16' }, angle: -0.9, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.68, metallic: 0, thickness: 0.7, edge: 'flat', edgeWidth: 8 } }
+			{ gen: { holes: 'squares', amount: 0.56, hsize: 5 / 6, slope: 1.9, a: '#e2cba5', b: '#8f724d' }, angle: 0.12, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.55, metallic: 0.05, thickness: 0.2, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1, slope: 1.7, a: '#ad7a52', b: '#543522' }, angle: 2.2, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.6, metallic: 0.05, thickness: 0.2, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'dots', amount: 0.36, hsize: 0.7, slope: 2, a: '#6b5344', b: '#2b1e16' }, angle: -0.9, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.68, metallic: 0, thickness: 0.2, edge: 'flat', edgeWidth: 8 } }
 		]
 	},
 	{
 		id: '3d-ceramic-lattice', name: '3D · ceramic lattice', mode: 'scene3d', seed: 61907, stack: 'solid', pal: 3, bg: '#080c10', depth: 0,
 		description: 'Glossy rounded ceramic plates in perspective with a warm front key and cool mid-stack light.',
 		camera: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.21], fov: 45, meshQuality: 'medium', fog: 0.35 },
-		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.14, softness: 0.25, quality: 'medium', indirect: 0.2 },
+		lighting: { mode: 'surface', ambient: 0.1, depthScale: 0.14, softness: 0.022, quality: 'medium', indirect: 0.2 },
 		lights: [
 			{ x: 0.32, y: 0.34, z: 0, i: 0.85, color: [1, 0.82, 0.62], radius: 0.32 },
 			{ x: 0.74, y: 0.66, z: 1.3, i: 0.75, color: [0.42, 0.82, 1], radius: 0.32 }
 		],
 		cursor: { on: false },
 		layers: [
-			{ gen: { holes: 'cells', amount: 0.56, hsize: 0.72, slope: 2.1, a: '#efe5d4', b: '#c9b89f' }, angle: 0.35, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.24, metallic: 0.08, thickness: 0.42, edge: 'rounded', edgeWidth: 12 } },
-			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1.1, slope: 1.9, a: '#d27c54', b: '#7b3c27' }, angle: 2.05, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.3, metallic: 0.12, thickness: 0.48, edge: 'rounded', edgeWidth: 11 } },
-			{ gen: { holes: 'dots', amount: 0.4, hsize: 0.72, slope: 2.2, a: '#4a8f96', b: '#183b44' }, angle: -0.95, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.36, metallic: 0.14, thickness: 0.54, edge: 'rounded', edgeWidth: 10 } }
+			{ gen: { holes: 'cells', amount: 0.56, hsize: 0.72, slope: 2.1, a: '#efe5d4', b: '#c9b89f' }, angle: 0.35, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.24, metallic: 0.08, thickness: 0.2, edge: 'rounded', edgeWidth: 12 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1.1, slope: 1.9, a: '#d27c54', b: '#7b3c27' }, angle: 2.05, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.3, metallic: 0.12, thickness: 0.2, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'dots', amount: 0.4, hsize: 0.72, slope: 2.2, a: '#4a8f96', b: '#183b44' }, angle: -0.95, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.36, metallic: 0.14, thickness: 0.2, edge: 'rounded', edgeWidth: 10 } }
 		]
 	},
 	{
 		id: '3d-chamfer-vault', name: '3D · chamfer vault', mode: 'scene3d', seed: 53129, stack: 'solid', pal: 7, bg: '#06070a', depth: 0,
 		description: 'Sharp chamfered slate and brass windows viewed diagonally into deep light shafts.',
 		camera: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.18], fov: 45, meshQuality: 'medium', fog: 0.35 },
-		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.12, softness: 0.2, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.12, softness: 0.018, quality: 'medium' },
 		lights: [
 			{ x: 0.28, y: 0.38, z: 0, i: 0.9, color: [1, 0.72, 0.42], radius: 0.3 },
 			{ x: 0.72, y: 0.58, z: 1.2, i: 0.7, color: [0.52, 0.76, 1], radius: 0.32 }
 		],
 		cursor: { on: false },
 		layers: [
-			{ gen: { holes: 'squares', amount: 0.55, hsize: 4 / 6, slope: 1.8, a: '#b5bec9', b: '#5c6673' }, angle: 0.18, speed: 6, scale: 0.95, opacity: 1, material: { roughness: 0.32, metallic: 0.35, thickness: 0.38, edge: 'chamfer', edgeWidth: 10 } },
-			{ gen: { holes: 'cells', amount: 0.5, hsize: 0.7, slope: 2, dist: 'ridged', a: '#d8b475', b: '#73572a' }, angle: 1.72, speed: 4, scale: 1.2, opacity: 1, material: { roughness: 0.28, metallic: 0.55, thickness: 0.46, edge: 'chamfer', edgeWidth: 9 } },
-			{ gen: { holes: 'squares', amount: 0.42, hsize: 5 / 6, slope: 1.6, a: '#5d6b8a', b: '#232a3d' }, angle: -1.1, speed: 3, scale: 1.45, opacity: 1, material: { roughness: 0.38, metallic: 0.25, thickness: 0.55, edge: 'chamfer', edgeWidth: 8 } }
+			{ gen: { holes: 'squares', amount: 0.55, hsize: 4 / 6, slope: 1.8, a: '#b5bec9', b: '#5c6673' }, angle: 0.18, speed: 6, scale: 0.95, opacity: 1, material: { roughness: 0.32, metallic: 0.35, thickness: 0.2, edge: 'chamfer', edgeWidth: 10 } },
+			{ gen: { holes: 'cells', amount: 0.5, hsize: 0.7, slope: 2, dist: 'ridged', a: '#d8b475', b: '#73572a' }, angle: 1.72, speed: 4, scale: 1.2, opacity: 1, material: { roughness: 0.28, metallic: 0.55, thickness: 0.2, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'squares', amount: 0.42, hsize: 5 / 6, slope: 1.6, a: '#5d6b8a', b: '#232a3d' }, angle: -1.1, speed: 3, scale: 1.45, opacity: 1, material: { roughness: 0.38, metallic: 0.25, thickness: 0.2, edge: 'chamfer', edgeWidth: 8 } }
 		]
 	},
 	{
 		id: '3d-flat-canyon', name: '3D · flat canyon', mode: 'scene3d', seed: 39443, stack: 'solid', pal: 6, bg: '#090706', depth: 0,
-		description: 'Thick flat slabs with true vertical extruded walls, seen from a low oblique angle.',
+		description: 'Flat slabs with true vertical extruded walls, seen from a low oblique angle.',
 		camera: { yaw: 1.05, pitch: 0.92, distance: 1.65, target: [0, 0, 0.27], fov: 45, meshQuality: 'medium', fog: 0.35 },
-		lighting: { mode: 'surface', ambient: 0.09, depthScale: 0.18, softness: 0.2, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0.09, depthScale: 0.18, softness: 0.018, quality: 'medium' },
 		lights: [
 			{ x: 0.34, y: 0.32, z: 0, i: 0.72, color: [1, 0.84, 0.66], radius: 0.32 },
 			{ x: 0.68, y: 0.62, z: 1.35, i: 0.95, color: [1, 0.54, 0.28], radius: 0.28 }
 		],
 		cursor: { on: false },
 		layers: [
-			{ gen: { holes: 'squares', amount: 0.56, hsize: 5 / 6, slope: 1.9, a: '#e2cba5', b: '#8f724d' }, angle: 0.12, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.55, metallic: 0.05, thickness: 0.6, edge: 'flat', edgeWidth: 8 } },
-			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1, slope: 1.7, a: '#ad7a52', b: '#543522' }, angle: 2.2, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.6, metallic: 0.05, thickness: 0.65, edge: 'flat', edgeWidth: 8 } },
-			{ gen: { holes: 'dots', amount: 0.36, hsize: 0.7, slope: 2, a: '#6b5344', b: '#2b1e16' }, angle: -0.9, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.68, metallic: 0, thickness: 0.7, edge: 'flat', edgeWidth: 8 } }
+			{ gen: { holes: 'squares', amount: 0.56, hsize: 5 / 6, slope: 1.9, a: '#e2cba5', b: '#8f724d' }, angle: 0.12, speed: 5, scale: 1, opacity: 1, material: { roughness: 0.55, metallic: 0.05, thickness: 0.2, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'blobs', amount: 0.48, hsize: 0.78, hslope: 1, slope: 1.7, a: '#ad7a52', b: '#543522' }, angle: 2.2, speed: 4, scale: 1.25, opacity: 1, material: { roughness: 0.6, metallic: 0.05, thickness: 0.2, edge: 'flat', edgeWidth: 8 } },
+			{ gen: { holes: 'dots', amount: 0.36, hsize: 0.7, slope: 2, a: '#6b5344', b: '#2b1e16' }, angle: -0.9, speed: 3, scale: 1.5, opacity: 1, material: { roughness: 0.68, metallic: 0, thickness: 0.2, edge: 'flat', edgeWidth: 8 } }
 		]
 	},
 	{
 		id: '3d-gilded-orbit', name: '3D · gilded orbit', mode: 'scene3d', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0,
 		description: 'Metallic gold and copper cutouts with a cursor light gliding between the layers.',
 		camera: { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, 0.21], fov: 45, meshQuality: 'medium', fog: 0.35 },
-		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.18, quality: 'medium' },
+		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.016, quality: 'medium' },
 		cursor: { on: true, z: 0.15, i: 1.15, radius: 0.26, color: [1, 0.88, 0.66] },
 		layers: [
-			{ gen: { holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.42, edge: 'rounded', edgeWidth: 11 } },
-			{ gen: { holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.48, edge: 'chamfer', edgeWidth: 9 } },
-			{ gen: { holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.55, edge: 'rounded', edgeWidth: 10 } }
+			{ gen: { holes: 'veins', amount: 0.5, hsize: 0.76, hslope: 1, slope: 2, a: '#ebd196', b: '#8a6830' }, angle: 0.25, speed: 3, scale: 1, opacity: 1, material: { roughness: 0.22, metallic: 0.78, thickness: 0.2, edge: 'rounded', edgeWidth: 11 } },
+			{ gen: { holes: 'blobs', amount: 0.46, hsize: 0.8, hslope: 0.9, slope: 1.8, a: '#cf8056', b: '#5c2c1a' }, angle: 1.85, speed: 4, scale: 1.28, opacity: 1, material: { roughness: 0.28, metallic: 0.65, thickness: 0.2, edge: 'chamfer', edgeWidth: 9 } },
+			{ gen: { holes: 'bands', amount: 0.4, hsize: 0.82, hslope: 0.8, slope: 2.1, a: '#5aa69a', b: '#183d39' }, angle: -0.75, speed: 3, scale: 1.55, opacity: 1, material: { roughness: 0.34, metallic: 0.55, thickness: 0.2, edge: 'rounded', edgeWidth: 10 } }
 		]
 	},
 	{
@@ -365,6 +366,7 @@ function buildMaterialWorld(recipe) {
 		};
 		const layer = presetLayer(i, gen, spec.angle, spec.speed, spec.scale, spec.opacity, 'normal', rand() * SPAN, rand() * SPAN, spec.angle + 2);
 		layer.material = { ...defaultMaterial(), ...spec.material };
+		if (layer.material.thickness > MAX_PRESET_THICKNESS) layer.material.thickness = MAX_PRESET_THICKNESS;
 		return layer;
 	});
 	// `sceneName` pins the HUD title to the scene a variant was tuned from, so the

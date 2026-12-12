@@ -48,6 +48,8 @@ function wireAndStart(renderer, fallback) {
 
 	const canv = $("canv");
 	const drag = { down: false, button: 0, x: 0, y: 0, travel: 0, pointers: new Map() };
+	const pointer = { x: NaN, y: NaN };
+	const resetPointer = () => { pointer.x = pointer.y = NaN; };
 	const norm = (e) => {
 		const r = canv.getBoundingClientRect();
 		if (!r.width || !r.height) return null;
@@ -64,6 +66,16 @@ function wireAndStart(renderer, fallback) {
 	canv.addEventListener("pointermove", (e) => {
 		const p = norm(e);
 		if (!p) return;
+		const dx = Number.isFinite(pointer.x) ? e.clientX - pointer.x : 0;
+		const dy = Number.isFinite(pointer.y) ? e.clientY - pointer.y : 0;
+		pointer.x = e.clientX; pointer.y = e.clientY;
+		if (app.mode === "playground" || app.mode === "scene3d") {
+			const gesture = !drag.down && (e.shiftKey || e.ctrlKey) ? cursorLightGesture(dx, dy, e.shiftKey, e.ctrlKey, app.world.layers.length) : '';
+			if (gesture) {
+				if (gesture === 'depth') cursorLight.x = p[0];
+				return;
+			}
+		}
 		if (app.mode === "scene3d") {
 			app.cameraPointer(p[0], p[1]);
 			if (!drag.down || !drag.pointers.has(e.pointerId)) return;
@@ -101,6 +113,8 @@ function wireAndStart(renderer, fallback) {
 	};
 	canv.addEventListener("pointerup", endDrag);
 	canv.addEventListener("pointercancel", endDrag);
+	canv.addEventListener("pointerleave", resetPointer);
+	window.addEventListener("blur", () => { resetPointer(); rememberKeptLightSettings(app.world); });
 	canv.addEventListener("contextmenu", (e) => { if (app.mode === "scene3d" && drag.down) e.preventDefault(); });
 	canv.addEventListener("click", (e) => {
 		if (app.mode !== "playground") return;
@@ -120,6 +134,9 @@ function wireAndStart(renderer, fallback) {
 		app.lightWheel(e.deltaY / unit, e.shiftKey);
 	}, { passive: false });
 
+	window.addEventListener("keyup", (e) => {
+		if (e.key === 'Shift' || e.key === 'Control') rememberKeptLightSettings(app.world);
+	});
 	window.addEventListener("keydown", (e) => {
 		const t = e.target;
 		if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;

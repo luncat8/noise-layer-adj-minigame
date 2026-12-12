@@ -74,7 +74,7 @@ function initLightDock(host) {
 	const body = elt("div", "quick-light-body");
 	const cursor = makeCheck({
 		label: "Cursor light",
-		title: "Toggle the light that follows the pointer. Wheel changes depth; Shift+wheel changes intensity.",
+		title: "Toggle the cursor light. Shift+move Y: depth; Ctrl+move X/Y: size/brightness. Wheel: depth; Shift+wheel: intensity.",
 		checked: cursorLight.on,
 		onChange: (value) => {
 			cursorLight.on = value;
@@ -133,14 +133,14 @@ function initLightDock(host) {
 		min: 0,
 		max: MAX_THICKNESS,
 		step: 0.01,
-		value: 0,
+		value: DEFAULT_SOLID_THICKNESS,
 		onInput: (value) => { setVisibleLayerMaterials("thickness", value); afterSolid(); },
 	});
-	thickness.el.title = "Solid depth for all visible layers (0 = thin sheet). Hidden layers and saved rim values stay untouched.";
+	thickness.el.title = "Solid depth for all visible layers (0 = thin sheet; Solid defaults to 0.06). Hidden layers and saved rim values stay untouched.";
 	body.append(elt("div", "gap"), thickness.el);
 
 	const edgeRow = elt("label", "row");
-	edgeRow.title = "Edge profile for all visible layers. Unselected when visible layers mix profiles.";
+	edgeRow.title = "Edge profile for all visible layers. < is straight; Rounded is smooth. Both faces bevel and keep a central wall; tiny features shrink the bevel to fit. Unselected when profiles mix.";
 	edgeRow.append(elt("span", "row-label", "Edge · vis"));
 	const edge = makeSeg({
 		options: [

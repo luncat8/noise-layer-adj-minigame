@@ -62,18 +62,18 @@ ${gather ? '@group(0) @binding(3) var directBounce: texture_2d_array<f32>;\n@gro
 `;
 }
 
-async function createWgpuBouncePass({ device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw, layerArrayView, sampler, sdfArrayView, sdfSampler }) {
+async function createWgpuBouncePass({ device, makeGroup, makeBuffer, surfaceBuffer, uniformStride, draw, layerArrayView, sampler, sdfArrayView, sdfSampler, normalArrayView }) {
 	const arrayTexture = { visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } };
 	const samplerBinding = { visibility: GPUShaderStage.FRAGMENT, sampler: {} };
 	const uniform = { visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } };
 	const target = { visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 } };
 	const directLayout = device.createBindGroupLayout({ entries: [
 		{ binding: 0, ...arrayTexture }, { binding: 1, ...samplerBinding }, { binding: 2, ...uniform }, { binding: 3, ...target },
-		{ binding: 4, ...arrayTexture }, { binding: 5, ...samplerBinding },
+		{ binding: 4, ...arrayTexture }, { binding: 5, ...samplerBinding }, { binding: 7, ...arrayTexture },
 	] });
 	const gatherLayout = device.createBindGroupLayout({ entries: [
 		{ binding: 0, ...arrayTexture }, { binding: 1, ...samplerBinding }, { binding: 2, ...uniform }, { binding: 3, ...arrayTexture },
-		{ binding: 4, ...arrayTexture }, { binding: 5, ...samplerBinding }, { binding: 6, ...target },
+		{ binding: 4, ...arrayTexture }, { binding: 5, ...samplerBinding }, { binding: 7, ...arrayTexture }, { binding: 6, ...target },
 	] });
 	const makePipeline = async (kind) => {
 		const shader = device.createShaderModule({ code: wgpuSurfaceBounceShader(kind) });
@@ -97,12 +97,12 @@ async function createWgpuBouncePass({ device, makeGroup, makeBuffer, surfaceBuff
 			directGroup = makeGroup(directPipeline, [
 				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
 				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: { buffer: targetBuffer, size: 16 } },
-				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler },
+				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler }, { binding: 7, resource: normalArrayView },
 			]);
 			gatherGroup = makeGroup(gatherPipeline, [
 				{ binding: 0, resource: layerArrayView }, { binding: 1, resource: sampler },
 				{ binding: 2, resource: { buffer: surfaceBuffer } }, { binding: 3, resource: directArrayView },
-				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler }, { binding: 6, resource: { buffer: targetBuffer, size: 16 } },
+				{ binding: 4, resource: sdfArrayView }, { binding: 5, resource: sdfSampler }, { binding: 7, resource: normalArrayView }, { binding: 6, resource: { buffer: targetBuffer, size: 16 } },
 			]);
 		},
 		render(encoder, count) {

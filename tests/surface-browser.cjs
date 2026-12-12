@@ -164,10 +164,11 @@ const { launch } = require('./chromium-launch.cjs');
 			// Soft-shadow diffusion: CPU reference and GPU shade the same disk samples.
 			scene.lighting.background = false; scene.lighting.deep = false;
 			back.pix = solid(200, 120, 60); back.dirty = true;
+			front.pix = tile((u, v, p, o) => { p[o] = 230; p[o + 1] = 230; p[o + 2] = 230; p[o + 3] = u >= 81 / size ? 255 : 0; }); front.dirty = true;
 			scene.lighting.softness = 0;
-			scene.lights = [{ x: 0.625, y: 0.5, z: 0, i: 1, color: [1, 1, 1], radius: 0.3 }];
+			scene.lights = [{ x: 100 / size, y: 0.5, z: 0, i: 1, color: [1, 1, 1], radius: 0.8 }];
 			const hardPenumbra = await check('hard shadow at the penumbra point', 44, 64);
-			scene.lighting.softness = 1;
+			scene.lighting.softness = 0.04;
 			for (const [q, key] of [['low', 'softLow'], ['medium', 'softMedium'], ['high', 'softHigh']]) {
 				scene.lighting.quality = q;
 				out[key] = await check('soft penumbra ' + q, 44, 64);
@@ -241,7 +242,7 @@ const { launch } = require('./chromium-launch.cjs');
 			out.solidSlabFar = await check('solid slab side light shadowed', 117, 64);
 			if (!(out.solidSlabOpen[0] > 0.05 && out.solidSlabFar[0] === 0)) throw Error('slab side shadow mismatch');
 			// Mixed thin + solid stack: thin front stripe still shadows solid back layer.
-			front.pix = stripe(230, 230, 230); front.sdf = null; front.dirty = true;
+			front.pix = stripe(230, 230, 230); front.sdf = null; front.normalField = null; front.dirty = true;
 			front.material = defaultMaterial();
 			backFull.material = { ...defaultMaterial(), thickness: 0.4, edge: 'chamfer', edgeWidth: 6 };
 			scene.layers = [front, backFull];
@@ -258,7 +259,7 @@ const { launch } = require('./chromium-launch.cjs');
 			out.solidHoleSelfShadow = await check('solid hole self-shadowed by opposite lip', 85, 64);
 			if (!(out.solidHoleSteep[0] > 0.02 && out.solidHoleSelfShadow[0] === 0)) throw Error('hole self-shadow mismatch');
 			// Dynamic SDF rebuild after alpha edit updates the GPU SDF slot on the next frame.
-			solidDisk.pix = disk(20); solidDisk.sdf = null; solidDisk.dirty = true;
+			solidDisk.pix = disk(20); solidDisk.sdf = null; solidDisk.normalField = null; solidDisk.dirty = true;
 			scene.layers = [solidDisk];
 			scene.lights = [{ x: -0.3, y: 0.5, z: 0, i: 4, color: [1, 1, 1], radius: 0.02 }];
 			out.solidRebuiltOld = await check('rebuilt SDF clears old bevel to background', 30, 64);
@@ -274,7 +275,7 @@ const { launch } = require('./chromium-launch.cjs');
 			out.solidToggled = await check('thin-to-solid lazy upload bevel', 30, 64, 0.02);
 			if (!(out.solidToggled[0] > 0.05)) throw Error(`thin-to-solid bevel dark: ${out.solidToggled}`);
 			// Solid diffuse feeds one-bounce gather consistently with CPU.
-			solidDisk.pix = disk(38); solidDisk.sdf = null; solidDisk.dirty = true;
+			solidDisk.pix = disk(38); solidDisk.sdf = null; solidDisk.normalField = null; solidDisk.dirty = true;
 			solidDisk.material = { ...defaultMaterial(), thickness: 0.4, edge: 'chamfer', edgeWidth: 8, roughness: 1 };
 			backFull.material = { ...defaultMaterial(), roughness: 1 };
 			scene.layers = [solidDisk, backFull];

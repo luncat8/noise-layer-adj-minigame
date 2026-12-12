@@ -6,6 +6,7 @@ const LIGHTING_MODES = ['emission', 'surface'];
 const LIGHTING_QUALITIES = ['low', 'medium', 'high'];
 const DEFAULT_LIGHT_COLOR = [1, 0.9, 0.7];
 const DEFAULT_LIGHT_RADIUS = 0.3;
+const LEGACY_MIN_PRESET_SOFTNESS = 0.18;
 // Session tool: z lives in stack units (0 = above all, n = under all) and is clamped on use.
 const cursorLight = { on: false, x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 0.9, 0.7], radius: 0.3 };
 const lightOff = { stage: 0, snap: null };
@@ -104,9 +105,29 @@ function gatherLights(world, out) {
 	return n;
 }
 
-function adjustCursorLight(dz, di, maxZ) {
+function adjustCursorLight(dz, di, maxZ, dr = 0) {
 	cursorLight.z = Math.max(0, Math.min(maxZ, cursorLight.z + dz));
 	cursorLight.i = Math.max(0.1, Math.min(3, cursorLight.i + di));
+	cursorLight.radius = Math.max(0.02, Math.min(2, (cursorLight.radius ?? DEFAULT_LIGHT_RADIUS) + dr));
+}
+
+function cursorLightGesture(dx, dy, shift, ctrl, maxZ) {
+	if (ctrl) {
+		adjustCursorLight(0, -dy * 0.00725, maxZ, dx * 0.00495);
+		return 'size-brightness';
+	}
+	if (shift) {
+		adjustCursorLight(dy * maxZ / 400, 0, maxZ);
+		return 'depth';
+	}
+	return '';
+}
+
+function normalizeLightingSoftness(value) {
+	if (!Number.isFinite(value)) return DEFAULT_LIGHT_SOFTNESS;
+	if (value <= MAX_LIGHT_SOFTNESS) return value;
+	if (value < LEGACY_MIN_PRESET_SOFTNESS) return MAX_LIGHT_SOFTNESS;
+	return Math.min(MAX_LIGHT_SOFTNESS, Math.round(value / LEGACY_MAX_LIGHT_SOFTNESS * MAX_LIGHT_SOFTNESS * 1000) / 1000);
 }
 
 // Stage 1 removes ambient, stage 2 removes every source, stage 3 restores the snapshot.
@@ -195,7 +216,7 @@ function prepareLighting(data) {
 		mode: choice(data.mode, LIGHTING_MODES, base.mode),
 		ambient: num(data.ambient, 0, 1, base.ambient),
 		depthScale: num(data.depthScale, 0.05, 4, base.depthScale),
-		softness: num(data.softness, 0, 1, base.softness),
+		softness: normalizeLightingSoftness(num(data.softness, 0, 1, base.softness)),
 		quality: choice(data.quality, LIGHTING_QUALITIES, base.quality),
 		indirect: num(data.indirect, 0, 1, base.indirect),
 		rimWidth: num(data.rimWidth, 0, MAX_RIM_WIDTH, base.rimWidth)
@@ -236,5 +257,5 @@ if (typeof module !== 'undefined') module.exports = {
 	MAX_LIGHTS, MAX_RIM_WIDTH, LIGHTING_MODES, LIGHTING_QUALITIES, DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_RADIUS,
 	cursorLight, pickCarrier, transmissionProduct, backgroundSource, carrierSource,
 	lightAnchorFor, prepareLighting, prepareLights, captureLights, lightStopZ, lightRangeOptions, spawnLight, gatherLights,
-	adjustCursorLight, cycleSceneLight, resetLightOff, lightShadowVec, lightPunchFactor
+	adjustCursorLight, cursorLightGesture, normalizeLightingSoftness, cycleSceneLight, resetLightOff, lightShadowVec, lightPunchFactor
 };

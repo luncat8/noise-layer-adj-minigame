@@ -5,11 +5,12 @@ const MESH_QUALITY_RES = Object.freeze({ low: 128, medium: 256, high: 512 });
 const MAX_LAYER_TRIS = 250000;
 const MESH_VERTEX_FLOATS = 8;
 const MESH_SHELL_HALF = 0.5;
+const MESH_TOPOLOGY_WIDTH = 24;
 const meshBudgetExceeded = Symbol('mesh triangle budget');
 
 function meshGeometryApi() {
 	return typeof surfaceSignedDistance === 'function'
-		? { surfaceSignedDistance, surfaceSdfSample, SURFACE_SDF_LIMIT }
+		? { surfaceSignedDistance, surfaceSdfSample, surfaceNormalField, surfaceNormalSample, surfaceGeometryProfile, surfaceProfileDistance, surfaceProfileBand, SURFACE_SDF_LIMIT, SURFACE_FEATURE_NONE, SURFACE_BEVEL_FACE }
 		: require('./surface-geometry.js');
 }
 
@@ -31,8 +32,17 @@ function meshLayerSdf(layer, sourceSize) {
 // Sample that distance on the mesh lattice in tile units. Vertices live at cell centres (world position and uv both
 // gain originOffset), so the lattice must be sampled there too or the contour drifts half a cell off the texture.
 function meshField(sourceSize, n, sdf) {
-	const { surfaceSdfSample } = meshGeometryApi();
 	const field = new Float32Array(n * n), step = sourceSize / n;
+	if (Number.isInteger(step)) {
+		const offset = Math.floor((step - 1) / 2), even = step % 2 === 0;
+		for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+			const sx = x * step + offset, sy = y * step + offset, nx = (sx + 1) % sourceSize, ny = (sy + 1) % sourceSize;
+			const a = sdf[sy * sourceSize + sx];
+			field[y * n + x] = (even ? (a + sdf[sy * sourceSize + nx] + sdf[ny * sourceSize + sx] + sdf[ny * sourceSize + nx]) * 0.25 : a) / sourceSize;
+		}
+		return field;
+	}
+	const { surfaceSdfSample } = meshGeometryApi();
 	for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
 		field[y * n + x] = surfaceSdfSample(sdf, sourceSize, (x + 0.5) * step, (y + 0.5) * step) / sourceSize;
 	}
@@ -50,9 +60,12 @@ function meshNormalSample(normals, size, u, v, out) {
 	const fx = u * size - 0.5, fy = v * size - 0.5;
 	const ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
 	const x0 = ((ix % size) + size) % size, x1 = (x0 + 1) % size, y0 = ((iy % size) + size) % size, y1 = (y0 + 1) % size;
-	const a = (y0 * size + x0) * 3, b = (y0 * size + x1) * 3, c = (y1 * size + x0) * 3, d = (y1 * size + x1) * 3;
+	const stride = normals.length === size * size * 4 ? 4 : 3;
+	const a = (y0 * size + x0) * stride, b = (y0 * size + x1) * stride, c = (y1 * size + x0) * stride, d = (y1 * size + x1) * stride;
 	out.x = (normals[a] + (normals[b] - normals[a]) * tx) * (1 - ty) + (normals[c] + (normals[d] - normals[c]) * tx) * ty;
 	out.y = (normals[a + 1] + (normals[b + 1] - normals[a + 1]) * tx) * (1 - ty) + (normals[c + 1] + (normals[d + 1] - normals[c + 1]) * tx) * ty;
+	out.distance = (normals[a + 2] + (normals[b + 2] - normals[a + 2]) * tx) * (1 - ty) + (normals[c + 2] + (normals[d + 2] - normals[c + 2]) * tx) * ty;
+	out.feature = stride === 4 ? (normals[a + 3] + (normals[b + 3] - normals[a + 3]) * tx) * (1 - ty) + (normals[c + 3] + (normals[d + 3] - normals[c + 3]) * tx) * ty : 64;
 	const length = Math.hypot(out.x, out.y);
 	if (!(length > 1e-8)) { out.x = 0; out.y = 0; return false; }
 	out.x /= length; out.y /= length;
@@ -69,16 +82,20 @@ function meshSmoothField(field, n, radius, passes) {
 	for (let pass = 0; pass < passes; pass++) {
 		for (let y = 0; y < n; y++) {
 			const row = y * n;
+			let sum = 0;
+			for (let d = -radius; d <= radius; d++) sum += source[row + (d + n) % n];
 			for (let x = 0; x < n; x++) {
-				let sum = 0;
-				for (let d = -radius; d <= radius; d++) sum += source[row + (x + d + n) % n];
 				horizontal[row + x] = sum / width;
+				sum += source[row + (x + radius + 1) % n] - source[row + (x - radius + n) % n];
 			}
 		}
-		for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+		for (let x = 0; x < n; x++) {
 			let sum = 0;
-			for (let d = -radius; d <= radius; d++) sum += horizontal[((y + d + n) % n) * n + x];
-			vertical[y * n + x] = sum / width;
+			for (let d = -radius; d <= radius; d++) sum += horizontal[((d + n) % n) * n + x];
+			for (let y = 0; y < n; y++) {
+				vertical[y * n + x] = sum / width;
+				sum += horizontal[((y + radius + 1) % n) * n + x] - horizontal[((y - radius + n) % n) * n + x];
+			}
 		}
 		source = vertical;
 	}
@@ -141,11 +158,13 @@ function meshCellPolygons(field, n, x, y) {
 }
 
 function meshInteriorBlocks(field, n, band) {
-	const interior = new Uint8Array(n * n), used = new Uint8Array(n * n), blocks = [];
+	const interior = new Uint8Array(n * n), safe = new Uint8Array(n * n), used = new Uint8Array(n * n), blocks = [];
 	const corners = new Uint8Array((n + 1) * (n + 1));
 	for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
 		const a = field[y * n + x], b = field[y * n + (x + 1) % n], c = field[((y + 1) % n) * n + x], d = field[((y + 1) % n) * n + (x + 1) % n];
-		interior[y * n + x] = Math.min(a, b, c, d) > band ? 1 : 0;
+		const min = Math.min(a, b, c, d);
+		interior[y * n + x] = min > band ? 1 : 0;
+		safe[y * n + x] = min > 1 / n ? 1 : 0;
 	}
 	if (interior.every(Boolean)) return { blocks: [[0, 0, n]], corners, used: interior };
 	for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -156,11 +175,15 @@ function meshInteriorBlocks(field, n, band) {
 			if (field[index] <= 0 && field[y * n + right] <= 0 && field[bottom * n + x] <= 0 && field[bottom * n + right] <= 0) continue;
 		}
 		let size = 1;
-		if (interior[index]) for (let next = 2; next <= 32 && x % next === 0 && y % next === 0 && x + next <= n && y + next <= n; next *= 2) {
+		if (safe[index]) for (let next = 2; next <= 32 && x % next === 0 && y % next === 0 && x + next <= n && y + next <= n; next *= 2) {
 			let valid = true;
-			for (let dy = 0; dy < next && valid; dy++) for (let dx = 0; dx < next; dx++) if (!interior[(y + dy) * n + x + dx] || used[(y + dy) * n + x + dx]) { valid = false; break; }
+			for (let dy = 0; dy < next && valid; dy++) for (let dx = 0; dx < next; dx++) {
+				const k = (y + dy) * n + x + dx;
+				if (used[k] || (next === 2 ? !safe[k] : !interior[k])) { valid = false; break; }
+			}
 			if (!valid) break;
 			size = next;
+			if (next === 2 && !interior[index]) break;
 		}
 		for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) used[(y + dy) * n + x + dx] = 1;
 		blocks.push([x, y, size]);
@@ -187,19 +210,18 @@ function meshBlockPolygon(field, n, x, y, size, corners) {
 
 function meshOutwardNormal(state, point, out) {
 	if (state.normals && meshNormalSample(state.normals, state.sourceSize, point.x + 0.5 / state.n, point.y + 0.5 / state.n, out)) return true;
+	if (point.s > state.band) return false;
+	if (!state.smooth) state.smooth = meshSmoothField(state.field, state.n, state.smoothRadius, 2);
 	if (!meshFieldGradient(state.smooth, state.n, point.x * state.n, point.y * state.n, state.gradientRadius, state.gradient)) return false;
 	out.x = -state.gradient.x; out.y = -state.gradient.y;
 	return true;
 }
 
 // Continuous inward direction for contour UVs; the normal field and fallback share one source.
-function meshContourDirection(state, point) {
-	if (meshOutwardNormal(state, point, state.normal)) {
-		state.gradient.x = -state.normal.x; state.gradient.y = -state.normal.y;
-		return state.gradient;
-	}
-	if (point.gx || point.gy) return { x: point.gx, y: point.gy };
-	return { x: 0, y: 0 };
+function meshContourDirection(state, point, out) {
+	if (meshOutwardNormal(state, point, state.normal)) { out.x = -state.normal.x; out.y = -state.normal.y; return out; }
+	out.x = point.gx; out.y = point.gy;
+	return out;
 }
 
 function meshAlphaAt(state, x, y) {
@@ -217,7 +239,7 @@ function meshAlphaAt(state, x, y) {
 // to the nearest opaque texel instead jumped a whole texel per vertex and banded the walls and cap rim.)
 function meshContourUv(state, point) {
 	const size = state.sourceSize, cap = Math.min(1.5, size / state.n) / size;
-	const direction = meshContourDirection(state, point);
+	const direction = meshContourDirection(state, point, state.gradient);
 	const length = Math.hypot(direction.x, direction.y);
 	let x = point.x + 0.5 / state.n, y = point.y + 0.5 / state.n;
 	if (length <= 1e-9) return [x, y];
@@ -238,29 +260,58 @@ function meshContourUv(state, point) {
 	return [x + inward.x * t, y + inward.y * t];
 }
 
-// One shell vertex: unit-slab height from the shared Surface bevel profile, normal from the smoothed field
-// gradient, so 3D sides shade like the Surface renderer instead of following EDT stair steps.
-function meshProfileVertex(state, point, back) {
-	let depth = 0, nx = 0, ny = 0, nz = -1;
-	const band = state.band;
-	if (state.edge !== 'flat' && band > 0) {
-		const s = point.s < 0 ? 0 : point.s;
-		if (s < band && meshOutwardNormal(state, point, state.normal)) {
-			state.geometry.surfaceGeometryProfile(state.edge, s / band, MESH_SHELL_HALF, band, state.normal.x, state.normal.y, state.profile);
-			depth = state.profile.depth; nx = state.profile.nx; ny = state.profile.ny; nz = state.profile.nz;
-		}
+function meshVertexData(state, point, kind, fallbackNx, fallbackNy) {
+	const data = { x: point.x, y: point.y, s: point.s, nx: 0, ny: 0, distance: point.s * state.sourceSize, feature: 64, kind, u: 0, v: 0 };
+	if (meshOutwardNormal(state, point, state.normal)) {
+		data.nx = state.normal.x; data.ny = state.normal.y;
+		if (state.normals) { data.distance = state.normal.distance; data.feature = state.normal.feature; }
+	} else { data.nx = fallbackNx || 0; data.ny = fallbackNy || 0; }
+	const key = point.x + ',' + point.y;
+	const uv = state.uvMap.get(key);
+	if (uv) { data.u = uv[0]; data.v = uv[1]; }
+	else {
+		const value = point.s <= 1.5 / state.n ? meshContourUv(state, point) : [point.x + 0.5 / state.n, point.y + 0.5 / state.n];
+		state.uvMap.set(key, value); data.u = value[0]; data.v = value[1];
 	}
-	const uv = point.s <= 1.5 / state.n ? meshContourUv(state, point) : [point.x + 0.5 / state.n, point.y + 0.5 / state.n];
-	return [point.x, point.y, back ? 1 - depth : depth, nx, ny, back ? -nz : nz, uv[0], uv[1]];
+	return data;
 }
 
-function meshAppendVertex(state, values, key = values.join(',')) {
-	// Deduplicate full attributes, not positions: creases and the two cap normals remain split.
+function meshAppendVertex(state, point, kind, fallbackNx = 0, fallbackNy = 0) {
+	const key = point.x + ',' + point.y + ',' + kind;
 	let index = state.vertexMap.get(key);
 	if (index !== undefined) return index;
-	index = state.vertices.length / MESH_VERTEX_FLOATS;
-	state.vertices.push(...values); state.vertexMap.set(key, index);
+	index = state.records.length;
+	state.records.push(meshVertexData(state, point, kind, fallbackNx, fallbackNy)); state.vertexMap.set(key, index);
 	return index;
+}
+
+function meshRefit(mesh, material, scale) {
+	const edge = material.edge || 'flat', width = Math.max(0, material.edgeWidth || 0);
+	const active = edge !== 'flat' && width > 0;
+	const bandTexels = width * mesh.sourceSize / (mesh.span * scale);
+	const profile = mesh.profile, vertices = mesh.vertices, records = mesh.records;
+	const geometry = mesh.geometry;
+	for (let i = 0; i < records.length; i++) {
+		const p = records[i], o = i * MESH_VERTEX_FLOATS;
+		let depth = 0, nx = 0, ny = 0, nz = p.kind === 'b' ? 1 : -1;
+		if (p.kind === 'wf' || p.kind === 'wb') {
+			depth = active ? geometry.SURFACE_BEVEL_FACE : 0;
+			nx = p.nx; ny = p.ny; nz = 0;
+		} else if (active && bandTexels > 0) {
+			const raw = p.s === 0 ? 0 : Math.max(0, p.s * mesh.sourceSize);
+			const band = geometry.surfaceProfileBand(bandTexels, p.feature);
+			const distance = p.s === 0 ? 0 : geometry.surfaceProfileDistance(raw, p.distance, p.feature);
+			if (distance < band && (p.nx || p.ny) && geometry.surfaceGeometryProfile(edge, distance / band, 1, band / mesh.sourceSize, p.nx, p.ny, profile)) {
+				depth = profile.depth; nx = profile.nx; ny = profile.ny; nz = profile.nz;
+			}
+		}
+		const back = p.kind === 'b' || p.kind === 'wb';
+		vertices[o] = p.x; vertices[o + 1] = p.y; vertices[o + 2] = back ? 1 - depth : depth;
+		vertices[o + 3] = nx; vertices[o + 4] = ny; vertices[o + 5] = back ? -nz : nz;
+		vertices[o + 6] = p.u; vertices[o + 7] = p.v;
+	}
+	mesh.edge = edge; mesh.edgeWidth = width;
+	return mesh;
 }
 
 function meshTriangle(state, a, b, c) {
@@ -290,8 +341,8 @@ function meshEmitShell(state, polygon) {
 	if (polygon.length < 3) return;
 	const front = [], back = [];
 	for (const p of polygon) {
-		front.push(meshAppendVertex(state, meshProfileVertex(state, p, false), p.x + ',' + p.y + ',f'));
-		back.push(meshAppendVertex(state, meshProfileVertex(state, p, true), p.x + ',' + p.y + ',b'));
+		front.push(meshAppendVertex(state, p, 'f'));
+		back.push(meshAppendVertex(state, p, 'b'));
 	}
 	if (polygon.length <= 4 || polygon.some(p => p.s === 0)) {
 		for (let i = 1; i < polygon.length - 1; i++) {
@@ -302,14 +353,13 @@ function meshEmitShell(state, polygon) {
 		for (const p of polygon) { x += p.x; y += p.y; }
 		x /= polygon.length; y /= polygon.length;
 		const p = meshPoint(state.field, state.n, x * state.n, y * state.n, meshFieldSample(state.field, state.n, x * state.n, y * state.n));
-		const f = meshAppendVertex(state, meshProfileVertex(state, p, false));
-		const b = meshAppendVertex(state, meshProfileVertex(state, p, true));
+		const f = meshAppendVertex(state, p, 'f');
+		const b = meshAppendVertex(state, p, 'b');
 		for (let i = 0; i < polygon.length; i++) {
 			const j = (i + 1) % polygon.length;
 			meshTriangle(state, f, front[j], front[i]); meshTriangle(state, b, back[i], back[j]);
 		}
 	}
-	if (state.edge !== 'flat') return;
 	for (let i = 0; i < polygon.length; i++) {
 		const a = polygon[i], b = polygon[(i + 1) % polygon.length];
 		if (a.s !== 0 || b.s !== 0) continue;
@@ -323,43 +373,49 @@ function meshWallKey(p) {
 }
 
 function meshEmitWalls(state) {
-	const gradient = state.gradient;
 	for (const wall of state.walls) {
 		const indices = [];
 		for (const p of [wall.a, wall.b]) {
-			const hasNormal = meshOutwardNormal(state, p, gradient);
-			const nx = hasNormal ? gradient.x : wall.nx, ny = hasNormal ? gradient.y : wall.ny;
-			const uv = meshContourUv(state, p);
-			indices.push(meshAppendVertex(state, [p.x, p.y, 0, nx, ny, 0, uv[0], uv[1]]), meshAppendVertex(state, [p.x, p.y, 1, nx, ny, 0, uv[0], uv[1]]));
+			indices.push(meshAppendVertex(state, p, 'wf', wall.nx, wall.ny), meshAppendVertex(state, p, 'wb', wall.nx, wall.ny));
 		}
 		meshTriangle(state, indices[0], indices[2], indices[3]); meshTriangle(state, indices[0], indices[3], indices[1]);
 	}
 }
 
+function meshLayerNormals(layer, sourceSize, sdf) {
+	if (layer.normalField && layer.normalField.length === sourceSize * sourceSize * 4) return layer.normalField;
+	const geometry = meshGeometryApi();
+	const field = geometry.surfaceNormalField(layer.contourSdf, sdf, sourceSize);
+	if (typeof TILE !== 'number' || sourceSize === TILE) layer.normalField = field;
+	return field;
+}
+
+function meshTopologyWidth(material) {
+	return Math.max(MESH_TOPOLOGY_WIDTH, material.edgeWidth || 0);
+}
+
 function meshBuildAtResolution(layer, n, options) {
-	const sourceSize = options.sourceSize ?? Math.sqrt(layer.pix.length / 4);
-	const field = meshField(sourceSize, n, meshLayerSdf(layer, sourceSize));
-	const band = Math.max(0, layer.material.edgeWidth || 0) / ((options.span ?? 512) * layer.scale);
-	const edge = band > 0 ? layer.material.edge || 'flat' : 'flat';
-	// Normal stencils scale with the bevel band (never below a couple of texels) so narrow bevels keep their
-	// shape while wide ones lose the EDT stair steps that were visible as comb stripes on the sides.
+	const sourceSize = options.sourceSize ?? Math.sqrt(layer.pix.length / 4), span = options.span ?? 512;
+	const sdf = meshLayerSdf(layer, sourceSize), field = meshField(sourceSize, n, sdf);
+	const normals = meshLayerNormals(layer, sourceSize, sdf);
+	const band = meshTopologyWidth(layer.material) / (span * layer.scale);
 	const bandTexels = Math.max(4, band * n);
 	const smoothRadius = Math.min(2, Math.max(1, Math.round(bandTexels * 0.2)));
 	const gradientRadius = Math.min(4, Math.max(2, Math.round(bandTexels * 0.35)));
-	const geometry = typeof surfaceGeometryProfile === 'function' ? { surfaceGeometryProfile } : require('./surface-geometry.js');
+	const geometry = meshGeometryApi();
 	const state = {
-		field, smooth: meshSmoothField(field, n, smoothRadius, 2), n, edge, band, bandTexels, sourceSize, texels: layer.pix,
-		normals: layer.normalField || null, normal: { x: 0, y: 0 },
-		geometry, gradientRadius, gradient: { x: 0, y: 0 }, profile: { depth: 0, nx: 0, ny: 0, nz: -1 },
-		maxTris: options.maxTris ?? MAX_LAYER_TRIS, vertices: [], indices: [], vertexMap: new Map(), walls: [],
+		field, smooth: null, smoothRadius, band, n, sourceSize, texels: layer.pix,
+		normals, normal: { x: 0, y: 0, distance: 0, feature: 64 }, gradientRadius, gradient: { x: 0, y: 0 },
+		maxTris: options.maxTris ?? MAX_LAYER_TRIS, records: [], indices: [], vertexMap: new Map(), walls: [], uvMap: new Map(),
 	};
-	const partition = meshInteriorBlocks(field, n, edge === 'flat' ? 0 : band);
+	const partition = meshInteriorBlocks(field, n, band);
 	for (const [x, y, size] of partition.blocks) {
 		const polygons = size > 1 ? [meshBlockPolygon(field, n, x, y, size, partition.corners)] : meshCellPolygons(field, n, x, y);
 		for (const polygon of polygons) meshEmitShell(state, polygon);
 	}
 	meshEmitWalls(state);
-	return { vertices: new Float32Array(state.vertices), indices: new Uint32Array(state.indices), triCount: state.indices.length / 3, vtxCount: state.vertices.length / MESH_VERTEX_FLOATS, meshRes: n, originOffset: 0.5 / n, downgraded: false, sheet: false };
+	const mesh = { vertices: new Float32Array(state.records.length * MESH_VERTEX_FLOATS), indices: new Uint32Array(state.indices), triCount: state.indices.length / 3, vtxCount: state.records.length, meshRes: n, originOffset: 0.5 / n, downgraded: false, sheet: false, records: state.records, geometry, profile: { depth: 0, nx: 0, ny: 0, nz: -1 }, sourceSize, span, version: 0 };
+	return meshRefit(mesh, layer.material, layer.scale);
 }
 
 function buildExtrudedMesh(layer, quality = 'medium', options = {}) {
@@ -381,15 +437,21 @@ function buildExtrudedMesh(layer, quality = 'medium', options = {}) {
 }
 
 function layerMesh3d(layer, quality = 'medium') {
-	const cached = layer.mesh3d, mat = layer.material;
-	if (cached && cached.key.pix === layer.pix && cached.key.normals === (layer.normalField || null) && cached.key.edge === mat.edge && cached.key.edgeWidth === mat.edgeWidth && cached.key.scale === layer.scale && cached.key.meshRes === MESH_QUALITY_RES[quality]) return cached;
+	const cached = layer.mesh3d, mat = layer.material, res = MESH_QUALITY_RES[quality];
+	if (cached?.key && cached.key.pix === layer.pix && cached.key.normals === (layer.normalField || null) && cached.key.scale === layer.scale && cached.key.meshRes === res && cached.key.topologyWidth === meshTopologyWidth(mat)) {
+		if (cached.key.edge !== mat.edge || cached.key.edgeWidth !== mat.edgeWidth) {
+			if (!cached.sheet) { meshRefit(cached, mat, layer.scale); cached.version++; }
+			cached.key.edge = mat.edge; cached.key.edgeWidth = mat.edgeWidth;
+		}
+		return cached;
+	}
 	const mesh = buildExtrudedMesh(layer, quality);
-	mesh.key = { pix: layer.pix, normals: layer.normalField || null, edge: mat.edge, edgeWidth: mat.edgeWidth, scale: layer.scale, meshRes: MESH_QUALITY_RES[quality] };
+	mesh.key = { pix: layer.pix, normals: layer.normalField || null, edge: mat.edge, edgeWidth: mat.edgeWidth, scale: layer.scale, meshRes: res, topologyWidth: meshTopologyWidth(mat) };
 	layer.mesh3d = mesh;
 	return mesh;
 }
 
 if (typeof module !== 'undefined') module.exports = {
-	MESH_QUALITY_RES, MAX_LAYER_TRIS, MESH_VERTEX_FLOATS, meshLayerSdf, meshField,
+	MESH_QUALITY_RES, MAX_LAYER_TRIS, MESH_VERTEX_FLOATS, MESH_SHELL_HALF, MESH_TOPOLOGY_WIDTH, meshLayerSdf, meshLayerNormals, meshRefit, meshField,
 	meshFieldSample, meshCellPolygons, buildExtrudedMesh, layerMesh3d
 };

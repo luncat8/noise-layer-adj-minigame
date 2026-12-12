@@ -35,20 +35,20 @@ const unit = (o) => Math.hypot(o.nx, o.ny, o.nz);
 
 test('chamfer bevel on an outer contour leans outward with the analytic depth and normal', () => {
 	const layer = { pix: disk(RADIUS) };
-	// Pixel centre 3.5 CSS px inside the contour: u = 3.5 / 8, depth = T (1 - u), slope T/B = 8 (B = 8 / 128).
+	// Pixel centre 3.5 CSS px inside the contour: u = 3.5 / 8, depth = 0.4 T (1 - u), slope 0.4 T/B = 3.2 (B = 8 / 128).
 	const o = solidAt(layer, CENTER + 34 + 0.5, CENTER + 0.5, 'chamfer');
-	assert.ok(Math.abs(o.depth - 0.5 * (1 - 3.5 / 8)) < 1e-4, `depth ${o.depth}`);
-	assert.ok(o.nx > 0.97 && Math.abs(o.ny) < 1e-6 && o.nz < 0, `normal ${o.nx} ${o.ny} ${o.nz}`);
+	assert.ok(Math.abs(o.depth - 0.5 * 0.4 * (1 - 3.5 / 8)) < 1e-4, `depth ${o.depth}`);
+	assert.ok(o.nx > 0.94 && Math.abs(o.ny) < 1e-6 && o.nz < 0, `normal ${o.nx} ${o.ny} ${o.nz}`);
 	assert.ok(Math.abs(unit(o) - 1) < 1e-5);
-	assert.ok(Math.abs(o.nx - 8 / Math.hypot(8, 1)) < 0.01);
+	assert.ok(Math.abs(o.nx - 3.2 / Math.hypot(3.2, 1)) < 0.01);
 });
 
 test('hole walls face into the hole and the bevel depth follows the same profile', () => {
 	const hole = { pix: disk(RADIUS, true) };
 	// Centre 4.5 CSS px outside the hole contour, inside material: u = 4.5 / 8.
 	const o = solidAt(hole, CENTER + 42 + 0.5, CENTER + 0.5, 'chamfer');
-	assert.ok(o.nx < -0.97 && o.nz < 0, `hole normal ${o.nx} ${o.nz}`);
-	assert.ok(Math.abs(o.depth - 0.5 * (1 - 4.5 / 8)) < 1e-4, `hole depth ${o.depth}`);
+	assert.ok(o.nx < -0.94 && o.nz < 0, `hole normal ${o.nx} ${o.nz}`);
+	assert.ok(Math.abs(o.depth - 0.5 * 0.4 * (1 - 4.5 / 8)) < 1e-4, `hole depth ${o.depth}`);
 });
 
 test('rounded profile is horizontal at the contour and shallower than chamfer mid-bevel', () => {
@@ -56,9 +56,9 @@ test('rounded profile is horizontal at the contour and shallower than chamfer mi
 	const contour = solidAt(layer, CENTER + 37.5 + 0.5, CENTER + 0.5, 'rounded');
 	assert.ok(contour.nx > 0.99 && Math.abs(contour.nz) < 0.1, `contour normal ${contour.nx} ${contour.nz}`);
 	const mid = solidAt(layer, CENTER + 34 + 0.5, CENTER + 0.5, 'rounded');
-	// Quarter-ellipse with radii B and T: depth = T (1 - sqrt(1 - t^2)) with t = 1 - u.
+	// Quarter-ellipse with radii B and 0.4 T: depth = T (1 - sqrt(1 - t^2)) with t = 1 - u.
 	const t = 1 - 3.5 / 8;
-	assert.ok(Math.abs(mid.depth - 0.5 * (1 - Math.sqrt(1 - t * t))) < 1e-4, `rounded mid depth ${mid.depth}`);
+	assert.ok(Math.abs(mid.depth - 0.5 * 0.4 * (1 - Math.sqrt(1 - t * t))) < 1e-4, `rounded mid depth ${mid.depth}`);
 	assert.ok(Math.abs(unit(mid) - 1) < 1e-5 && mid.nz < 0);
 });
 
@@ -183,13 +183,13 @@ test('a source inside a solid slab is occluded across the slab volume while thin
 });
 
 test('vertical rays through a bevel clear the open space above it and block below its height', () => {
-	// Disk radius 38, chamfer width 8, thickness 0.6 -> at s = 2 CSS px (x = 64 + 36), u = 0.25, zTop = 0.5 + 0.45 = 0.95.
+	// Disk radius 38, chamfer width 8, thickness 0.6 -> at s = 2 CSS px (x = 64 + 36), u = 0.25, zTop = 0.5 + 0.18 = 0.68; back bevel mirrors it.
 	const front = plane(disk(RADIUS), { thickness: 0.6, edge: 'chamfer', edgeWidth: 8 });
 	const s = scene([front, plane(full(), {})], []);
 	buildSurfaceFrame(s, SIZE, SIZE, scratch, 0, frame);
 	const x = (CENTER + 36) / SIZE, y = (CENTER + 0.5) / SIZE;
-	assert.equal(shadowOcclusion(x, y, 0.2, x, y, 0.7, frame.planes, SIZE, surfaceAlpha, -1), 1, 'above bevel top clears');
-	assert.equal(shadowOcclusion(x, y, 0.2, x, y, 1.0, frame.planes, SIZE, surfaceAlpha, -1), 0, 'below bevel top blocks');
+	assert.equal(shadowOcclusion(x, y, 0.2, x, y, 0.6, frame.planes, SIZE, surfaceAlpha, -1), 1, 'above bevel top clears');
+	assert.equal(shadowOcclusion(x, y, 0.2, x, y, 0.8, frame.planes, SIZE, surfaceAlpha, -1), 0, 'below bevel top blocks');
 	const rimX = (CENTER + 37.2) / SIZE;
 	assert.equal(shadowOcclusion(rimX, y, 1.5, rimX, y, 0.0, frame.planes, SIZE, surfaceAlpha, -1), 0, 'near-rim full crossing blocks');
 	// Horizontal coplanar ray across the slab interior is also occluded.

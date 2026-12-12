@@ -115,3 +115,25 @@ test('punch factor is clamped near the light and zero for casters in front of it
 	assert.equal(lighting.lightPunchFactor(w, { z: 0 }, 1), 3);
 	assert.equal(lighting.lightPunchFactor(w, { z: 3 }, 1), 0);
 });
+
+test('relative cursor hover nudges depth, size and brightness without changing position', () => {
+	const prior = { x: lighting.cursorLight.x, y: lighting.cursorLight.y, z: lighting.cursorLight.z, i: lighting.cursorLight.i, radius: lighting.cursorLight.radius };
+	Object.assign(lighting.cursorLight, { x: 0.37, y: 0.61, z: 1, i: 1, radius: 0.3 });
+	assert.equal(lighting.cursorLightGesture(0, 0, true, false, 4), 'depth');
+	assert.equal(lighting.cursorLight.z, 1, 'pressing the modifier alone does not jump');
+	lighting.cursorLightGesture(100, 100, true, false, 4);
+	assert.equal(lighting.cursorLight.z, 2);
+	assert.deepEqual([lighting.cursorLight.x, lighting.cursorLight.y, lighting.cursorLight.i, lighting.cursorLight.radius], [0.37, 0.61, 1, 0.3]);
+	lighting.cursorLightGesture(100, -100, false, true, 4);
+	assert.ok(Math.abs(lighting.cursorLight.radius - 0.795) < 1e-12);
+	assert.ok(Math.abs(lighting.cursorLight.i - 1.725) < 1e-12);
+	assert.equal(lighting.cursorLight.z, 2);
+	assert.equal(lighting.cursorLightGesture(0, 0, false, false, 4), '');
+	assert.equal(lighting.cursorLightGesture(9999, -9999, true, true, 4), 'size-brightness');
+	assert.equal(lighting.cursorLight.radius, 2);
+	assert.equal(lighting.cursorLight.i, 3);
+	lighting.cursorLightGesture(-9999, 9999, false, true, 4);
+	assert.equal(lighting.cursorLight.radius, 0.02);
+	assert.equal(lighting.cursorLight.i, 0.1);
+	Object.assign(lighting.cursorLight, prior);
+});

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const m = require('../mesh-extrude.js');
+const { surfaceSdfSample } = require('../surface-geometry.js');
 
 function fixture(shape, edge = 'flat', n = 32, width = 5) {
 	const pix = new Uint8ClampedArray(n * n * 4);
@@ -157,11 +158,11 @@ test('bevel flank normals point out of the material on both faces', () => {
 	}
 });
 
-test('chamfer normals use the half-thickness slope of the symmetric shell', () => {
+test('chamfer normals use the 40-percent face slope of the symmetric shell', () => {
 	const layer = fixture(shapes.disk, 'chamfer', 256, 32);
 	const mesh = meshOf(layer, 128);
 	const band = layer.material.edgeWidth / (512 * layer.scale);
-	const expected = 0.5 / band;
+	const expected = 0.4 / band;
 	let samples = 0;
 	for (let i = 0; i < mesh.vertices.length; i += 8) {
 		const nx = mesh.vertices[i + 3], ny = mesh.vertices[i + 4], nz = mesh.vertices[i + 5];
@@ -173,7 +174,7 @@ test('chamfer normals use the half-thickness slope of the symmetric shell', () =
 	assert.ok(samples > 10, 'chamfer flank samples');
 });
 
-test('symmetric shells meet at h=0.5; zero bevel width falls back to flat walls', () => {	for (const edge of ['chamfer', 'rounded']) {
+test('symmetric shells retain a central wall; zero bevel width falls back to flat walls', () => {	for (const edge of ['chamfer', 'rounded']) {
 		const mesh = meshOf(fixture(shapes.disk, edge));
 		const positions = new Map();
 		for (let i = 0; i < mesh.vertices.length; i += 8) {
@@ -181,7 +182,12 @@ test('symmetric shells meet at h=0.5; zero bevel width falls back to flat walls'
 			if (!positions.has(key)) positions.set(key, []);
 			positions.get(key).push(mesh.vertices[i + 2]);
 		}
-		for (const heights of positions.values()) for (const h of heights) assert.ok(heights.some(other => Math.abs(other + h - 1) < 1e-7));
+		let central = false;
+		for (const heights of positions.values()) for (const h of heights) {
+			assert.ok(heights.some(other => Math.abs(other + h - 1) < 1e-7));
+			if (Math.abs(h - 0.4) < 1e-7 && heights.some(other => Math.abs(other - 0.6) < 1e-7)) central = true;
+		}
+		assert.ok(central, 'front/back bevels end at 0.4 and 0.6, leaving a wall');
 		const zero = meshOf(fixture(shapes.disk, edge, 32, 0));
 		assert.ok(zero.vertices.some((v, i) => i % 8 === 5 && v === 0));
 		topology(zero);
@@ -216,6 +222,18 @@ function worldRadius(mesh) {
 	for (let i = 0; i < mesh.vertices.length; i += 8) max = Math.max(max, Math.hypot(mesh.vertices[i] + p - 0.5, mesh.vertices[i + 1] + p - 0.5));
 	return max;
 }
+
+test('mesh lattice samples match wrapped bilinear texels at even, odd and fractional steps', () => {
+	for (const [size, n] of [[64, 32], [96, 32], [64, 64], [64, 128]]) {
+		const sdf = new Float32Array(size * size);
+		for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) sdf[y * size + x] = Math.sin(x * 0.3) + Math.cos(y * 0.2);
+		const field = m.meshField(size, n, sdf);
+		for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+			const expected = surfaceSdfSample(sdf, size, (x + 0.5) * size / n, (y + 0.5) * size / n) / size;
+			assert.ok(Math.abs(field[y * n + x] - expected) < 1e-7, `${size}/${n} @${x},${y}`);
+		}
+	}
+});
 
 test('the extruded silhouette follows the alpha-0.5 contour at every mesh resolution', () => {
 	const layer = fixture(shapes.disk, 'flat', 64, 6);
@@ -257,7 +275,15 @@ test('layer cache excludes material, pose and depth changes; geometry and normal
 	layer.material.thickness = 0.8; layer.material.roughness = 0.2; layer.depthScale = 0.3;
 	layer.ox = 99; layer.oy = 20; layer.opacity = 0.5; layer.angle = 2;
 	assert.equal(m.layerMesh3d(layer, 'low'), first);
-	for (const change of [() => layer.material.edge = 'rounded', () => layer.material.edgeWidth = 3, () => layer.scale *= 2, () => layer.pix = layer.pix.slice(), () => layer.normalField = new Float32Array(layer.pix.length / 4 * 3), () => layer.mesh3d = null]) {
+	const refit = m.layerMesh3d(layer, 'low');
+	const version = refit.version;
+	layer.material.edge = 'rounded';
+	assert.equal(m.layerMesh3d(layer, 'low'), refit, 'profile refits the same mesh');
+	assert.ok(refit.version > version);
+	layer.material.edgeWidth = 3;
+	assert.equal(m.layerMesh3d(layer, 'low'), refit, 'width refits the same mesh');
+	assert.equal(refit.edgeWidth, 3);
+	for (const change of [() => layer.scale *= 2, () => layer.pix = layer.pix.slice(), () => layer.normalField = new Float32Array(layer.pix.length / 4 * 4), () => layer.mesh3d = null]) {
 		const before = layer.mesh3d; change();
 		assert.notEqual(m.layerMesh3d(layer, 'low'), before);
 	}

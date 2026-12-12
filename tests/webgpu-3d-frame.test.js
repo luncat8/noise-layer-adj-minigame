@@ -32,7 +32,7 @@ test('3D Quality selects bounded march steps and Softness/Shadows keep independe
 	installTileRange();
 	for (const [quality, steps] of [['low', 3], ['medium', 6], ['high', 12]]) {
 		const { state } = fixture({ mode: 'surface', quality, softness: 0.45, indirect: 0.6, ambient: 0.2, depthScale: 0.3 });
-		assert.ok(Math.abs(state.frame[92] - 0.45) < 1e-6);
+		assert.ok(Math.abs(state.frame[92] - 0.04) < 1e-6);
 		assert.equal(state.frame[93], 3);
 		assert.equal(state.frame[94], 1);
 		assert.equal(state.frame[95], 0);

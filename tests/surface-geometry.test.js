@@ -78,11 +78,12 @@ test('shading field separates smooth normals from the metric distance and stays 
 	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) alpha[y * size + x] = Math.hypot(x - center, y - center) < radius ? 255 : 0;
 	const sdf = geometry.surfaceSignedDistance(alpha, size, size);
 	const field = geometry.surfaceNormalField(null, sdf, size);
-	assert.equal(field.length, size * size * 3);
+	assert.equal(field.length, size * size * 4);
 	assert.ok(field.every(Number.isFinite));
-	const at = (x, y) => (y * size + x) * 3;
+	const at = (x, y) => (y * size + x) * 4;
 	assert.ok(field[at(center | 0, center | 0) + 2] > 10, 'blurred distance retains material depth');
 	assert.ok(field[at(0, 0) + 2] < -10, 'blurred distance retains exterior sign');
+	assert.equal(field[at(center | 0, center | 0) + 3], 64, 'wide disk interior is not a narrow feature');
 	const edgeX = Math.round(center + radius), edgeY = center | 0;
 	assert.ok(field[at(edgeX, edgeY)] > 0.99, 'painted fallback normal points out of the disk');
 	assert.ok(Math.abs(field[at(edgeX, edgeY) + 1]) < 0.05);
@@ -117,19 +118,19 @@ test('chamfer is a constant-slope bevel and its normal follows the height gradie
 	const a = profile('chamfer', 0);
 	const b = profile('chamfer', 0.37);
 	const c = profile('chamfer', 1);
-	assert.equal(a.depth, 0.4);
-	assert.equal(b.depth, 0.4 * 0.63);
+	assert.equal(a.depth, 0.4 * 0.4);
+	assert.equal(b.depth, 0.4 * 0.4 * 0.63);
 	assert.equal(c.depth, 0);
 	for (const p of [a, b, c]) assert.ok(Math.abs(Math.hypot(p.nx, p.ny, p.nz) - 1) < 1e-12);
 	assert.ok(b.nx > 0 && b.ny > 0 && b.nz < 0);
-	assert.ok(Math.abs(b.nx / -b.nz - 2 * 0.6) < 1e-12);
-	assert.ok(Math.abs(b.ny / -b.nz - 2 * 0.8) < 1e-12);
+	assert.ok(Math.abs(b.nx / -b.nz - 0.8 * 0.6) < 1e-12);
+	assert.ok(Math.abs(b.ny / -b.nz - 0.8 * 0.8) < 1e-12);
 });
 
 test('rounded quarter profile has the correct endpoint limits and unit normals', () => {
 	const contour = profile('rounded', 0);
 	const front = profile('rounded', 1);
-	assert.equal(contour.depth, 0.4);
+	assert.equal(contour.depth, 0.4 * 0.4);
 	assert.deepEqual([contour.nx, contour.ny, contour.nz], [0.6, 0.8, 0]);
 	assert.equal(front.depth, 0);
 	assert.deepEqual([front.nx, front.ny, front.nz], [0, 0, -1]);
@@ -175,4 +176,19 @@ test('bevel normal stencil suppresses the comb on binary curved contours', () =>
 		error += (out.x + cx) ** 2 + (out.y + cy) ** 2;
 	}
 	assert.ok(error < oldError * 0.15, `normal error squared ${error / oldError} of old stencil`);
+});
+
+test('narrow stripes cap bevel width and a broad disk interior stays uncapped', () => {
+	const size = 64, alpha = new Uint8Array(size * size);
+	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) alpha[y * size + x] = x >= 30 && x <= 34 ? 255 : 0;
+	const sdf = geometry.surfaceSignedDistance(alpha, size, size);
+	const field = geometry.surfaceNormalField(null, sdf, size);
+	const at = (x, y) => (y * size + x) * 4;
+	assert.equal(field[at(32, 32) + 3], 2.5, 'stripe centre is capped at its half-width');
+	assert.equal(geometry.surfaceProfileBand(8, field[at(32, 32) + 3]), 2.5);
+	assert.equal(geometry.surfaceProfileDistance(sdf[32 * size + 32], field[at(32, 32) + 2], field[at(32, 32) + 3]), 2.5);
+	const disk = new Uint8Array(size * size);
+	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) disk[y * size + x] = Math.hypot(x - 31.5, y - 31.5) < 19 ? 255 : 0;
+	const broad = geometry.surfaceNormalField(null, geometry.surfaceSignedDistance(disk, size, size), size);
+	assert.equal(broad[at(31, 31) + 3], 64);
 });

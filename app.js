@@ -23,10 +23,9 @@ const selLayer = () => Math.min(app.sel, app.world.layers.length - 1);
 const solidLayerMemory = new WeakMap();
 const solidWorldMemory = new WeakMap();
 const viewFieldMemory = new WeakMap();
-const DEFAULT_SOLID_THICKNESS = 0.45;
 // 160 mesh rows per tile read the same as 256 at screen size for about 1/3 of the cold cost.
 const VIEW_3D_MESH_QUALITY = "low";
-const SURFACE_SHADING = { mode: "surface", ambient: 0.12, depthScale: 0.12, softness: 0.25 };
+const SURFACE_SHADING = { mode: "surface", ambient: 0.12, depthScale: 0.12, softness: DEFAULT_LIGHT_SOFTNESS };
 
 function isWorldSolid(world) {
 	return Boolean(world && world.layers.some((l) => l.visible && (l.material?.thickness ?? 0) > 0));
@@ -211,14 +210,8 @@ app.applyViewCamera = function (key) {
 	cam.meshQuality = VIEW_3D_MESH_QUALITY;
 };
 
-app.solidPreset = function (key) {
-	if (key === "solid") return { thickness: DEFAULT_SOLID_THICKNESS, edge: "rounded", edgeWidth: DEFAULT_EDGE_WIDTH };
-	for (const id of ["solid-rounded-ceramic", "solid-chamfer-slate", "solid-cursor-relief", "solid-flat-slabs"]) {
-		const recipe = BUILTIN_PRESETS.find((r) => r.id === id);
-		const material = recipe?.layers?.[0]?.material;
-		if (material) return { thickness: material.thickness, edge: material.edge, edgeWidth: material.edgeWidth };
-	}
-	return null;
+app.solidPreset = function () {
+	return { thickness: DEFAULT_SOLID_THICKNESS, edge: "rounded", edgeWidth: DEFAULT_EDGE_WIDTH };
 };
 
 app.makeWorldSolid = function (w) {

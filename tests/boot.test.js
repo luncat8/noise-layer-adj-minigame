@@ -356,7 +356,7 @@ test('checkpoint and copy changed flush a preset swap that is still yielding to 
 	// The preset picker defers the swap; the user checkpoints in that same frame.
 	byId['preset-select'].value = '3d-glide2';
 	byId['preset-select'].listeners.change();
-	assert.equal(g('app.world.lighting.softness'), 0.18, 'the swap has not landed yet');
+	assert.equal(g('app.world.lighting.softness'), 0.016, 'the swap has not landed yet');
 	checkpoint.listeners.click();
 	assert.equal(g('app.world.lighting.softness'), 0.02, 'the checkpoint flushed the queued swap');
 	assert.equal(g('app.pendingWork'), null);
@@ -367,9 +367,9 @@ test('checkpoint and copy changed flush a preset swap that is still yielding to 
 	assert.match(byId['hud-status'].textContent, /No parameters changed/);
 
 	// An edit made after the flush still diffs against the landed glide2 scene.
-	g('app.world.lighting.softness = 0.3, app.world.layers[1].material.thickness = 0.12');
+	g('app.world.lighting.softness = 0.03, app.world.layers[1].material.thickness = 0.12');
 	await copyChanged.listeners.click();
-	assert.equal(copied, 'layer[2].material.thickness=0.12\nlighting.softness=0.3');
+	assert.equal(copied, 'layer[2].material.thickness=0.12\nlighting.softness=0.03');
 });
 
 test('queued scene jobs collapse so only the newest one rebuilds the world', () => {
@@ -582,7 +582,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	g("loadBuiltinPreset('solid-cursor-relief')");
 	const dock = g('lightDockState.refs');
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.edge)')), JSON.stringify(['rounded', 'chamfer', 'rounded']));
-	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.thickness)')), JSON.stringify([0.42, 0.48, 0.55]));
+	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.thickness)')), JSON.stringify([0.2, 0.2, 0.2]));
 	assert.ok(dock.edge.el.children.every(b => !b.classList.contains('on')), 'mixed edge profiles leave no false highlight');
 	assert.equal(dock.rim.input.disabled, true);
 	assert.equal(dock.backlight.input.disabled, true);
@@ -596,7 +596,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(g('app.world.layers[2].material.thickness'), 0.35);
 	assert.equal(g('app.world.layers[0].material.edge'), 'chamfer');
 	assert.equal(g('app.world.layers[2].material.edgeWidth'), 16);
-	assert.equal(g('app.world.layers[1].material.thickness'), 0.48, 'hidden layer stays untouched');
+	assert.equal(g('app.world.layers[1].material.thickness'), 0.2, 'hidden layer stays untouched');
 	assert.equal(g('app.world.layers[1].material.edgeWidth'), 9, 'hidden layer bevel stays untouched');
 
 	// Flat remembers per-layer slab settings; Solid restores them, and a preset keeps the active view.
@@ -605,7 +605,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	g('app.switchView("flat")');
 	assert.ok(g('app.world.layers.every(l => l.material.thickness === 0)'));
 	g('app.switchView("solid")');
-	assert.equal(JSON.stringify(g('app.world.layers.map(l => [l.material.thickness, l.material.edge])')), JSON.stringify([[0.6, 'flat'], [0.65, 'flat'], [0.7, 'flat']]));
+	assert.equal(JSON.stringify(g('app.world.layers.map(l => [l.material.thickness, l.material.edge])')), JSON.stringify([[0.2, 'flat'], [0.2, 'flat'], [0.2, 'flat']]));
 	g("app.setMode('match')");
 	assert.equal(g('app.viewKey()'), null);
 	g('app.switchView("flat")');
@@ -696,6 +696,18 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	fire({ ctrlKey: true });
 	assert.ok(Math.abs(g('app.cameraDollyFactor') - Math.exp(0.14)) < 1e-12);
 	assert.equal(JSON.stringify(g('app.lightWheelCall')), '[1,true]', 'Ctrl+wheel does not adjust the light');
+	const move = gpu.byId.canv.listeners.pointermove;
+	g('cursorLight.x = 0.2; cursorLight.y = 0.3; cursorLight.z = 1; cursorLight.i = 1; cursorLight.radius = 0.3;');
+	move({ clientX: 200, clientY: 120, shiftKey: true });
+	move({ clientX: 240, clientY: 160, shiftKey: true });
+	assert.equal(g('cursorLight.x'), 0.3, 'Shift hover follows only the unconsumed x axis');
+	assert.equal(g('cursorLight.y'), 0.3);
+	assert.ok(Math.abs(g('cursorLight.z') - (1 + g('app.world.layers.length') / 10)) < 1e-9);
+	move({ clientX: 280, clientY: 140, ctrlKey: true });
+	assert.equal(g('cursorLight.x'), 0.3, 'Ctrl hover freezes position while size and brightness change');
+	assert.equal(g('cursorLight.y'), 0.3);
+	assert.ok(Math.abs(g('cursorLight.radius') - 0.498) < 1e-9);
+	assert.ok(Math.abs(g('cursorLight.i') - 1.145) < 1e-9);
 });
 
 test('view switches keep the render loop alive for subsequent quick-light edits', async () => {

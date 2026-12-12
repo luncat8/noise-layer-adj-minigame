@@ -57,14 +57,13 @@ Tone mapping/SDR encoding happens only at final presentation/export.
 ## Diffusion and reflected light
 
 - **Soft shadows:** approximate finite source area with 1/4/8 deterministic disk samples
-  (quality low/medium/high). A fixed 8-point unit-disk pattern (centre, four corners at
-  ±0.5, four axis points at 0.35) is shared byte-for-byte by the CPU reference and the WGSL
-  shader; the first `SURFACE_DISK_SAMPLES[quality]` points are averaged. Source visibility
-  and distance falloff are averaged over the samples before one BRDF evaluation at the
-  centre; no temporal random flicker while paused. The Softness setting scales the sampled
-  disk radius (`radius × softness`), so 0 keeps the exact hard point model and the penumbra
-  grows with source radius and receiver/caster separation. This models spatial diffusion of
-  a source, rather than blurring layer albedo or darkening unrelated sources.
+  (quality low/medium/high). The low tap is the centre; medium uses four cardinal taps at
+  `0.5`, and high adds four diagonal taps at `0.5`. The sets are symmetric and shared by
+  the CPU reference and WGSL; the first `SURFACE_DISK_SAMPLES[quality]` points are averaged.
+  Source visibility and distance falloff are averaged before one BRDF evaluation at the
+  centre; no temporal random flicker while paused. Softness scales `radius × softness`,
+  defaults to `0.02` and ranges to `0.04`; 0 keeps the exact hard point model. See
+  [lighting.12](lighting.12-plan.md) for preset migration and cursor hover controls.
 - **Reflected highlight:** ship direct specular reflection with diffuse shading first;
   roughness broadens highlights and lowers their peak without adding energy.
 - **One-bounce diffuse reflection:** store direct-only outgoing diffuse radiance per
