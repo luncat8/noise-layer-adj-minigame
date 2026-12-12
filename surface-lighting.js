@@ -360,7 +360,7 @@ const SURFACE_BACKGROUND_RADIUS = 0.55;
 const SURFACE_CARRIER_RGB = [1, 0.8, 0.5];
 const SURFACE_CARRIER_RADIUS = 0.35;
 // The visible bulb is a core of the source disk: a full-radius sprite would cover the highlight beneath it.
-const SURFACE_SPRITE_RADIUS = 0.25;
+const SURFACE_SPRITE_RADIUS = 0.0625;
 const SURFACE_CPU_STEP = { low: 8, medium: 4, high: 2 };
 // Finite-source diffusion: quality picks how many deterministic points sample the source disk.
 // Same offsets in the WGSL shader so CPU and GPU average the identical sample set.
@@ -372,6 +372,14 @@ const SURFACE_DISK_OFFSETS = [
 const SURFACE_DISK_CENTER = [0, 0];
 // One spacing rule shared with the 3D frame: depth scale = thickness * this factor.
 const SURFACE_DEPTH_SCALE = 0.3;
+
+function effectiveDepthScale(world) {
+	const lighting = world.lighting || {};
+	const thickness = world.layers.length ? (world.layers[0].material?.thickness ?? 0) : 0;
+	const derived = SURFACE_DEPTH_SCALE * thickness;
+	const stored = lighting.depthScale ?? 1;
+	return derived > stored ? derived : stored;
+}
 // Remaining transmittance below which deeper receivers cannot change an SDR/HDR pixel.
 const SURFACE_OPAQUE = 1 / 4096;
 // Height-aware solid shadows: every crossing is free; only a covering crossing needs the z-visibility
@@ -395,7 +403,7 @@ const surfacePixel = [0, 0, 0];
 
 function radialProfile(d) {
 	const t = d < 0 ? 1 : d > 1 ? 0 : 1 - d;
-	return t * t;
+	return t * t * t;
 }
 
 // A t² radial emitter of peak Le and radius R has mean radiance Le / 6, so it acts as a source of strength Le R² / 6.
@@ -408,7 +416,7 @@ function createSurfaceFrame() {
 		planes.push({ layer: null, visible: false, index: 0, z: 0, z1: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, normals: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
 	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
-	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, heightShadows: false, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: DEFAULT_LIGHT_SOFTNESS, indirect: 0, planeCount: 0, planes, sourceCount: 0, sources };
+	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, heightShadows: false, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: DEFAULT_LIGHT_SOFTNESS, indirect: 0, shadows: true, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
 function texelOffset(u, v) {
@@ -455,8 +463,7 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	const m = w < h ? w : h;
 	// One spacing rule for Surface and 3D: the world's depth scale times the slab thickness
 	// reads as the same stack depth in both views (app.syncStackDepth writes the world value).
-	const thickness = world.layers.length ? (world.layers[0].material?.thickness ?? 0) : 0;
-	const ds = SURFACE_DEPTH_SCALE * thickness > (L.depthScale ?? 1) ? SURFACE_DEPTH_SCALE * thickness : L.depthScale ?? 1;
+	const ds = effectiveDepthScale(world);
 	frame.w = w; frame.h = h; frame.minDim = m; frame.depthScale = ds; frame.ambient = L.ambient ?? 0;
 	const rimWidth = L.rimWidth ?? DEFAULT_RIM_WIDTH;
 	frame.rimWidth = rimWidth < 0 ? 0 : rimWidth > MAX_RIM_WIDTH ? MAX_RIM_WIDTH : rimWidth;
@@ -465,6 +472,7 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 	frame.softness = so < 0 ? 0 : so > MAX_LIGHT_SOFTNESS ? MAX_LIGHT_SOFTNESS : so;
 	const indirect = L.indirect ?? 0;
 	frame.indirect = indirect < 0 ? 0 : indirect > 1 ? 1 : indirect;
+	frame.shadows = world.lightShadow !== 'off';
 	if (frame.bgHex !== world.bg) { hexToLinear(world.bg, frame.bg); frame.bgHex = world.bg; }
 	frame.background = Boolean(L.background);
 	frame.bgX = w / 2 / m; frame.bgY = h / 2 / m; frame.bgZ = (n + 0.5) * ds;
@@ -522,9 +530,10 @@ function shadeSource(frame, sx, sy, sz, radius, r, g, b, albedo, mat, self, out,
 		surfaceS.x = sx + o[0] * reach; surfaceS.y = sy + o[1] * reach; surfaceS.z = sz;
 		const edx = surfaceS.x - P.x, edy = surfaceS.y - P.y;
 		const edist = Math.sqrt(edx * edx + edy * edy + dz * dz);
-		const vis = frame.heightShadows
-			? shadowOcclusion(P.x, P.y, P.z, surfaceS.x, surfaceS.y, surfaceS.z, frame.planes, frame.minDim, surfaceAlpha, self)
-			: segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha, self);
+		const vis = !frame.shadows ? 1
+			: frame.heightShadows
+				? shadowOcclusion(P.x, P.y, P.z, surfaceS.x, surfaceS.y, surfaceS.z, frame.planes, frame.minDim, surfaceAlpha, self)
+				: segmentVisibility(P, surfaceS, frame.planes, frame.minDim, surfaceAlpha, self);
 		const k = SURFACE_LIGHT_SCALE * distanceFalloff(edist, radius) * vis;
 		kr += r * k; kg += g * k; kb += b * k;
 	}
@@ -779,7 +788,7 @@ if (typeof module !== 'undefined') module.exports = {
 	srgbToLinear, linearToSrgb, hexToLinear, fresnelSchlick, ggxDistribution, smithG1, smithG,
 	specularBRDF, surfaceRadiance, surfaceDiffuse, ambientTerm, coverageOf, premultiplyCoverage,
 	SURFACE_LIGHT_SCALE, SURFACE_EMITTER_PEAK, SURFACE_BACKGROUND_RGB, SURFACE_BACKGROUND_RADIUS,
-	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_DEPTH_SCALE, SURFACE_OPAQUE, radialProfile, emitterStrength,
+	SURFACE_CARRIER_RGB, SURFACE_CARRIER_RADIUS, SURFACE_SPRITE_RADIUS, SURFACE_CPU_STEP, SURFACE_DEPTH_SCALE, effectiveDepthScale, SURFACE_OPAQUE, radialProfile, emitterStrength,
 	createSurfaceFrame, buildSurfaceFrame, shadeSurfaceReceiver, shadeSurfaceBackground, shadeSurfaceSample, shadeSurfaceImage,
 	surfaceAlpha, shadowOcclusion
 };

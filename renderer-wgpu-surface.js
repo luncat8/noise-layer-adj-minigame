@@ -3,7 +3,7 @@
 
 const SURFACE_PLANE_FLOATS = 24;
 const SURFACE_SOURCE_FLOATS = 8;
-// Frame reserves carrier.zw for rim width and device scale, sample pair at 16/17, bounce at 18/19;
+// Frame reserves carrier.zw for rim width and signed device scale (w < 0 disables shadows), sample pair at 16/17, bounce at 18/19;
 // planes start at 20 and carry six vec4f (geo/mat/emit/extra/srf/solid). WGSL pads every member
 // to 16 bytes, so the JS packer must write the same 24 floats per plane.
 const SURFACE_HEADER_FLOATS = 20;
@@ -65,7 +65,7 @@ struct LightResult { total: vec3f, diffuse: vec3f };
 fn tap(pl: Plane, q: vec2f) -> vec4f {
 	return textureSampleLevel(layers, samp, (q - pl.geo.xy) / pl.geo.z, i32(pl.extra.x), pl.emit.w);
 }
-fn profile(d: f32) -> f32 { let t = clamp(1.0 - d, 0.0, 1.0); return t * t; }
+fn profile(d: f32) -> f32 { let t = clamp(1.0 - d, 0.0, 1.0); return t * t * t; }
 fn strength(radius: f32) -> f32 { return PEAK / 6.0 * radius * radius; }
 
 fn tapAlpha(pl: Plane, q: vec2f, lod: f32) -> f32 {
@@ -92,7 +92,7 @@ fn rimProbe(pl: Plane, xy: vec2f, center: f32) -> vec4f {
 	let rim = clamp(pl.srf.x, 0.0, 1.0);
 	let d = f.carrier.z;
 	if (rim <= 0.0 || d <= 0.0 || center <= 0.0) { return vec4f(0.0); }
-	let px = f.carrier.w;
+	let px = abs(f.carrier.w);
 	let coarseLod = min(pl.emit.w + log2(max(2.0 * d, 2.0 * px)), f32(textureNumLevels(layers) - 1));
 	let coarse = tapAlpha(pl, xy, coarseLod);
 	if (coarse > 0.96 && coarse >= center - 0.04) { return vec4f(0.0); }
@@ -189,7 +189,7 @@ fn solidReceiver(pl: Plane, q: vec2f) -> vec4f {
 	let thickness = pl.solid.x;
 	let width = pl.solid.y;
 	if (pl.solid.z < EDGE_FLAT + 0.5 || thickness <= 0.0 || width <= 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-	let texelCss = pl.geo.z / f.carrier.w / ${TILE}.0;
+	let texelCss = pl.geo.z / abs(f.carrier.w) / ${TILE}.0;
 	let raw = sdfTap(pl, q);
 	let widthTexels = width / texelCss;
 	if (raw >= widthTexels + 2.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
@@ -209,7 +209,7 @@ fn solidReceiver(pl: Plane, q: vec2f) -> vec4f {
 	let ox = lateral.x / gl;
 	let oy = lateral.y / gl;
 	let u = clamp(distance / band, 0.0, 1.0);
-	let bevel = band * texelCss * f.carrier.w / f.view.x;
+	let bevel = band * texelCss * abs(f.carrier.w) / f.view.x;
 	let face = thickness * BEVEL_FACE;
 	if (pl.solid.z < EDGE_CHAMFER + 0.5) {
 		let slope = -face / bevel;
@@ -235,7 +235,7 @@ fn shadowSlabBlock(pl: Plane, P: vec3f, S: vec3f, dz: f32, loIn: f32, hi: f32, i
 	}
 	var band = 0.0;
 	if (pl.solid.z >= EDGE_FLAT + 0.5) {
-		band = pl.solid.y * f.carrier.w * ${TILE}.0 / pl.geo.z;
+		band = pl.solid.y * abs(f.carrier.w) * ${TILE}.0 / pl.geo.z;
 	}
 	let bias = select(0.0, pl.solid.x * 0.02, isSelf);
 	let taps = select(1i, SHADOW_STEPS, span > 1.0);
@@ -371,9 +371,12 @@ fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, N: vec3f, o
 	} else if (d.z >= 0.0 && mat.w <= 0.0 && (probe.w <= 0.0 || probe.x <= 0.0)) {
 		return vec3f(0.0);
 	}
+	let shadowsOn = f.carrier.w > 0.0;
 	var hasSolid = false;
-	for (var j = 0u; j < u32(f.view.w); j++) {
-		if (f.planes[j].solid.w > f.planes[j].geo.w) { hasSolid = true; break; }
+	if (shadowsOn) {
+		for (var j = 0u; j < u32(f.view.w); j++) {
+			if (f.planes[j].solid.w > f.planes[j].geo.w) { hasSolid = true; break; }
+		}
 	}
 	let r = max(radius, MIN_RADIUS);
 	let reach = radius * f.sample.y;
@@ -384,7 +387,9 @@ fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, N: vec3f, o
 		let Ss = S + vec3f(o.x * reach, o.y * reach, 0.0);
 		let ds = length(Ss - P);
 		var vis = 1.0;
-		if (hasSolid) { vis = shadowOcclusion(P, Ss, own); } else { vis = visibility(P, Ss); }
+		if (shadowsOn) {
+			if (hasSolid) { vis = shadowOcclusion(P, Ss, own); } else { vis = visibility(P, Ss); }
+		}
 		sum += rgb * (SCALE / (ds * ds + r * r) * vis);
 	}
 	return sum / f32(max(n, 1));
@@ -550,7 +555,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 		data[4] = frame.bg[0]; data[5] = frame.bg[1]; data[6] = frame.bg[2]; data[7] = frame.sourceCount;
 		data[8] = frame.bgX; data[9] = frame.bgY; data[10] = frame.bgZ; data[11] = frame.background ? 1 : 0;
 		data[12] = frame.carrier; data[13] = frame.carrierCov;
-		data[14] = frame.rimWidth * dpr; data[15] = dpr;
+		data[14] = frame.rimWidth * dpr; data[15] = dpr * (frame.shadows ? 1 : -1);
 		data[16] = frame.sampleCount; data[17] = frame.softness;
 		data[18] = frame.planeCount + 1; data[19] = frame.indirect;
 		for (let k = 0; k < frame.planeCount; k++) {

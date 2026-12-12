@@ -1,7 +1,7 @@
 // owns: DOM-free orbit camera, WebGPU matrices, ray projection and bounded periodic tile visibility
 // edit for: camera bounds, presets, damping and frustum/slab math
 
-const CAMERA3D_NEAR = 0.02;
+const CAMERA3D_NEAR = 0.005;
 const CAMERA3D_FAR = 64;
 const MAX_TILE_INSTANCES = 169;
 const CAMERA3D_PRESETS = Object.freeze({
@@ -14,7 +14,8 @@ const CAMERA3D_PRESETS = Object.freeze({
 function camera3dClamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
 
 function defaultCamera(world) {
-	return { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, (world?.layers?.length || 0) * 0.5 * (world?.lighting?.depthScale ?? 0.2)], fov: 45, meshQuality: 'medium', fog: 0.35 };
+	const ds = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(world) : (world?.lighting?.depthScale ?? 1);
+	return { yaw: 0.42, pitch: 0.48, distance: 1.85, target: [0, 0, (world?.layers?.length || 0) * 0.5 * ds], fov: 45, meshQuality: 'medium', fog: 0.35 };
 }
 
 function validateCamera3d(value) {
@@ -36,7 +37,7 @@ function validateCamera3d(value) {
 
 function createCamera3d(world) {
 	const camera = defaultCamera(world);
-	camera.stackDs = world?.lighting?.depthScale ?? 0.2;
+	camera.stackDs = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(world) : (world?.lighting?.depthScale ?? 1);
 	camera.position = new Float64Array(3);
 	camera.view = new Float64Array(16);
 	camera.projection = new Float64Array(16);

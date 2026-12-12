@@ -3,8 +3,8 @@
 ## Settings
 
 - Softness defaults to `0.02` and ranges from `0` (exact hard point shadows) to `0.04` in the GUI and frame renderers. The slider displays three decimals and advances by `0.001`.
-- The old built-in preset range `0.18–0.45` scales proportionally to `0.016–0.04` (rounded to `0.001`); `3d-glide2` keeps `0.02`. Saved values in the new range stay unchanged; values just above it clamp, while the old preset range migrates proportionally. Values outside the old schema still fail validation.
-- The 3D/Solid default thickness is `0.06`; `0` remains the explicit thin-sheet material. Built-in solid/3D recipes with thickness above `0.2` use `0.2`; `3d-glide2` keeps `0.07` and its existing rim setting.
+- The old built-in preset range `0.18–0.45` scales proportionally to `0.016–0.04` (rounded to `0.001`); `3d-gilded-orbit-2` keeps `0.02`. Saved values in the new range stay unchanged; values just above it clamp, while the old preset range migrates proportionally. Values outside the old schema still fail validation.
+- The 3D/Solid default thickness is `0.06`; `0` remains the explicit thin-sheet material. Built-in solid/3D recipes with thickness above `0.2` use `0.2`; `3d-gilded-orbit-2` keeps `0.07` and its existing rim setting.
 
 ## Cursor hover
 

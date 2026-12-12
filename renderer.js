@@ -182,16 +182,18 @@ function createRenderer(canvas) {
 	// Warm radial sprite shared by every dynamic light; rebuilt only on size or DPR change.
 	const lightPatch = (w, h) => {
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
-		const css = Math.max(2, Math.round(0.6 * Math.min(w, h)));
+		const css = Math.max(2, Math.round(0.15 * Math.min(w, h)));
 		if (lightSprite && lightSpriteCss === css && lightSpriteDpr === dpr) return lightSprite;
 		lightSprite = document.createElement('canvas');
 		lightSprite.width = lightSprite.height = Math.round(css * dpr);
 		const c = lightSprite.getContext('2d');
 		const r = lightSprite.width / 2;
 		const g = c.createRadialGradient(r, r, 0, r, r, r);
-		g.addColorStop(0, 'rgba(255, 232, 185, 1)');
-		g.addColorStop(0.45, 'rgba(255, 205, 140, 0.55)');
-		g.addColorStop(1, 'rgba(255, 180, 110, 0)');
+		g.addColorStop(0, 'rgba(255, 245, 225, 0.95)');
+		g.addColorStop(0.12, 'rgba(255, 225, 170, 0.7)');
+		g.addColorStop(0.35, 'rgba(255, 190, 120, 0.25)');
+		g.addColorStop(0.7, 'rgba(255, 160, 90, 0.06)');
+		g.addColorStop(1, 'rgba(255, 140, 70, 0)');
 		c.fillStyle = g;
 		c.fillRect(0, 0, lightSprite.width, lightSprite.height);
 		lightSpriteCss = css;
@@ -201,7 +203,7 @@ function createRenderer(canvas) {
 
 	// Mask a single source before adding it, so its shadows cannot erase other lights.
 	const insertLightEmission = (light, world, w, h, projected) => {
-		const r = Math.min(w, h) * 0.3;
+		const r = Math.min(w, h) * 0.075;
 		const px = light.x * w;
 		const py = light.y * h;
 		const spr = lightPatch(w, h);

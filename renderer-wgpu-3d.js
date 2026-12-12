@@ -339,7 +339,7 @@ struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @
 @vertex fn spriteVertex(@location(0) corner: vec2f, @builtin(instance_index) index: u32) -> SpriteOut {
 	var out: SpriteOut;
 	let light = frame.lights[index];
-	let size = max(light.position.w, 0.05) * 0.25;
+	let size = max(light.position.w, 0.05) * 0.125;
 	let world = light.position.xyz + (frame.right.xyz * corner.x + frame.up.xyz * corner.y) * size;
 	out.clip = frame.vp * vec4f(world, 1.0);
 	out.corner = corner;
@@ -350,8 +350,9 @@ struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @
 	let d = length(input.corner);
 	if (d > 1.0) { discard; }
 	let light = frame.lights[input.light];
-	let falloff = (1.0 - d * d) * (1.0 - d * d);
-	return vec4f(light.color.rgb * light.color.a * falloff, 1.0);
+	let t = 1.0 - d * d;
+	let glow = t * t * t;
+	return vec4f(light.color.rgb * light.color.a * glow, glow);
 }
 `;
 

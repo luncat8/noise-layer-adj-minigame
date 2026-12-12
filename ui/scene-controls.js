@@ -94,7 +94,7 @@ function lightingGroup() {
 	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes in Playground and 3D Emission.");
 
 	const shadowRow = elt("label", "row");
-	shadowRow.title = "Shadows from dynamic lights: layer silhouettes offset away from the light, projected cutouts inside the pool, or none; off also disables the shadow march in 3D.";
+	shadowRow.title = "Dynamic-light shadows. Emission: offset = silhouettes shifted away from the light, projected = cutouts inside the light pool. Surface/3D: physical occlusion (offset/projected both mean on). Off disables light shadows in all modes.";
 	shadowRow.append(elt("span", "row-label", "Shadows"));
 	const shadow = makeSeg({
 		options: [
@@ -103,7 +103,7 @@ function lightingGroup() {
 			{ value: "off", label: "off" },
 		],
 		get: () => w().lightShadow ?? "offset",
-		onChange: (v) => { w().lightShadow = v; remember(); },
+		onChange: (v) => { w().lightShadow = v; shadow.refresh(); remember(); },
 	});
 	shadowRow.append(shadow.el);
 	grp.body.append(shadowRow);

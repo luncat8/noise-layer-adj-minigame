@@ -56,10 +56,9 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	const minDim = Math.min(width / dpr, height / dpr);
 	const lighting = world.lighting || EMPTY_WGPU3D_LIGHTING;
 	// Same spacing rule as the Surface frame: the stack keeps its order and depth.
-	const thickness = world.layers.length ? (world.layers[0].material?.thickness ?? 0) : 0;
-	const ds3d = WGPU3D_DEPTH_SCALE * thickness;
-	const stored = lighting.depthScale ?? 0.2;
-	const depthScale = ds3d > stored ? ds3d : stored;
+	const depthScale = typeof effectiveDepthScale === 'function'
+		? effectiveDepthScale(world)
+		: Math.max(WGPU3D_DEPTH_SCALE * (world.layers.length ? (world.layers[0].material?.thickness ?? 0) : 0), lighting.depthScale ?? 1);
 	const emission = lighting.mode === 'emission';
 	const uniformStride = state.layerData.length / (state.draws.length * 2);
 	frame.fill(0);

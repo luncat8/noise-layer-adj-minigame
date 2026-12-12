@@ -3,8 +3,8 @@
 - changed: `app.js` — fix: busy work is a single pending slot with `flushPendingWork`, so a superseded preset/new-scene/solid rebuild never lands late.
 - changed: `ui/parameter-copy.js` — fix: snapshots flush deferred work via `beforeCapture`; cursor light, light preset and keep-lighting are captured outside `world`.
 - changed: `main.js` — wiring: `beforeCapture` flushes the pending brush tile sync and the pending busy job.
-- changed: `presets.js` — feature: `3d-glide2` preset plus `sceneName`, so a variant keeps the HUD title of the scene it was tuned from.
-- changed: `tests/parameter-copy.test.js`, `tests/boot.test.js`, `tests/light-presets.test.js` — race, collapse, world-less snapshot and glide2 coverage.
+- changed: `presets.js` — feature: `3d-gilded-orbit-2` preset plus `sceneName`, so a variant keeps the HUD title of the scene it was tuned from.
+- changed: `tests/parameter-copy.test.js`, `tests/boot.test.js`, `tests/light-presets.test.js` — race, collapse, world-less snapshot and gilded orbit 2 coverage.
 - changed: `parameter-copy.1-plan.md` — snapshot consistency rules and manual preset-then-checkpoint check.
 - validation: full `node --test tests/*.test.js` green (207 pass, 1 skipped: optional WGSL validator).
 - decisions: the preset picker defers the swap behind a paint frame, so the fix belongs in the snapshot path — a click must never read half-applied GUI state. Keeping one busy slot matches what the badge already implies: one job at a time.

@@ -49,7 +49,7 @@ test('prepareLighting defaults legacy scenes to emission mode and all off, and r
 	assert.throws(() => lighting.prepareLighting({ softness: -1 }), /lighting/);
 	assert.throws(() => lighting.prepareLighting({ softness: 1.01 }), /lighting/);
 	for (const [legacy, expected] of [[0.18, 0.016], [0.2, 0.018], [0.25, 0.022], [0.3, 0.027], [0.35, 0.031], [0.4, 0.036], [0.45, 0.04]]) assert.equal(lighting.prepareLighting({ softness: legacy }).softness, expected);
-	assert.equal(lighting.prepareLighting({ softness: 0.02 }).softness, 0.02, 'tuned glide2 value stays exact');
+	assert.equal(lighting.prepareLighting({ softness: 0.02 }).softness, 0.02, 'tuned gilded orbit 2 value stays exact');
 	for (const near of [0.041, 0.05, 0.1]) assert.equal(lighting.prepareLighting({ softness: near }).softness, 0.04, 'near-range saved values clamp instead of becoming hard');
 	assert.throws(() => lighting.prepareLighting({ indirect: 1.5 }), /lighting/);
 	assert.throws(() => lighting.prepareLighting({ rimWidth: -0.1 }), /lighting/);

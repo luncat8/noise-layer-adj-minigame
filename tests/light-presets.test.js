@@ -92,11 +92,11 @@ test('rim scenes isolate background and cursor light and persist their layered m
 	Object.assign(cursorLight, prior);
 });
 
-test('glide2 keeps the gilded orbit tuning, retitled 3D and lit only by its cursor light', () => {
-	const recipe = scenePresets.BUILTIN_PRESETS.find(p => p.id === '3d-glide2');
+test('gilded orbit 2 keeps the gilded orbit tuning, retitled 3D and lit only by its cursor light', () => {
+	const recipe = scenePresets.BUILTIN_PRESETS.find(p => p.id === '3d-gilded-orbit-2');
 	const orbit = scenePresets.BUILTIN_PRESETS.find(p => p.id === '3d-gilded-orbit');
-	assert.ok(recipe, 'glide2 is listed as a built-in preset');
-	assert.equal(recipe.name, '3D · glide2');
+	assert.ok(recipe, 'gilded orbit 2 is listed as a built-in preset');
+	assert.equal(recipe.name, '3D · gilded orbit 2');
 	assert.equal(recipe.mode, 'scene3d');
 	const built = scenePresets.buildPresetWorld(recipe);
 	assert.equal(built.name, '3D · gilded orbit', 'the HUD keeps the scene the variant was tuned from');

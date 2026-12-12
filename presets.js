@@ -268,7 +268,7 @@ const BUILTIN_PRESETS = [
 		]
 	},
 	{
-		id: '3d-glide2', name: '3D · glide2', mode: 'scene3d', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0, sceneName: '3D · gilded orbit',
+		id: '3d-gilded-orbit-2', name: '3D · gilded orbit 2', mode: 'scene3d', seed: 84211, stack: 'solid', pal: 10, bg: '#050608', depth: 0, sceneName: '3D · gilded orbit',
 		description: 'Low gilded orbit: flat metallic sheets, no scene lights and a cool cursor light sliding through the stack.',
 		camera: { yaw: -0.4632, pitch: 0.0512, distance: 1.85, target: [0, 0, 0.21], fov: 45, meshQuality: 'medium', fog: 0.35 },
 		lighting: { mode: 'surface', ambient: 0.08, depthScale: 0.14, softness: 0.02, quality: 'medium', rimWidth: 9.5 },

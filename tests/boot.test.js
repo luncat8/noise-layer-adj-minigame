@@ -354,7 +354,7 @@ test('checkpoint and copy changed flush a preset swap that is still yielding to 
 	g("loadBuiltinPreset('3d-gilded-orbit')");
 
 	// The preset picker defers the swap; the user checkpoints in that same frame.
-	byId['preset-select'].value = '3d-glide2';
+	byId['preset-select'].value = '3d-gilded-orbit-2';
 	byId['preset-select'].listeners.change();
 	assert.equal(g('app.world.lighting.softness'), 0.016, 'the swap has not landed yet');
 	checkpoint.listeners.click();
@@ -366,7 +366,7 @@ test('checkpoint and copy changed flush a preset swap that is still yielding to 
 	await copyChanged.listeners.click();
 	assert.match(byId['hud-status'].textContent, /No parameters changed/);
 
-	// An edit made after the flush still diffs against the landed glide2 scene.
+	// An edit made after the flush still diffs against the landed gilded orbit 2 scene.
 	g('app.world.lighting.softness = 0.03, app.world.layers[1].material.thickness = 0.12');
 	await copyChanged.listeners.click();
 	assert.equal(copied, 'layer[2].material.thickness=0.12\nlighting.softness=0.03');
@@ -377,7 +377,7 @@ test('queued scene jobs collapse so only the newest one rebuilds the world', () 
 	const g = code => vm.runInContext(code, sandbox);
 	byId['preset-select'].value = '3d-gilded-orbit';
 	byId['preset-select'].listeners.change();
-	byId['preset-select'].value = '3d-glide2';
+	byId['preset-select'].value = '3d-gilded-orbit-2';
 	byId['preset-select'].listeners.change();
 	drain(raf, timers);
 	assert.equal(g('app.world.name'), '3D · gilded orbit');

@@ -343,7 +343,7 @@ app.restoreCamera = function (saved) {
 	cam.yaw = saved.yaw; cam.pitch = saved.pitch; cam.distance = saved.distance;
 	cam.target = saved.target.slice(); cam.fov = saved.fov;
 	cam.meshQuality = saved.meshQuality; cam.fog = saved.fog;
-	cam.stackDs = app.world.lighting?.depthScale ?? 0.2;
+	cam.stackDs = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(app.world) : (app.world.lighting?.depthScale ?? 1);
 	updateCamera3d(cam, 1);
 };
 
@@ -351,7 +351,7 @@ app.restoreCamera = function (saved) {
 app.syncCameraStack = function () {
 	const cam = app.camera;
 	if (!cam) return;
-	const ds = app.world.lighting?.depthScale ?? 0.2;
+	const ds = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(app.world) : (app.world.lighting?.depthScale ?? 1);
 	if (cam.stackDs === ds) return;
 	cam.stackDs = ds;
 	cam.target[2] = app.world.layers.length * 0.5 * ds;
@@ -403,10 +403,14 @@ app.cameraPointer = function (u, v) {
 	const cam = app.ensureCamera();
 	const ray = camera3dRay(cam, u, v);
 	const hit = [0, 0, 0];
-	if (!camera3dPlaneHit(ray, cursorLight.z * (app.world.lighting.depthScale ?? 0.2), hit)) return false;
-	const minDim = Math.min(window.innerWidth || 800, window.innerHeight || 400);
-	cursorLight.x = (hit[0] * minDim + (window.innerWidth || 800) * 0.5) / (window.innerWidth || 800);
-	cursorLight.y = (hit[1] * minDim + (window.innerHeight || 400) * 0.5) / (window.innerHeight || 400);
+	const canv = $("canv");
+	const w = (canv && canv.clientWidth) || window.innerWidth || 800;
+	const h = (canv && canv.clientHeight) || window.innerHeight || 400;
+	const ds = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(app.world) : (app.world.lighting.depthScale ?? 1);
+	if (!camera3dPlaneHit(ray, cursorLight.z * ds, hit)) return false;
+	const minDim = Math.min(w, h);
+	cursorLight.x = (hit[0] * minDim + w * 0.5) / w;
+	cursorLight.y = (hit[1] * minDim + h * 0.5) / h;
 	return true;
 };
 

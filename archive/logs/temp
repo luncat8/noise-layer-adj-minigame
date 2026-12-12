@@ -157,15 +157,15 @@ Ran commands
 
 Thought for 3 seconds
 
-The 3d-glide2 preset (presets.js line 273) has softness: 0.02 already — "3d-glide2 keeps the gilded orbit tuning" with softness 0.02. That's the preset the user LIKES (thin thickness 0.07, softness 0.02) — this explains the user's request! They tuned 3d-glide2 with softness 0.02 and thickness 0.07 and now want that to be the standard scale: thickness defaults small (0.06-0.07), softness small (0.02, *** 0.04).
+The 3d-gilded-orbit-2 preset (presets.js line 273) has softness: 0.02 already — "3d-gilded-orbit-2 keeps the gilded orbit tuning" with softness 0.02. That's the preset the user LIKES (thin thickness 0.07, softness 0.02) — this explains the user's request! They tuned 3d-gilded-orbit-2 with softness 0.02 and thickness 0.07 and now want that to be the standard scale: thickness defaults small (0.06-0.07), softness small (0.02, *** 0.04).
 
-That's why "for presets with thickness>0.2 set 0.2"... hmm wait, if glide2 uses thickness 0.07, then capping at 0.2 leaves 0.42→0.2 still much bigger than 0.07. OK.
+That's why "for presets with thickness>0.2 set 0.2"... hmm wait, if gilded orbit 2 uses thickness 0.07, then capping at 0.2 leaves 0.42→0.2 still much bigger than 0.07. OK.
 
-And "default value in panels gui set 0.06"≈ 0.07 thickness of glide2. And softness 0.02 default with *** 0.04 = double the default.
+And "default value in panels gui set 0.06"≈ 0.07 thickness of gilded orbit 2. And softness 0.02 default with *** 0.04 = double the default.
 
-So the user has found a good look (glide2: thin slabs, subtle softness) and wants the app defaults/presets rescaled toward it. This all makes sense now!
+So the user has found a good look (gilded orbit 2: thin slabs, subtle softness) and wants the app defaults/presets rescaled toward it. This all makes sense now!
 
-So for preset softness values 0.18-0.45 — given the glide2 precedent (0.02), and the user's "range *** 0.04"... they'd probably want them scaled into range. Hmm. glide2 (0.02) vs gilded-orbit (its base): let me check what orbit's softness is — presets.js line 273 area. The orbit preset is "3d-gilded-orbit" — let me look at the 3D presets in presets.js around lines 268-280.
+So for preset softness values 0.18-0.45 — given the gilded orbit 2 precedent (0.02), and the user's "range *** 0.04"... they'd probably want them scaled into range. Hmm. gilded orbit 2 (0.02) vs gilded-orbit (its base): let me check what orbit's softness is — presets.js line 273 area. The orbit preset is "3d-gilded-orbit" — let me look at the 3D presets in presets.js around lines 268-280.
 
 
 Ran commands
@@ -173,7 +173,7 @@ Ran commands
 
 Thought for 5 seconds
 
-Confirmed: 3d-glide2 is the user's hand-tuned preset (softness 0.02, thickness 0.07) — the look they want as baseline. All the other presets have thickness 0.38–0.7 and softness 0.18–0.45.
+Confirmed: 3d-gilded-orbit-2 is the user's hand-tuned preset (softness 0.02, thickness 0.07) — the look they want as baseline. All the other presets have thickness 0.38–0.7 and softness 0.18–0.45.
 
 Now I have all the info I need. Time to decide what to ask vs implement.
 
@@ -237,9 +237,9 @@ But prepareLighting is the settings schema... tests/lighting.***.js:40 passes so
 
 And old scene files: strict validation rejects. I'll note it in the worklog. Actually hmm, let me look at how scene.js treats versioned migration — maybe there's a migration path where I could clamp old softness values. Line 337 lighting: prepareLighting(data.lighting) — no version-based leniency visible. Per "no legacy support", strict is fine.
 
-Hmm, OK wait. But honestly — I keep going back and forth on the softness-preset question (clamp vs rescale). glide2 shows the user's taste: softness 0.02 vs the source preset's 0.18. Ratio ≈ 0.11. If I rescale presets' softness by ~0.1: 0.18→0.018, 0.25→0.025, 0.45→0.045→ over ***... by 0.09: 0.45→0.04. Hmm interesting: glide2 0.02 = gilded-orbit 0.18 × 0.111. If rescale factor = 0.04/0.45 ≈ 0.089: 0.18 → 0.016. Both fine.
+Hmm, OK wait. But honestly — I keep going back and forth on the softness-preset question (clamp vs rescale). gilded orbit 2 shows the user's taste: softness 0.02 vs the source preset's 0.18. Ratio ≈ 0.11. If I rescale presets' softness by ~0.1: 0.18→0.018, 0.25→0.025, 0.45→0.045→ over ***... by 0.09: 0.45→0.04. Hmm interesting: gilded orbit 2 0.02 = gilded-orbit 0.18 × 0.111. If rescale factor = 0.04/0.45 ≈ 0.089: 0.18 → 0.016. Both fine.
 
-The thickness rule was "set 0.2" (clamp). For softness the user gave "range *** 0.04" but no preset rule. Given glide2 keeps softness 0.02 in the preset data (unchanged), and thickness rule is clamp... I think the user wants clamp-to-*** consistently. But then all soft presets lose their softness variety (all at 0.04 ***). Hmm — but wait: with the NEW scale, 0.04 is the *** penumbra. The old presets at 0.18-0.45 were tuned on the old visual scale where those values looked "moderately soft". Clamping to 0.04 makes them "maximally soft" in the new scale — relative order preserved only partially (0.18 and 0.45 both → 0.04). Rescaling ×0.0889 preserves order: 0.18→0.016, 0.2→0.018, 0.25→0.022, 0.3→0.027, 0.35→0.031, 0.4→0.036, 0.45→0.04. That's elegant: order preserved, *** reached by the softest preset.Hmm, that's suspiciously clean: factor 0.04/0.45 = 2/45. Meh.
+The thickness rule was "set 0.2" (clamp). For softness the user gave "range *** 0.04" but no preset rule. Given gilded orbit 2 keeps softness 0.02 in the preset data (unchanged), and thickness rule is clamp... I think the user wants clamp-to-*** consistently. But then all soft presets lose their softness variety (all at 0.04 ***). Hmm — but wait: with the NEW scale, 0.04 is the *** penumbra. The old presets at 0.18-0.45 were tuned on the old visual scale where those values looked "moderately soft". Clamping to 0.04 makes them "maximally soft" in the new scale — relative order preserved only partially (0.18 and 0.45 both → 0.04). Rescaling ×0.0889 preserves order: 0.18→0.016, 0.2→0.018, 0.25→0.022, 0.3→0.027, 0.35→0.031, 0.4→0.036, 0.45→0.04. That's elegant: order preserved, *** reached by the softest preset.Hmm, that's suspiciously clean: factor 0.04/0.45 = 2/45. Meh.
 
 OK, decision: ASK the user — it's one question with clear options. Similarly the *** mapping. And for the bevel, I'll ask about the target edge look while I implement quality/speed improvements that are look-independent... actually no, the look question affects implementation. Hmm. But the quality improvements (smooth profile parameter) apply regardless of the edge look choice. The refit/speed improvements too. The semantics (symmetric vs top-only) — that's a bigger change; I'll propose and ask.
 
@@ -398,7 +398,7 @@ Simplest coherent rule keeping one width parameter: bevel height = min(thickness
 
 OK OK. I'll stop rabbit-holing. The semantics detail (bevel height vs wall) is exactly what to ASK about, with2-3 clear options and a picture-like description. My recommendation: A (plate bevel with wall) — it matches "plates/slabs" language in the presets, fixes "not good geometry" (no knife rim), and keeps 2D/3D one contract.
 
-Hmm, although — hmm, with glide2's thin slabs (thickness 0.07!) and edgeWidth 8px, T·ds = 0.07·(0.3·0.07?? no — SURFACE_DEPTH_SCALE·thickness>depthScale... ds = ***(0.3·0.07, 0.14) = 0.14. T_world = 0.07·0.14 = 0.0098 minDim ≈ 10px @1080p. W = 8 CSS px ≈ 8px. So h = min(10px, 8px) = 8px wall 2px... nearly knife. For thin slabs the wall barely exists regardless. For thick plates (T=0.2·0.18=0.036≈39px, W=10px): wall = 29px ✓ plate look.
+Hmm, although — hmm, with gilded orbit 2's thin slabs (thickness 0.07!) and edgeWidth 8px, T·ds = 0.07·(0.3·0.07?? no — SURFACE_DEPTH_SCALE·thickness>depthScale... ds = ***(0.3·0.07, 0.14) = 0.14. T_world = 0.07·0.14 = 0.0098 minDim ≈ 10px @1080p. W = 8 CSS px ≈ 8px. So h = min(10px, 8px) = 8px wall 2px... nearly knife. For thin slabs the wall barely exists regardless. For thick plates (T=0.2·0.18=0.036≈39px, W=10px): wall = 29px ✓ plate look.
 
 Alright, good. Let me now also decide my recommendation on gestures: I'll recommend relative-delta with position follow paused during the gesture... hmm. Hmm, let me think about "hold ctr + *** move: x for change cursor light size, y for change cursor light brightness" — with absolute mapping, holding ctrl instantly sets size/brightness from pointer position — one-handed, no drift, discoverable. With relative, you can fine-tune from current values.
 
@@ -448,7 +448,7 @@ symmetric lens edge: both faces bevel to a mid-plane knife rim (current 3D; fix 
 full wedge: top face slopes full thickness to the bottom rim, flat bottom (current 2D; fix 3D)
 Plus regardless: smooth the bevel profile distance (fixes ribbing/comb artifacts) and make edge/bevel slider changes fast (cached refit).
 
-Hmm wait — with option "plate bevel", the bevel height needs defining (how much of the thickness the slope consumes). I'll define: the slope consumes min(thickness, edgeWidth_world-ish)... let me think — cleanest: bevel height = min(T, W·(T/W)... no. Let me think — cleanest: bevel height h = min(thickness_world, edgeWidth_world) → slope ≤ 45°, wall = T - h. For glide2 (T=10px, W=8px): h=8px, wall 2px. For thick plates (T=39px, W=10px): h=10px, wall 29px. That reads well as "plate with chamfered rim". For rounded: quarter-round radius = h...= min(T, W). OK I'll state that in the option description: "slope height = min(thickness, bevel width), 45° ***, remaining thickness is a vertical wall".
+Hmm wait — with option "plate bevel", the bevel height needs defining (how much of the thickness the slope consumes). I'll define: the slope consumes min(thickness, edgeWidth_world-ish)... let me think — cleanest: bevel height = min(T, W·(T/W)... no. Let me think — cleanest: bevel height h = min(thickness_world, edgeWidth_world) → slope ≤ 45°, wall = T - h. For gilded orbit 2 (T=10px, W=8px): h=8px, wall 2px. For thick plates (T=39px, W=10px): h=10px, wall 29px. That reads well as "plate with chamfered rim". For rounded: quarter-round radius = h...= min(T, W). OK I'll state that in the option description: "slope height = min(thickness, bevel width), 45° ***, remaining thickness is a vertical wall".
 
 Alright — before asking, let me also quickly implement the unambiguous stuff? No — ask first, then implement all in one coherent pass. Actually the instructions say I should keep momentum; asking 3 questions in one call is one interruption. Let me do it.
 
