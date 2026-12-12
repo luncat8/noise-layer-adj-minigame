@@ -82,7 +82,7 @@ getObj().data().action()
 - placement of process text:
 	archive/ — how it was done
 	findings — reusable lessons
-	README — how to run only, <=10 lines, changes only when run instructions change
+	README — how to run only, <=10 lines
 	in-game help / tooltips — written as if the product shipped today
 - dev-process text anywhere else (README, in-game help, UI, tooltips) = defect.
 - "we added a button to sum a and b" never exists outside archive/.

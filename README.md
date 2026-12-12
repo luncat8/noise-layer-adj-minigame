@@ -1,6 +1,15 @@
-# Noise / Field
+# 2D 3D figures from Noise / Field
 
-Open `index.html` in a modern browser; no installation, build step, or network connection is required.
+![screenshot](screenshot.avif)
+
+Open `index.html`; webGPU = good 3D
+
+adjust how few layers or generative geometry moving.
+
+few possible minigames implemented
+
+---
+
 For Surface checks and real-hardware benchmarks, run `python3 run_surface-smoke.py` (or add `--no-open`).
 Logs and screenshots are saved together under `archive/logs/`; the clipboard and downloaded log match the saved log.
 The full benchmark covers 800×400 and 1920×1080 pixels, 2/4 layers, 1/6 lights, motion, bounce, and a quality/softness sweep.

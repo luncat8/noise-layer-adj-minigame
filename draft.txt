@@ -19,13 +19,14 @@ add noise texture generators:  white noise, brown and other distribution select 
 default preset:  white noise greyscale texture with white noise square alpha holes (selectable holes size, default 32x32)
 
 
+
 ### layout
 
 i suggest 4 layers each has row with controls like a table to easy edit on one screen. and similar settings near in columns
 
 ## phase 2
 
-i recommend for this phase choose white noise textures
+i recommend for this phase choose white noise textures and 1x1 or 32x32 rectangular holes as early variant to easy implement.
 - or 2 layers, top is 50% transparent
 - or 2 layers, top has pixels with 0 and 100% transparency
 - or top is mostly transparent and has sparse solid pixels
@@ -129,6 +130,9 @@ x for change cursor light size
 y for change cursor light brightness
 
 
+
+
+
 ### save load 
 save load settings to url to easy share
 
@@ -177,6 +181,12 @@ possible to select flat | "<" triangle | or sooth rounded borders between front 
 
 think what files we can share, write new plan for this.
 
+
+our geometry tiled. this mean we can use some instancing, if not yet - implement to speedup render.
+
+add wireframe view mode to quick access panel
+
+
 ## real geometry
 
 create new mode with real geometry and perspective camera.
@@ -187,3 +197,32 @@ no need CPU render fallback for this
 i tested Solid mode - it works but has some comb like shadows on top geometry.
 fix if not very complicated 
 previous attempt partially masked issue 31006ed3aa709d437e8899f87b45ee7d01a6f6d1
+
+
+
+
+
+# prototypes
+
+we have very good
+
+prototype/noise-layers/a1-claude-fable-5.2-xhigh
+
+i recommend to think is possible to combine it with current. 
+- port it to js
+- make GPU render optional with shared common js
+- or keep it separate and just deduplicate
+- or use it as main architecture
+
+problems: 
+- in sandbox it is better to test and develop js version because there is no good browser and swiftshader is slow, so good to implement new features in CPU code and port to GPU finally when all ok.
+- prototype/noise-layers/a1-claude-fable-5.2-xhigh probably has better architecture and gui. worth to use it as main, and fallback to CPU if webGL is not available
+- current gui worth to keep as separate html, and implement current generators to fable-version
+
+
+think is any good ideas from
+prototype/noise-layers/a1-ergo-1.0
+probably their generator (preset) is worth to implement in main
+
+because task is big, firstly make a plan that we will implement before proceed to other plans 2..
+
