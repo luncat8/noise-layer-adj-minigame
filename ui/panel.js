@@ -396,8 +396,8 @@ function refreshHoles() {
 }
 
 const PANEL_BACKLIGHT_TITLE = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
-const PANEL_RIM_TITLE = "Rim: adds a bounded backlit highlight to the covered side of alpha edges, strongest facing the source. Independent of transmission; needs a source behind the layer.";
-const PANEL_THIN_DISABLED_TITLE = "Disabled while solid (Thickness > 0). The saved value is kept and restored when Thickness returns to 0.";
+const PANEL_RIM_TITLE = "Rim: source-facing contour highlight, backlit on sheets and edge-lit on solids. Rim width sets the falloff.";
+const PANEL_THIN_DISABLED_TITLE = "Backlight is available only for thin sheets (Thickness 0). The saved value is restored when Thickness returns to 0.";
 
 function materialGroup() {
 	const grp = makeGroup("Material");
@@ -429,7 +429,7 @@ function materialGroup() {
 	grp.body.append(transmission.el);
 	const rimSlider = makeSlider({ label: "Rim", value: m().rim ?? 0, onInput: (v) => { m().rim = v; remember(); } });
 	grp.body.append(rimSlider.el);
-	const thinNote = elt("p", "compass-note", "Backlight and Rim are thin-sheet only; disabled while solid and restored at thickness 0.");
+	const thinNote = elt("p", "compass-note", "Backlight is thin-sheet only. Rim falloff applies to both thin-sheet contours and solid edges.");
 	grp.body.append(thinNote, elt("div", "gap"));
 
 	const thickness = makeSlider({ label: "Thickness", min: 0, max: MAX_THICKNESS, step: 0.01, value: m().thickness ?? 0, onInput: (v) => { m().thickness = v; notifySolid(); } });
@@ -483,8 +483,8 @@ function syncMaterial() {
 	r.edgeSeg.refresh();
 	r.transmission.setDisabled(solid);
 	r.transmission.el.title = solid ? PANEL_THIN_DISABLED_TITLE : PANEL_BACKLIGHT_TITLE;
-	r.rim.setDisabled(solid);
-	r.rim.el.title = solid ? PANEL_THIN_DISABLED_TITLE : PANEL_RIM_TITLE;
+	r.rim.setDisabled(false);
+	r.rim.el.title = PANEL_RIM_TITLE;
 	r.thinNote.hidden = !solid;
 	r.edgeWidth.setDisabled(!solid || edge === "flat");
 	const notes = [];

@@ -454,7 +454,7 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	g('app.toggleQuickLight()');
 	assert.equal(byId['light-dock'].hidden, false, 'the header control opens it on narrow screens');
 
-	// Flat keeps rim/backlight live on thin sheets; Solid extrudes and shades them.
+	// Solid shading keeps the shared rim controls available; Backlight is thin-sheet only.
 	g('app.switchView("solid")');
 	refs.cursor.input.checked = true;
 	refs.cursor.input.listeners.change();
@@ -509,7 +509,7 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	assert.equal(byId['light-dock'].hidden, false);
 });
 
-test('solid material controls disable and restore rim/backlight, label flat, mirror visible layers and toggle from HUD', () => {
+test('solid material controls keep rim active and disable thin-sheet backlight, mirror visible layers and toggle from HUD', () => {
 	const { sandbox, byId } = boot();
 	const g = code => vm.runInContext(code, sandbox);
 	const input = (slider, value) => { slider.input.value = String(value); slider.input.listeners.input(); };
@@ -522,7 +522,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	const optionCount = byId['preset-select'].children.reduce((n, grp) => n + grp.children.length, 0);
 	assert.equal(optionCount, g('BUILTIN_PRESETS.length'));
 
-	// Per-layer Editor controls: save rim/backlight, disable while solid, restore at thickness 0.
+	// Per-layer Editor controls: rim applies to contours; only Backlight disables while solid.
 	g('app.toggleEditor(true)');
 	const mat = g('panel.matRefs');
 	input(mat.rim, 0.75);
@@ -535,10 +535,10 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(g('app.viewKey()'), 'flat');
 
 	input(mat.thickness, 0.5);
-	assert.equal(mat.rim.input.disabled, true);
-	assert.equal(mat.transmission.input.disabled, true);
+	assert.equal(mat.rim.input.disabled, false, 'rim remains available for solid contours');
+	assert.equal(mat.transmission.input.disabled, true, 'backlight remains thin-sheet only');
 	assert.equal(mat.thinNote.hidden, false);
-	assert.equal(mat.edgeWidth.input.disabled, true, 'bevel stays disabled for Flat');
+	assert.equal(mat.edgeWidth.input.disabled, true, 'bevel stays disabled for the Flat edge profile');
 	assert.equal(g('app.world.layers[0].material.rim'), 0.75, 'saved rim retained while solid');
 	assert.equal(g('app.world.layers[0].material.transmission'), 0.4, 'saved backlight retained while solid');
 	assert.equal(g('app.viewKey()'), 'solid');
@@ -551,7 +551,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	input(mat.edgeWidth, 14);
 	assert.equal(g('app.world.layers[0].material.edgeWidth'), 14);
 
-	// Returning thickness to 0 re-enables Rim/Backlight with their exact saved values.
+	// Returning thickness to 0 enables thin-sheet Backlight with its saved value.
 	input(mat.thickness, 0);
 	assert.equal(mat.rim.input.disabled, false);
 	assert.equal(mat.transmission.input.disabled, false);
@@ -584,7 +584,7 @@ test('solid material controls disable and restore rim/backlight, label flat, mir
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.edge)')), JSON.stringify(['rounded', 'chamfer', 'rounded']));
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.thickness)')), JSON.stringify([0.2, 0.2, 0.2]));
 	assert.ok(dock.edge.el.children.every(b => !b.classList.contains('on')), 'mixed edge profiles leave no false highlight');
-	assert.equal(dock.rim.input.disabled, true);
+	assert.equal(dock.rim.input.disabled, false);
 	assert.equal(dock.backlight.input.disabled, true);
 	assert.equal(g('app.viewKey()'), 'solid');
 
@@ -704,10 +704,13 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	assert.equal(g('cursorLight.y'), 0.3);
 	assert.ok(Math.abs(g('cursorLight.z') - (1 + g('app.world.layers.length') / 10)) < 1e-9);
 	move({ clientX: 280, clientY: 140, ctrlKey: true });
-	assert.equal(g('cursorLight.x'), 0.3, 'Ctrl hover freezes position while size and brightness change');
+	assert.equal(g('cursorLight.x'), 0.3, 'Ctrl hover freezes position while changing size');
 	assert.equal(g('cursorLight.y'), 0.3);
-	assert.ok(Math.abs(g('cursorLight.radius') - 0.498) < 1e-9);
-	assert.ok(Math.abs(g('cursorLight.i') - 1.145) < 1e-9);
+	assert.ok(Math.abs(g('cursorLight.radius') - 0.3 * Math.exp(0.24)) < 1e-9);
+	assert.equal(g('cursorLight.i'), 1, 'vertical jitter during horizontal movement is ignored');
+	move({ clientX: 280, clientY: 120, ctrlKey: true });
+	assert.equal(g('cursorLight.radius'), 0.3 * Math.exp(0.24), 'vertical movement does not change size');
+	assert.ok(Math.abs(g('cursorLight.i') - 1.145) < 1e-9, 'upward vertical movement brightens');
 });
 
 test('view switches keep the render loop alive for subsequent quick-light edits', async () => {

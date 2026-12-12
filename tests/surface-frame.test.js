@@ -28,6 +28,11 @@ const close = (a, b, eps, label) => {
 };
 const linear = (v) => srgbToLinear(v / 255);
 
+test('explicit depth scale is honored regardless of slab thickness', () => {
+	const w = scene([plane(solid(80, 90, 100), { thickness: 0.8 })], { depthScale: 0.05 });
+	assert.equal(effectiveDepthScale(w), 0.05);
+});
+
 test('an opaque receiver reflects albedo with Lambert angle and inverse-square distance; off is black', () => {
 	const albedo = [linear(200), linear(120), linear(60)];
 	const back = plane(solid(200, 120, 60));

@@ -57,12 +57,10 @@ function worldSolidThickness(w) {
 	return thickness > 0 ? thickness : DEFAULT_SOLID_THICKNESS;
 }
 
-// One view rule for both renderers: the stack depth feeds the Surface plane spacing
-// and the 3D extrusion, so geometry, slab shadows and sprites keep their order. A
-// larger user Depth scale survives; the derived one is what keeps slabs stack-shaped.
+// Camera framing follows the chosen scale; rendering uses that exact saved value in both views.
 function syncStackDepth(w) {
-	w.lighting.depthScale = Math.max(SURFACE_SHADING.depthScale, worldSolidThickness(w) * SURFACE_DEPTH_SCALE);
-	if (app.camera) app.camera.stackDs = w.lighting.depthScale;
+	const scale = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(w) : (w.lighting.depthScale ?? 1);
+	if (app.camera) app.camera.stackDs = scale;
 }
 
 app.setStatus = function (msg, isError) {
@@ -217,6 +215,7 @@ app.solidPreset = function () {
 app.makeWorldSolid = function (w) {
 	const visible = w.layers.filter((l) => l.visible);
 	if (!visible.length) return false;
+	const hadSurfaceLighting = w.lighting.mode === "surface";
 	if (worldIsDark(w)) {
 		if (!solidWorldMemory.has(w)) solidWorldMemory.set(w, snapshotSolidWorld(w));
 		w.lighting.mode = "surface";
@@ -224,6 +223,9 @@ app.makeWorldSolid = function (w) {
 		spawnLight(w, 0.38, 0.36, 0, 0.75, [1, 0.84, 0.65], 0.35);
 	} else {
 		app.shadeSolid(w);
+	}
+	if (!hadSurfaceLighting && w.lighting.depthScale === 1) {
+		w.lighting.depthScale = Math.max(SURFACE_SHADING.depthScale, worldSolidThickness(w) * SURFACE_DEPTH_SCALE);
 	}
 	const preset = app.solidPreset(app.mode === "scene3d" ? "3d" : "solid");
 	for (const l of visible) {

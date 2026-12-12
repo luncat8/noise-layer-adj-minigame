@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const frameMath = require('../renderer-wgpu-3d-frame.js');
-Object.assign(globalThis, require('../camera3d.js'), frameMath);
+const surfaceLighting = require('../surface-lighting.js');
+Object.assign(globalThis, require('../camera3d.js'), surfaceLighting, frameMath);
 
 function installTileRange() {
 	globalThis.camera3dTileRange = (_camera, _z0, _z1, _period, _ox, _oy, _fog, out) => {
@@ -18,6 +19,20 @@ function layer(slot) {
 	};
 }
 
+test('3D tile culling uses layer origins relative to the centered render viewport', () => {
+	const offsets = [];
+	globalThis.camera3dTileRange = (_camera, _z0, _z1, _period, ox, oy, _fog, out) => {
+		offsets.push([ox, oy]);
+		out.ixMin = 0; out.ixMax = 0; out.iyMin = 0; out.iyMax = 0; out.count = 1; return out;
+	};
+	const layers = [layer(0)];
+	layers[0].ox = 120; layers[0].oy = -90;
+	fixture({ mode: 'surface' }, layers);
+	assert.equal(offsets.length, 1);
+	assert.ok(Math.abs(offsets[0][0] - (120 / 600 - 800 / (2 * 600))) < 1e-12);
+	assert.ok(Math.abs(offsets[0][1] - (-90 / 600 - 600 / (2 * 600))) < 1e-12);
+});
+
 function fixture(lighting, layers = [layer(2), layer(4), layer(5)]) {
 	const world = { layers, bg: '#101820', fade: 0.4, shadow: 0.3, lights: [], lighting };
 	const camera = { viewProjection: new Float32Array(16), position: [0, 0, 2], yaw: 0.4, pitch: 0.5, fog: 0.35, distance: 2, meshQuality: 'medium' };
@@ -27,6 +42,25 @@ function fixture(lighting, layers = [layer(2), layer(4), layer(5)]) {
 	frameMath.updateWgpu3dFrame(state, world, camera, 800, 600, 1, slotOf, meshOf);
 	return { state, world };
 }
+
+test('3D frame honors zero lighting controls and packs the shared rim control for solids', () => {
+	installTileRange();
+	const solidLayer = layer(0);
+	solidLayer.material.thickness = 0.8;
+	solidLayer.material.rim = 1;
+	const { state } = fixture({ mode: 'surface', ambient: 0, depthScale: 0.05, softness: 0 }, [solidLayer]);
+	const solid = state.draws[0];
+	assert.equal(state.frame[23], 0, 'zero ambient stays zero');
+	assert.equal(state.frame[92], 0, 'zero softness stays hard');
+	assert.ok(Math.abs(state.layerData[solid.layerSlot + 2] - 0.025) < 1e-8, 'the exact depth scale controls the slab position');
+	assert.equal(state.layerData[solid.layerSlot + 21], 1, 'solid edges use the same saved rim control');
+
+	const sheetLayer = layer(1);
+	sheetLayer.material.thickness = 0;
+	sheetLayer.material.rim = 0.7;
+	const sheetState = fixture({ mode: 'surface', depthScale: 0.05 }, [sheetLayer]).state;
+	assert.ok(Math.abs(sheetState.layerData[sheetState.draws[0].layerSlot + 21] - 0.7) < 1e-7, 'thin sheets retain their rim setting');
+});
 
 test('3D Quality selects bounded march steps and Softness/Shadows keep independent slots', () => {
 	installTileRange();

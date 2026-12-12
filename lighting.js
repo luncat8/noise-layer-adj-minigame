@@ -113,7 +113,10 @@ function adjustCursorLight(dz, di, maxZ, dr = 0) {
 
 function cursorLightGesture(dx, dy, shift, ctrl, maxZ) {
 	if (ctrl) {
-		adjustCursorLight(0, -dy * 0.00725, maxZ, dx * 0.00495);
+		if (Math.abs(dx) >= Math.abs(dy)) {
+			const radius = cursorLight.radius ?? DEFAULT_LIGHT_RADIUS;
+			adjustCursorLight(0, 0, maxZ, radius * Math.expm1(dx * 0.006));
+		} else adjustCursorLight(0, -dy * 0.00725, maxZ);
 		return 'size-brightness';
 	}
 	if (shift) {

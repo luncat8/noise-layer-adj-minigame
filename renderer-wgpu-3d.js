@@ -265,6 +265,18 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 		if (nl > 0.0) {
 			directDiffuse = albedo * (vec3f(1.0) - f) * (1.0 - metallic) / 3.14159265 * radiance * nl * vis;
 			color += directDiffuse + spec * radiance * nl * vis;
+			if (layer.material.x > 0.0 && rim > 0.0) {
+				let sdfTexels = textureSampleLevel(sdfField, sdfSampler, uv, i32(layer.misc.x), 0.0).r;
+				let profile = rimProfile3d(abs(sdfTexels) * layer.pad.w, layer.pad.z);
+				let lateral = length(n.xy);
+				var facing = 1.0;
+				if (lateral > 1e-6) {
+					let lobe = dot(n.xy, l.xy) / (lateral * max(length(l.xy), 1e-6) * 0.5);
+					facing = 0.06 + 0.94 * clamp(lobe, 0.0, 1.0);
+				}
+				let tint = albedo + (vec3f(1.0) - albedo) * 0.12;
+				color += tint * 4.5 * rim * profile * facing / 3.14159265 * radiance * vis;
+			}
 		} else if (hasThin) {
 			var back = albedo * transmission * (-nlRaw) / 3.14159265;
 			if (rim > 0.0) {

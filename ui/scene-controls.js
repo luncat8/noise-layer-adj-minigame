@@ -50,7 +50,7 @@ function lightingGroup() {
 	const setLighting = (key, value) => { w().lighting[key] = value; remember(); };
 	// Emission (Flat) and Surface (Solid/3D) are the top-bar views; this panel only
 	// explains the shading the active view chose.
-	grp.body.append(elt("p", "compass-note", "Flat draws emission glass; Solid and 3D shade with Surface lighting. Switch views in the top bar."));
+	grp.body.append(elt("p", "compass-note", "Ambient, depth scale, softness and rim use Surface lighting in Solid/3D, not Flat emission. Rim width controls contour falloff on thin sheets and solid edges."));
 	const status = elt("p", "compass-note");
 	status.title = "Active Surface renderer, lighting resolution, shadow sampling and one-bounce availability.";
 	grp.body.append(status);
@@ -64,7 +64,7 @@ function lightingGroup() {
 	softness.el.title = "Subtle finite-source shadow softening (0–0.04). Hard at 0; 0.02 is the default.";
 	grp.body.append(softness.el);
 	const qualityRow = elt("label", "row");
-	qualityRow.title = "Surface: source samples and lighting resolution. 3D Solid: shadow-march steps (3/6/12); low also uses one soft-shadow tap. Camera Detail controls mesh tessellation. Low is fastest.";
+	qualityRow.title = "Surface: source samples and lighting resolution. 3D Solid: shadow-march steps (3/6/12). Low uses one center tap, so softness has no visible effect in either view; medium/high add soft-shadow taps. Camera Detail controls mesh tessellation.";
 	qualityRow.append(elt("span", "row-label", "Quality"));
 	const quality = makeSeg({
 		options: [
@@ -114,7 +114,7 @@ function lightingGroup() {
 		checked: cursorLight.on,
 		onChange: (v) => { cursorLight.on = v; remember(); refreshLightDock(); },
 	});
-	grp.body.append(cursor.el, elt("p", "compass-note", "Hover: Shift+Y depth · Ctrl+X size · Ctrl+Y brightness. Down deepens; up brightens; right enlarges."));
+	grp.body.append(cursor.el, elt("p", "compass-note", "Hover: Shift+Y depth · Ctrl+X size · Ctrl+Y brightness. Up brightens; right enlarges smoothly."));
 
 	const range = makePick({
 		label: "Light z",

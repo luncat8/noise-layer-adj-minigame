@@ -226,11 +226,16 @@ const { launch } = require('./chromium-launch.cjs');
 			out.solidRoundedGrazing = await check('solid rounded contour grazing', 27, 64, 0.05);
 			solidDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'flat', edgeWidth: 8 };
 			out.solidFlatEdge = await check('solid flat edge stays front-facing', 30, 64);
-			// Solid ignores thin rim and transmission under a back light.
+			// Solid contours use the same source-facing rim strength and falloff control as sheets.
+			solidDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'chamfer', edgeWidth: 8, rim: 0, transmission: 0 };
+			scene.lights = [{ x: 0.1, y: 0.5, z: 0, i: 2, color: [1, 1, 1], radius: 0.02 }];
+			out.solidNoRim = await check('solid contour without rim', 27, 64);
+			out.solidNoRimCenter = await check('solid interior without rim', 64, 64);
 			solidDisk.material = { ...defaultMaterial(), thickness: 0.5, edge: 'chamfer', edgeWidth: 8, rim: 1, transmission: 0.8 };
-			scene.lights = [{ x: 0.5, y: 0.5, z: 1.8, i: 2, color: [1, 1, 1], radius: 0.02 }];
-			out.solidNoRim = await check('solid suppresses thin rim/transmission', 27, 64);
-			if (Math.max(...out.solidNoRim) > 1e-6) throw Error(`solid leaked thin rim/transmission: ${out.solidNoRim}`);
+			out.solidRim = await check('solid contour with shared rim', 27, 64, 0.04);
+			out.solidRimCenter = await check('solid rim does not brighten interiors', 64, 64);
+			if (!(out.solidRim[0] > out.solidNoRim[0] + 0.01)) throw Error(`solid rim failed to brighten its contour: ${JSON.stringify({ off: out.solidNoRim, on: out.solidRim })}`);
+			if (out.solidRimCenter.some((v, c) => Math.abs(v - out.solidNoRimCenter[c]) > 0.002)) throw Error('solid rim brightened the interior');
 			// Height-aware slab occlusion: source at z = 0.8 inside front slab [0.5, 1.1] shadows back.
 			solidDisk.material = { ...defaultMaterial(), thickness: 0.6, edge: 'chamfer', edgeWidth: 8 };
 			scene.layers = [solidDisk, backFull];

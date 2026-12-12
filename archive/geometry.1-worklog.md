@@ -62,3 +62,12 @@ changed: `tests/surface-geometry.test.js` — regression: binary disk normal-err
 validation: syntax checks pass; targeted geometry/solid/WebGPU tests 41/41 pass; SwiftShader `surface-browser.cjs` passes (worst relative error 0.0618).
 decisions: normal-only filtering is a bounded four-fetch fix for EDT staircase highlights; radius-35 disk RMS normal error falls 0.110 → 0.033. User-scene visual confirmation remains manual.
 next: geometry.2 Stages 1–2, standalone camera and periodic extrusion math.
+
+## Shared rim on solid contours
+plan id: cross-view rim/falloff
+changed: `surface-lighting.js`, `renderer-wgpu-surface.js`, `renderer-wgpu-3d.js`, `renderer-wgpu-3d-frame.js` — add source-facing rim to solid contours using existing shared width falloff and saved per-layer rim strength; preserve thin-sheet transmission separately.
+changed: `ui/panel.js`, `ui/light-dock.js`, `geometry.1-plan.md`, `lighting.12-plan.md` — keep Rim active on solid layers and clarify contour meaning and Ctrl-drag dominant-axis behavior.
+changed: `tests/surface-solid.test.js`, `tests/surface-browser.cjs`, `tests/webgpu-3d-frame.test.js`, `tests/boot.test.js` — assert solid edge response, zero interior contribution, rim value packing, and Rim-active/Backlight-disabled UI state.
+validation: focused Node/frame suite 42/42 pass; full Node suite 217 pass, 1 skip; WGSL validation passed separately via `naga-wasi-cli`; SwiftShader `surface-browser.cjs` passes (worst relative error 0.0618), including solid rim edge/interior behavior. `scene3d-sides-browser.cjs` currently fails its concave-hole self-shadow threshold under the accepted centered tile-culling offsets (`selfShadowChanged=2`); temporarily reverting those offsets makes the fixture pass (`281`), so this remains an unresolved 3D browser fixture/render validation item, not recorded as a pass. `npm i --no-save` dependencies were temporary and no package metadata changed.
+decisions: use one Rim strength and width function across 2D Surface, solid Surface, and 3D with view-specific contour implementations. Backlight/transmission remains thin-sheet-only. Browser validation is SwiftShader-based, not a hardware-adapter DPR pass.
+next: hardware-adapter DPR 1/2 visual pass and verify width response on outer and hole contours; broader visual/e2e parity remains open.

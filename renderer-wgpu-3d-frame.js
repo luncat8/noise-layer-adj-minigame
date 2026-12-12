@@ -12,7 +12,6 @@ const EMPTY_WGPU3D_LIGHTING = {};
 const WGPU3D_DEFAULT_ANCHOR = [0.5, 0.5];
 const WGPU3D_DROP_X = 7;
 const WGPU3D_DROP_Y = 11;
-const WGPU3D_DEPTH_SCALE = 0.3;
 
 function wgpu3dLinearChannel(value) {
 	return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -56,9 +55,7 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	const minDim = Math.min(width / dpr, height / dpr);
 	const lighting = world.lighting || EMPTY_WGPU3D_LIGHTING;
 	// Same spacing rule as the Surface frame: the stack keeps its order and depth.
-	const depthScale = typeof effectiveDepthScale === 'function'
-		? effectiveDepthScale(world)
-		: Math.max(WGPU3D_DEPTH_SCALE * (world.layers.length ? (world.layers[0].material?.thickness ?? 0) : 0), lighting.depthScale ?? 1);
+	const depthScale = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(world) : (lighting.depthScale ?? 1);
 	const emission = lighting.mode === 'emission';
 	const uniformStride = state.layerData.length / (state.draws.length * 2);
 	frame.fill(0);
@@ -109,7 +106,9 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		const frontZ = (i + 0.5) * depthScale;
 		const thickness = layer.material.thickness * depthScale;
 		const backZ = frontZ + thickness;
-		camera3dTileRange(camera, frontZ, backZ, period, layer.ox / minDim, layer.oy / minDim, Math.max(1, camera.fog * 8), state.range);
+		const viewOx = layer.ox / minDim - width / (2 * dpr * minDim);
+		const viewOy = layer.oy / minDim - height / (2 * dpr * minDim);
+		camera3dTileRange(camera, frontZ, backZ, period, viewOx, viewOy, Math.max(1, camera.fog * 8), state.range);
 		const instanceCount = Math.min(WGPU3D_INSTANCE_CAP, state.range.count);
 		if (!instanceCount) continue;
 		const isSheet = layer.material.thickness === 0;

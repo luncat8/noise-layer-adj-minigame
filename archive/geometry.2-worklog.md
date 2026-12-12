@@ -132,3 +132,10 @@ validation: `node --test tests/*.test.js` 199/199 with WGSL validation; SwiftSha
 decisions: the mesh remains the silhouette/topology source; colour UVs stay inward-pulled for alpha fringe, while geometry UVs come from world position minus drop offset. Shadow bias is unchanged because receiver/caster height agreement, not more bias, fixes the false self-shadow.
 pitfalls: a symmetric mesh descending half thickness cannot share the 2D Surface full-thickness shadow profile; keep the 3D scale explicit and test the slope.
 next: hardware-adapter DPR 1/2 visual pass on rounded/chamfer presets, especially grazing lights and narrow holes.
+
+## Viewport and lighting follow-up
+changed: `renderer-wgpu-3d-frame.js` — fix: culling uses centered layer origins; shared rim strength is packed for solid contours.
+changed: `surface-lighting.js`, `app.js` — fix: explicit depth scale passes unchanged into Surface and 3D rendering, including after a view switch.
+changed: `tests/webgpu-3d-frame.test.js`, `tests/surface-frame.test.js` — regressions: centered culling, exact `0.05` depth, zero ambient/softness, and shared rim values.
+validation: `node --test tests/*.test.js` — 217 pass, 1 skip (WGSL validator absent); later solid-rim parity coverage is recorded in the geometry.1 follow-up.
+decisions: geometry and culling share viewport coordinates; user depth scale is authoritative; rim controls are shared across thin and thick contour edges.

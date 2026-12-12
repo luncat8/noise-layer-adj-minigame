@@ -82,18 +82,20 @@ test('a front light lights the bevel that faces it and leaves the far bevel dark
 	assert.equal(right[0], 0, 'far bevel faces away from the source');
 });
 
-test('solid receivers ignore the thin-sheet rim and transmission, and thickness zero keeps them', () => {
+test('solid rim follows contour falloff while transmission remains thin-sheet-only', () => {
 	const solid = { thickness: 0.5, edge: 'chamfer', edgeWidth: 8 };
-	const lit = [light({ x: 0.5, y: 0.5, z: 2, i: 2 })];
+	const lit = [light({ x: 0.1, y: 0.5, z: 0, i: 2 })];
 	const dry = scene([plane(disk(RADIUS), solid)], lit);
 	const wet = scene([plane(disk(RADIUS), { ...solid, rim: 1, transmission: 0.8 })], lit);
-	for (const [x, y] of [[CENTER + 37 + 0.5, CENTER + 0.5], [CENTER + 30.5, CENTER + 0.5], [CENTER + 0.5, CENTER + 0.5]]) {
-		assert.deepEqual(sample(wet, x, y), sample(dry, x, y), `solid at ${x},${y}`);
-	}
-	const thin = scene([plane(disk(RADIUS), { rim: 1 })], lit);
-	const thinOff = scene([plane(disk(RADIUS), { rim: 0 })], lit);
+	const rimEdge = [CENTER - 37 - 0.5, CENTER + 0.5];
+	const interior = [CENTER + 0.5, CENTER + 0.5];
+	assert.ok(sample(wet, ...rimEdge)[0] > sample(dry, ...rimEdge)[0], 'solid contour catches a backlight');
+	assert.deepEqual(sample(wet, ...interior), sample(dry, ...interior), 'rim stays off solid interiors and transmission stays disabled');
+	const thinLit = [light({ x: 0.8, y: 0.5, z: 1, i: 2 })];
+	const thin = scene([plane(disk(RADIUS), { rim: 1 })], thinLit);
+	const thinOff = scene([plane(disk(RADIUS), { rim: 0 })], thinLit);
 	assert.ok(sample(thin, CENTER + 37 + 0.5, CENTER + 0.5)[0] > sample(thinOff, CENTER + 37 + 0.5, CENTER + 0.5)[0], 'thin rim is visible');
-	const zero = scene([plane(disk(RADIUS), { ...solid, thickness: 0, rim: 1 })], lit);
+	const zero = scene([plane(disk(RADIUS), { ...solid, thickness: 0, rim: 1 })], thinLit);
 	assert.deepEqual(sample(zero, CENTER + 37 + 0.5, CENTER + 0.5), sample(thin, CENTER + 37 + 0.5, CENTER + 0.5));
 });
 

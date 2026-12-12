@@ -1,7 +1,7 @@
 // owns: easy-access lighting dock controls and responsive visibility
 // edit for: quick Surface, cursor, rim, backlight, rim-width and visible-layer solid controls
 
-const DOCK_RIM_TITLE = "Backlit material-edge highlight strength for every layer. Requires Surface mode and a light behind the layer.";
+const DOCK_RIM_TITLE = "Source-facing contour highlight: backlit on sheets and edge-lit on solids. Rim width controls falloff; requires Surface lighting.";
 const DOCK_BACKLIGHT_TITLE = "Thin-sheet transmission for every layer; light behind a layer shines through it.";
 const DOCK_THIN_DISABLED_TITLE = "Disabled while every visible layer is solid. Saved values stay intact and restore at thickness 0.";
 
@@ -74,7 +74,7 @@ function initLightDock(host) {
 	const body = elt("div", "quick-light-body");
 	const cursor = makeCheck({
 		label: "Cursor light",
-		title: "Toggle the cursor light. Shift+move Y: depth; Ctrl+move X/Y: size/brightness. Wheel: depth; Shift+wheel: intensity.",
+		title: "Toggle the cursor light. Shift+move Y: depth; Ctrl+move X: size; Ctrl+move Y: brightness (up brightens). Wheel: depth; Shift+wheel: intensity.",
 		checked: cursorLight.on,
 		onChange: (value) => {
 			cursorLight.on = value;
@@ -217,14 +217,14 @@ function refreshLightDock() {
 	const allSolid = visible.length > 0 && visible.every((layer) => (layer.material?.thickness ?? 0) > 0);
 	const anyBevel = visible.some((layer) => (layer.material?.thickness ?? 0) > 0 && (layer.material?.edge ?? "flat") !== "flat");
 	const sharedEdge = visibleLayerEdge(world);
-	refs.rim.setDisabled(allSolid);
-	refs.rim.el.title = allSolid ? DOCK_THIN_DISABLED_TITLE : DOCK_RIM_TITLE;
+	refs.rim.setDisabled(false);
+	refs.rim.el.title = DOCK_RIM_TITLE;
 	refs.backlight.setDisabled(allSolid);
 	refs.backlight.el.title = allSolid ? DOCK_THIN_DISABLED_TITLE : DOCK_BACKLIGHT_TITLE;
 	refs.thickness.setDisabled(visible.length === 0);
 	refs.edgeWidth.setDisabled(!anyBevel);
 	const notes = [];
-	if (allSolid) notes.push("Rim and Backlight disabled while solid (saved values restore at 0).");
+	if (allSolid) notes.push("Backlight is thin-sheet only; Rim still highlights solid contours.");
 	if (anySolid && sharedEdge === "flat") notes.push("Flat is a sharp, shadow-only edge top-down.");
 	if (anySolid && world.lighting.mode !== "surface") notes.push("Solid needs Surface lighting; the top bar turns it on.");
 	refs.solidNote.textContent = notes.join(" ");

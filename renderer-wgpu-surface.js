@@ -325,7 +325,7 @@ fn visibility(P: vec3f, S: vec3f) -> f32 {
 	return t;
 }
 
-fn diffuseBRDF(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
+fn diffuseBRDF(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: vec4f, solid: bool) -> vec3f {
 	let NdotL = dot(N, L);
 	if (NdotL <= 0.0) {
 		let shape = rimShape(probe, L.xy);
@@ -336,12 +336,14 @@ fn diffuseBRDF(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, p
 	let metal = clamp(mat.z, 0.0, 1.0);
 	let f0 = mix(vec3f(F0), albedo, metal);
 	let F = f0 + (vec3f(1.0) - f0) * pow(1.0 - VdotH, 5.0);
-	return albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident;
+	var diffuse = albedo / PI * NdotL * (vec3f(1.0) - F) * (1.0 - metal) * incident;
+	if (solid) { diffuse += rimTint(albedo) * rimShape(probe, L.xy) * incident / PI; }
+	return diffuse;
 }
 
-fn brdf(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: vec4f) -> vec3f {
+fn brdf(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: vec4f, solid: bool) -> vec3f {
 	let NdotL = dot(N, L);
-	let diff = diffuseBRDF(albedo, mat, N, L, incident, probe);
+	let diff = diffuseBRDF(albedo, mat, N, L, incident, probe, solid);
 	if (NdotL <= 0.0) { return diff; }
 	let NdotV = -N.z;
 	if (NdotV <= 0.0) { return diff; }
@@ -367,7 +369,7 @@ fn brdf(albedo: vec3f, mat: vec4f, N: vec3f, L: vec3f, incident: vec3f, probe: v
 fn incident(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, probe: vec4f) -> vec3f {
 	let d = S - P;
 	if (solid) {
-		if (dot(N, d) <= 0.0) { return vec3f(0.0); }
+		if (dot(N, d) <= 0.0 && (probe.w <= 0.0 || probe.x <= 0.0)) { return vec3f(0.0); }
 	} else if (d.z >= 0.0 && mat.w <= 0.0 && (probe.w <= 0.0 || probe.x <= 0.0)) {
 		return vec3f(0.0);
 	}
@@ -399,7 +401,7 @@ fn shade(P: vec3f, S: vec3f, radius: f32, rgb: vec3f, albedo: vec3f, mat: vec4f,
 	let d = S - P;
 	let direct = incident(P, S, radius, rgb, mat, N, own, solid, probe);
 	let L = d / max(length(d), 1e-6);
-	return LightResult(brdf(albedo, mat, N, L, direct, probe), diffuseBRDF(albedo, mat, N, L, direct, probe));
+	return LightResult(brdf(albedo, mat, N, L, direct, probe, solid), diffuseBRDF(albedo, mat, N, L, direct, probe, solid));
 }
 
 fn lights(P: vec3f, albedo: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, probe: vec4f) -> LightResult {
@@ -468,9 +470,8 @@ ${withBounce ? `fn reflected(P: vec3f, own: i32, albedo: vec3f, directDiffuse: v
 			let rec = solidReceiver(pl, p.xy);
 			P.z = pl.geo.w + rec.x;
 			N = rec.yzw;
-		} else {
-			probe = rimProbe(pl, p.xy, texel.a);
 		}
+		probe = rimProbe(pl, p.xy, texel.a);
 		let lit = lights(P, albedo, pl.mat, N, k, solid, probe);
 		var rad = albedo * ambient + pl.emit.rgb + lit.total;
 		if (pl.extra.y > 0.5) {

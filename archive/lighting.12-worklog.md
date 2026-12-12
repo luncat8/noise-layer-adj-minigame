@@ -11,3 +11,9 @@
 - decisions: 400 px spans stack depth; 0.04 produces subtle contour diffusion, not a broad blur; proportional legacy presets retain their relative softness without changing the tuned gilded orbit 2 scene.
 - pitfalls: the old medium disk had a nonzero centroid and shifted shadows; explicitly parenthesize mixed WGSL boolean operators for Chromium/Tint.
 - next: manually compare the 0.02/0.04 range and hover feel at DPR 1/2 on a hardware adapter.
+
+## Cursor size gesture follow-up
+changed: `lighting.js`, `ui/scene-controls.js`, `ui/light-dock.js` — fix: dominant Ctrl-drag axis acts alone, so horizontal motion changes size without brightness drift; vertical up brightens. Radius remains proportional and smooth.
+changed: `tests/dynamic-lights.test.js`, `tests/boot.test.js` — regression: horizontal movement with vertical jitter changes only size; vertical movement changes only brightness.
+validation: full Node suite passes (217 tests, 1 WGSL-validator skip); touched-file syntax and `git diff --check` pass.
+decision: diagonal pointer noise must not couple size and brightness; keep the strongest axis for each move.

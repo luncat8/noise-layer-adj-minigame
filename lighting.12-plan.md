@@ -9,7 +9,7 @@
 ## Cursor hover
 
 - In Playground and 3D, Shift + vertical hover changes cursor depth relative to its current value: down moves deeper; 400 CSS pixels span the stack. X still follows the pointer; Y is held during the gesture.
-- Ctrl + hover changes size on X (right enlarges) and brightness on Y (up brightens); both position axes are held. Ctrl wins if both modifiers are held. Ranges are radius `0.02–2`, intensity `0.1–3`, depth `0–layerCount`.
+- Ctrl + hover changes size on X (right enlarges) and brightness on Y (up brightens); both position axes are held. Each pointer move applies only its dominant axis, so diagonal jitter cannot couple size and brightness. Ctrl wins if both modifiers are held. Ranges are radius `0.02–2`, intensity `0.1–3`, depth `0–layerCount`.
 - The first move after entering the canvas or regaining focus does not jump a value. In 3D, button-drag keeps orbit/pan behavior, and Ctrl + wheel still dollies; ordinary wheel and Shift + wheel are unchanged.
 
 ## Shadow sampling
