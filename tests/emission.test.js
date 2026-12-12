@@ -3,7 +3,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../text-mask.js'));
+Object.assign(globalThis, require('../noise.js'), require('../world.js'), require('../lighting.js'), require('../surface-geometry.js'), require('../surface-lighting.js'), require('../surface-bounce.js'), require('../text-mask.js'));
 const { createRenderer } = require('../renderer.js');
 
 const TILE = globalThis.TILE;

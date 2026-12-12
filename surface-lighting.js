@@ -413,7 +413,7 @@ function createSurfaceFrame() {
 	for (let i = 0; i < MAX_LAYERS; i++) {
 		planes.push({ layer: null, visible: false, index: 0, z: 0, z1: 0, ox: 0, oy: 0, scale: 1, period: 1, opacity: 0, roughness: 0.5, metallic: 0, transmission: 0, rim: 0, edge: 0, edgeX: 0, edgeY: 0, thickness: 0, edgeWidth: 0, profile: 'flat', sdf: null, normals: null, nx: 0, ny: 0, nz: -1, emissive: [0, 0, 0], emissiveHex: '', emissiveStrength: 0, ax: 0.5, ay: 0.5 });
 	}
-	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, rgb: [0, 0, 0] });
+	for (let i = 0; i <= MAX_LIGHTS; i++) sources.push({ x: 0, y: 0, z: 0, radius: SURFACE_MIN_RADIUS, spriteRadius: 0, rgb: [0, 0, 0] });
 	return { w: 1, h: 1, minDim: 1, depthScale: 1, ambient: 0, rimWidth: DEFAULT_RIM_WIDTH, heightShadows: false, bg: [0, 0, 0], bgHex: '', bgX: 0, bgY: 0, bgZ: 0, background: false, carrier: -1, carrierCov: 0, sampleCount: SURFACE_DISK_SAMPLES.medium, softness: DEFAULT_LIGHT_SOFTNESS, indirect: 0, shadows: true, planeCount: 0, planes, sourceCount: 0, sources };
 }
 
@@ -498,7 +498,9 @@ function buildSurfaceFrame(world, w, h, lights, lightCount, frame) {
 		const light = lights[s], src = frame.sources[s];
 		const c = light.color || DEFAULT_LIGHT_COLOR;
 		sourceWorld(light, w, h, ds, n, src);
-		src.radius = light.radius ?? DEFAULT_LIGHT_RADIUS;
+		const radius = light.radius ?? DEFAULT_LIGHT_RADIUS;
+		src.radius = light.sourceRadius ?? radius;
+		src.spriteRadius = Math.max(radius, SURFACE_MIN_RADIUS) * SURFACE_SPRITE_RADIUS;
 		src.rgb[0] = c[0] * light.i; src.rgb[1] = c[1] * light.i; src.rgb[2] = c[2] * light.i;
 	}
 	return frame;
@@ -575,9 +577,12 @@ function surfaceLightSum(frame, albedo, mat, self, out, diffuseOut) {
 	return out;
 }
 
-function addSprite(src, t, out) {
-	const r = (src.radius < SURFACE_MIN_RADIUS ? SURFACE_MIN_RADIUS : src.radius) * SURFACE_SPRITE_RADIUS;
-	const k = t * SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(surfaceP.x - src.x, surfaceP.y - src.y) / r);
+// A bilinear core keeps sub-sample bulbs visible between the four nearest sample centres.
+function addSprite(src, t, out, resolution) {
+	const dx = Math.abs(surfaceP.x - src.x), dy = Math.abs(surfaceP.y - src.y);
+	const core = Math.max(0, 1 - dx * resolution) * Math.max(0, 1 - dy * resolution);
+	const glow = radialProfile(Math.hypot(dx, dy) / src.spriteRadius);
+	const k = t * SURFACE_EMITTER_PEAK * (glow + (1 - glow) * core);
 	out[0] += src.rgb[0] * k; out[1] += src.rgb[1] * k; out[2] += src.rgb[2] * k;
 }
 
@@ -720,7 +725,8 @@ function shadeSurfaceBackground(frame, out, diffuseOut) {
 
 // CPU reference for one CSS-pixel sample: lit receivers composed front to back by coverage, so
 // receivers under opaque texels are never shaded; sprites enter at their depth, the background last.
-function shadeSurfaceSample(frame, x, y, out, bounce) {
+function shadeSurfaceSample(frame, x, y, out, bounce, step = 1) {
+	const resolution = frame.minDim / step;
 	const P = surfaceP, amb = frame.ambient;
 	const useBounce = bounce && frame.indirect > 0;
 	P.x = x / frame.minDim; P.y = y / frame.minDim;
@@ -728,7 +734,7 @@ function shadeSurfaceSample(frame, x, y, out, bounce) {
 	let t = 1, s = frame.sourceCount - 1;
 	for (let k = frame.planeCount - 1; k >= 0 && t > SURFACE_OPAQUE; k--) {
 		const pl = frame.planes[k];
-		for (; s >= 0 && frame.sources[s].z <= pl.z; s--) addSprite(frame.sources[s], t, out);
+		for (; s >= 0 && frame.sources[s].z <= pl.z; s--) addSprite(frame.sources[s], t, out, resolution);
 		const cov = shadeSurfaceReceiver(frame, x, y, k, surfaceSum, useBounce ? surfaceDirectDiffuse : null);
 		if (cov <= 0) continue;
 		if (useBounce) surfaceBounceGather(frame, bounce, x, y, k, surfaceIndirect);
@@ -741,7 +747,7 @@ function shadeSurfaceSample(frame, x, y, out, bounce) {
 		t *= 1 - cov;
 	}
 	if (t <= SURFACE_OPAQUE) return out;
-	for (; s >= 0; s--) addSprite(frame.sources[s], t, out);
+	for (; s >= 0; s--) addSprite(frame.sources[s], t, out, resolution);
 	shadeSurfaceBackground(frame, surfaceSum, useBounce ? surfaceDirectDiffuse : null);
 	if (useBounce) surfaceBounceGather(frame, bounce, x, y, frame.planeCount, surfaceIndirect);
 	const glow = frame.background ? SURFACE_EMITTER_PEAK * radialProfile(Math.hypot(P.x - frame.bgX, P.y - frame.bgY) / SURFACE_BACKGROUND_RADIUS) : 0;
@@ -756,7 +762,7 @@ function shadeSurfaceSample(frame, x, y, out, bounce) {
 function shadeSurfaceImage(frame, sw, sh, step, bytes, bounce) {
 	const px = surfacePixel;
 	for (let cy = 0; cy < sh; cy++) for (let cx = 0; cx < sw; cx++) {
-		shadeSurfaceSample(frame, (cx + 0.5) * step, (cy + 0.5) * step, px, bounce);
+		shadeSurfaceSample(frame, (cx + 0.5) * step, (cy + 0.5) * step, px, bounce, step);
 		const peak = Math.max(px[0], px[1], px[2]);
 		const k = 1 / Math.sqrt(1 + peak * peak);
 		const o = (cy * sw + cx) * 4;

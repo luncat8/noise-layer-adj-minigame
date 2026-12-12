@@ -181,6 +181,7 @@ test('prepareLights and captureLights bound and round-trip light records', () =>
 	for (const bad of [{}, 1, [1, 2], { x: -1, y: 0, z: 0, i: 0 }, { x: 0, y: 0, z: 0, i: 0, color: [1, 2] }, { x: 0, y: 0, z: 0, i: 0, radius: 0.01 }, { x: 0, y: 0, z: 0, i: 0, color: [1, 0, 0, 9] }]) {
 		assert.throws(() => lighting.prepareLights([bad]), /light/);
 	}
+	assert.throws(() => lighting.prepareLights([{ ...custom[0], sourceRadius: 0 }]), /light/);
 	assert.throws(() => lighting.prepareLights([{}, {}, {}, {}, {}, {}, {}, {}, {}]), /light/);
 	const w = world.newScene();
 	lighting.spawnLight(w, 0.3, 0.4, 1.5, 1, [1, 0.8, 0.4], 0.6);

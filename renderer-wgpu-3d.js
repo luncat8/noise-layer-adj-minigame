@@ -4,19 +4,23 @@
 const WGPU3D_LAYER_CAP = 6;
 const WGPU3D_SHADOW_STEP_CAP = 12;
 
-const wgpu3dShader = `
-struct Light { position: vec4f, color: vec4f };
+const wgpu3dFrameWGSL = `
+const LIGHT_CAP = 9;
+struct Light { position: vec4f, color: vec3f, spriteRadius: f32 };
 struct Caster { a: vec4f, b: vec4f, c: vec4f };
 struct Frame {
 	vp: mat4x4f, camera: vec4f, ambient: vec4f, viewport: vec4f,
-	lights: array<Light, 8>, shadow: vec4f, lighting: vec4f, emission: vec4f,
+	lights: array<Light, LIGHT_CAP>, shadow: vec4f, lighting: vec4f, emission: vec4f,
 	right: vec4f, up: vec4f, casters: array<Caster, 6>,
 };
+@group(0) @binding(0) var<uniform> frame: Frame;
+`;
+
+const wgpu3dShader = wgpu3dFrameWGSL + `
 struct Layer {
 	origin: vec4f, material: vec4f, misc: vec4f, tint: vec4f, emission: vec4f,
 	pad: vec4f, style: vec4f, source: vec4f,
 };
-@group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var layers: texture_2d_array<f32>;
 @group(0) @binding(2) var tileSampler: sampler;
 @group(0) @binding(3) var sdfField: texture_2d_array<f32>;
@@ -231,7 +235,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	if (frame.shadow.w > 0.5) {
 		color = albedo;
 	} else {
-	for (var i = 0; i < 8; i++) {
+	for (var i = 0; i < LIGHT_CAP; i++) {
 		if (f32(i) >= frame.viewport.z) { break; }
 		let delta = frame.lights[i].position.xyz - receiver;
 		let distance = length(delta);
@@ -248,7 +252,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 		let spec = distribution(nh, rough) * smith(nl, rough) * smith(nv, rough) * f / max(4.0 * nl * nv, 1e-4);
 		let radius = frame.lights[i].position.w;
 		let attenuation = 1.0 / (distance * distance + radius * radius);
-		let radiance = frame.lights[i].color.rgb * frame.lights[i].color.a * attenuation;
+		let radiance = frame.lights[i].color * attenuation;
 		var vis = 1.0;
 		if (frame.shadow.z > 0.5) {
 			vis = shadowOcclusion(receiver, frame.lights[i].position.xyz, own);
@@ -302,7 +306,7 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 				let bounceF = fresnel(bounceVh, f0);
 				let bounceSpec = distribution(bounceNh, rough) * smith(bounceNl, rough) * smith(bounceNv, rough) * bounceF / max(4.0 * bounceNl * bounceNv, 1e-4);
 				let bounceAttenuation = 1.0 / (bounceDistance * bounceDistance + radius * radius);
-				let bounceRadiance = frame.lights[i].color.rgb * frame.lights[i].color.a * bounceAttenuation;
+				let bounceRadiance = frame.lights[i].color * bounceAttenuation;
 				let bounceColor = (albedo * (vec3f(1.0) - bounceF) * (1.0 - metallic) / 3.14159265 + bounceSpec) * bounceRadiance * bounceNl;
 				color += min(bounceColor * (frame.lighting.y * 0.5), directDiffuse);
 			}
@@ -340,33 +344,31 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 }
 `;
 
-const wgpu3dSpriteShader = `
-struct Light { position: vec4f, color: vec4f };
-struct Caster { a: vec4f, b: vec4f, c: vec4f };
-struct Frame {
-	vp: mat4x4f, camera: vec4f, ambient: vec4f, viewport: vec4f,
-	lights: array<Light, 8>, shadow: vec4f, lighting: vec4f, emission: vec4f,
-	right: vec4f, up: vec4f, casters: array<Caster, 6>,
+const wgpu3dSpriteShader = wgpu3dFrameWGSL + `
+struct SpriteOut {
+	@builtin(position) clip: vec4f, @location(0) corner: vec2f,
+	@location(1) @interpolate(flat) light: u32, @location(2) pixels: vec2f
 };
-@group(0) @binding(0) var<uniform> frame: Frame;
-struct SpriteOut { @builtin(position) clip: vec4f, @location(0) corner: vec2f, @location(1) @interpolate(flat) light: u32 };
 @vertex fn spriteVertex(@location(0) corner: vec2f, @builtin(instance_index) index: u32) -> SpriteOut {
 	var out: SpriteOut;
 	let light = frame.lights[index];
-	let size = max(light.position.w, 0.05) * 0.125;
-	let world = light.position.xyz + (frame.right.xyz * corner.x + frame.up.xyz * corner.y) * size;
-	out.clip = frame.vp * vec4f(world, 1.0);
-	out.corner = corner;
+	let center = frame.vp * vec4f(light.position.xyz, 1.0);
+	let axis = frame.vp * vec4f(frame.right.xyz * corner.x + frame.up.xyz * corner.y, 0.0);
+	// Rasterize the whole one-pixel filter even if the projected bulb fits between samples.
+	let pixel = 2.0 * max(center.w, 1e-6) / (abs(axis.y) * frame.viewport.y);
+	let extent = max(light.spriteRadius, pixel);
+	out.clip = center + axis * extent;
+	out.corner = corner * (extent / light.spriteRadius);
+	out.pixels = corner * (extent / pixel);
 	out.light = index;
 	return out;
 }
 @fragment fn spriteFragment(input: SpriteOut) -> @location(0) vec4f {
-	let d = length(input.corner);
-	if (d > 1.0) { discard; }
 	let light = frame.lights[input.light];
-	let t = 1.0 - d * d;
-	let glow = t * t * t;
-	return vec4f(light.color.rgb * light.color.a * glow, glow);
+	let t = max(0.0, 1.0 - dot(input.corner, input.corner));
+	let weight = max(vec2f(0.0), vec2f(1.0) - abs(input.pixels));
+	let glow = mix(t * t * t, 1.0, weight.x * weight.y);
+	return vec4f(light.color * glow, glow);
 }
 `;
 
@@ -563,7 +565,7 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 			device.queue.writeBuffer(layerBuffer, 0, frameState.layerData, 0, frameState.count * 2 * uniformStride / 4);
 			device.queue.writeBuffer(tileBuffer, 0, frameState.tiles, 0, frameState.count * WGPU3D_INSTANCE_CAP * 2);
 		}
-		if (frameState.frame[98] > 0.5) {
+		if (frameState.frame[WGPU3D_SETTINGS_BASE + 6] > 0.5) {
 			pass.setPipeline(useMsaa && backgroundMsaa ? backgroundMsaa : background);
 			pass.setBindGroup(0, frameGroup);
 			pass.draw(3);

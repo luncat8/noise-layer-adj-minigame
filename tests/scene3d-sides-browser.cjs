@@ -39,7 +39,8 @@ async function run() {
 			app.camera = createCamera3d(world);
 			const cam = app.camera;
 			cam.yaw = 0.3; cam.pitch = 0.35; cam.distance = 0.62; cam.fov = 45; cam.target = [0, 0, 0.15]; cam.fog = 0;
-			const W = 420, H = 300;
+			// At this width the sticky stage is shorter than the page viewport.
+			const { clientWidth: W, clientHeight: H } = document.getElementById('canv');
 			const grab = async () => {
 				app.renderNow();
 				const canvas = await app.renderer.snapshot();

@@ -58,6 +58,43 @@ test('an opaque receiver reflects albedo with Lambert angle and inverse-square d
 	close(sample(s, x, y), [linear(60) * 0.25, linear(120) * 0.25, linear(200) * 0.25], 1e-6, 'ambient');
 });
 
+test('Ctrl+left shrinks the cursor bulb without brightening its centre or the surface', (t) => {
+	const saved = { ...cursorLight };
+	t.after(() => Object.assign(cursorLight, saved));
+	Object.assign(cursorLight, { on: true, x: 0.5, y: 0.5, z: 0, i: 0.5, radius: 0.3 });
+	const s = scene([plane(solid(110, 110, 110))], { depthScale: 0.12, quality: 'high', softness: 0.04 });
+	const centre = sample(s, 64, 64), edge = sample(s, 65, 64), surface = sample(s, 71, 64);
+	cursorLightGesture(-160, 0, false, true, 1);
+	assert.equal(cursorLight.i, 0.5);
+	close(sample(s, 64, 64), centre, 1e-12, 'same bulb peak');
+	close(sample(s, 71, 64), surface, 1e-12, 'same illumination beyond the bulb');
+	assert.ok(sample(s, 65, 64)[0] < edge[0], 'the visible bulb gets smaller');
+
+	const radius = cursorLight.radius;
+	cursorLightGesture(0, -40, false, true, 1);
+	assert.equal(cursorLight.radius, radius);
+	assert.ok(sample(s, 64, 64)[0] > centre[0], 'Ctrl+up brightens the bulb');
+	const brighter = sample(s, 71, 64);
+	assert.ok(brighter[0] > surface[0], 'Ctrl+up brightens the surface');
+	spawnLight(s, cursorLight.x, cursorLight.y, cursorLight.z, cursorLight.i);
+	cursorLight.on = false;
+	s.lights = prepareLights(captureLights(s));
+	close(sample(s, 71, 64), brighter, 1e-12, 'placing and restoring the light preserves its brightness');
+});
+
+test('minimum-size bulbs survive between sample centres at every CPU resolution', () => {
+	const s = scene([], { depthScale: 4 }, [light()]);
+	buildSurfaceFrame(s, SIZE, SIZE, scratch, gatherLights(s, scratch), frame);
+	for (const step of [1, ...Object.values(SURFACE_CPU_STEP)]) {
+		const side = SIZE / step;
+		const bytes = new Uint8ClampedArray(side * side * 4);
+		shadeSurfaceImage(frame, side, side, step, bytes);
+		for (const x of [side / 2 - 1, side / 2]) for (const y of [side / 2 - 1, side / 2]) {
+			assert.ok(bytes[4 * (y * side + x)] > 100, `missing bulb at step ${step}`);
+		}
+	}
+});
+
 test('a caster blocks only its own source; fractional, hidden, wrapped and moving casters', () => {
 	const front = plane(stripe(230, 230, 230));
 	const back = plane(solid(200, 120, 60));
@@ -234,7 +271,7 @@ test('two lights add linearly and the image encoder applies the SDR shoulder onc
 	buildSurfaceFrame(s, SIZE, SIZE, scratch, gatherLights(s, scratch), frame);
 	const bytes = new Uint8ClampedArray(4 * 4);
 	shadeSurfaceImage(frame, 2, 2, 64, bytes);
-	const px = shadeSurfaceSample(frame, 96, 32, [0, 0, 0]);
+	const px = shadeSurfaceSample(frame, 96, 32, [0, 0, 0], null, 64);
 	const k = 1 / Math.sqrt(1 + Math.max(...px) ** 2);
 	assert.deepEqual(Array.from(bytes.slice(4, 8)), [...px.map((v) => Math.round(linearToSrgb(v * k) * 255)), 255]);
 });

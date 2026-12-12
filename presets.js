@@ -433,7 +433,7 @@ function applyPresetCursor(recipe) {
 	if (!c.on) return;
 	cursorLight.z = c.z ?? cursorLight.z;
 	cursorLight.i = c.i ?? cursorLight.i;
-	cursorLight.radius = c.radius ?? cursorLight.radius;
+	if (c.radius !== undefined) cursorLight.radius = cursorLight.sourceRadius = c.radius;
 	if (c.color) cursorLight.color = c.color.slice();
 }
 

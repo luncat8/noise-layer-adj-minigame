@@ -31,7 +31,10 @@ function captureKeptLightSettings(world) {
 	return {
 		...snapshotSceneLight(world),
 		lightShadow: world.lightShadow,
-		cursor: { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, color: cursorLight.color.slice(), radius: cursorLight.radius },
+		cursor: {
+			on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, color: cursorLight.color.slice(),
+			radius: cursorLight.radius, sourceRadius: cursorLight.sourceRadius
+		},
 		materials: world.layers.map((layer) => {
 			const material = layer.material || defaultMaterial();
 			return { rim: material.rim ?? 0, transmission: material.transmission ?? 0 };
@@ -59,6 +62,7 @@ function applyKeptLightSettings(world) {
 	cursorLight.i = saved.cursor.i;
 	cursorLight.color = saved.cursor.color.slice();
 	cursorLight.radius = saved.cursor.radius;
+	cursorLight.sourceRadius = saved.cursor.sourceRadius;
 	for (let i = 0; i < world.layers.length; i++) {
 		const material = world.layers[i].material || (world.layers[i].material = defaultMaterial());
 		const values = saved.materials[Math.min(i, saved.materials.length - 1)];

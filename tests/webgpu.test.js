@@ -410,6 +410,32 @@ test('snapshot map failures and device loss release resources and allow retries'
 
 const surfaceDraws = (h) => h.calls.draws.filter((d) => d.pipeline?.fragment.module.code.includes('texture_2d_array'));
 
+test('Ctrl+left only shrinks the sprite in Surface and 3D light uniforms', (t) => {
+	const saved = { ...cursorLight };
+	t.after(() => Object.assign(cursorLight, saved));
+	cursorLight.on = true;
+	const scene = { ...world(), lighting: { ...defaultLighting(), mode: 'surface' } };
+	const camera = createCamera3d(scene), state3d = createWgpu3dFrameState(MAX_LAYERS, 256);
+	const surface = createWgpuSurfacePacker();
+	const base = SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS;
+	const pack = () => {
+		const data = surface.pack(scene, 128, 128, 1, [cursorLight], 1);
+		const { frame } = updateWgpu3dFrame(state3d, scene, camera, 128, 128, 1);
+		return [data.slice(base, base + 8), frame.slice(28, 36)];
+	};
+	const large = pack();
+	cursorLightGesture(-160, 0, false, true, 1);
+	const small = pack();
+	cursorLightGesture(0, -40, false, true, 1);
+	const brighter = pack();
+	for (let i = 0; i < large.length; i++) {
+		assert.deepEqual(small[i].slice(0, 7), large[i].slice(0, 7), 'position, falloff and radiance stay fixed');
+		assert.ok(small[i][7] > 0 && small[i][7] < large[i][7]);
+		assert.equal(brighter[i][7], small[i][7]);
+		assert.ok(brighter[i][4] > small[i][4]);
+	}
+});
+
 test('Surface mode draws one lit compose into the image target and never writes emission', async () => {
 	const h = gpuHarness();
 	window.devicePixelRatio = 2;
@@ -455,8 +481,8 @@ test('Surface mode draws one lit compose into the image target and never writes 
 		assert.deepEqual([deep[12], top[12]], [1, 0], 'array slots follow upload order');
 		assert.ok(Math.abs(top[5] - 0.2) < 1e-6 && top[8] === 0.5);
 		const src = u.slice(SURFACE_HEADER_FLOATS + MAX_LAYERS * SURFACE_PLANE_FLOATS);
-		assert.deepEqual(src.slice(0, 8), [0.75, 1, 6, 0.30000001192092896, 1, 0.8999999761581421, 0.699999988079071, 0], 'deep-first lights, depth clamped to the stack');
-		assert.deepEqual(src.slice(8, 15), [0.25, 1, 0, 0.10000000149011612, 2, 1, 0.5]);
+		assert.deepEqual(src.slice(0, 8), [0.75, 1, 6, 0.3, 1, 0.9, 0.7, 0.3 * SURFACE_SPRITE_RADIUS].map(Math.fround), 'deep-first lights, depth clamped to the stack');
+		assert.deepEqual(src.slice(8, 16), [0.25, 1, 0, 0.1, 2, 1, 0.5, 0.1 * SURFACE_SPRITE_RADIUS].map(Math.fround));
 		assert.equal(u[16], 4, 'medium quality samples four source points');
 		assert.ok(Math.abs(u[17] - 0.02) < 1e-6, 'default softness is 0.02');
 		assert.equal(u[18], 3, 'bounce buffer count includes the background');

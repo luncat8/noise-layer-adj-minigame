@@ -2,10 +2,12 @@
 // edit for: 3D lighting controls, uniform layout, visible-layer draw records
 
 const WGPU3D_INSTANCE_CAP = 169;
-const WGPU3D_LIGHT_CAP = 8;
+// Eight placed lights plus the session cursor, matching the other views.
+const WGPU3D_LIGHT_CAP = 9;
+const WGPU3D_SETTINGS_BASE = 28 + WGPU3D_LIGHT_CAP * 8;
 const WGPU3D_FRAME_FLOATS = 256;
 const WGPU3D_UNIFORM_BYTES = 128;
-const WGPU3D_CASTER_BASE = 112;
+const WGPU3D_CASTER_BASE = WGPU3D_SETTINGS_BASE + 20;
 const WGPU3D_QUALITY_STEPS = { low: 3, medium: 6, high: 12 };
 const EMPTY_WGPU3D_LIGHTS = [];
 const EMPTY_WGPU3D_LIGHTING = {};
@@ -43,11 +45,14 @@ function packWgpu3dLight(frame, offset, light, width, height, dpr, minDim, depth
 	frame[offset] = (light.x * width / dpr - width / dpr * 0.5) / minDim;
 	frame[offset + 1] = (light.y * height / dpr - height / dpr * 0.5) / minDim;
 	frame[offset + 2] = light.z * depthScale;
-	frame[offset + 3] = Math.max(0.05, light.radius ?? 0.3);
-	frame[offset + 4] = light.color?.[0] ?? 1;
-	frame[offset + 5] = light.color?.[1] ?? 0.9;
-	frame[offset + 6] = light.color?.[2] ?? 0.7;
-	frame[offset + 7] = Math.max(0, light.i ?? 1) * 20;
+	// Folding intensity into RGB leaves a separate sprite radius in the eight-float light record.
+	const radius = light.radius ?? 0.3;
+	const intensity = Math.max(0, light.i ?? 1) * 20;
+	frame[offset + 3] = Math.max(0.05, light.sourceRadius ?? radius);
+	frame[offset + 4] = (light.color?.[0] ?? 1) * intensity;
+	frame[offset + 5] = (light.color?.[1] ?? 0.9) * intensity;
+	frame[offset + 6] = (light.color?.[2] ?? 0.7) * intensity;
+	frame[offset + 7] = radius * 0.125;
 }
 
 function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, meshOf) {
@@ -67,24 +72,25 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	frame[23] = lighting.ambient || 0;
 	frame[24] = width; frame[25] = height;
 	frame[27] = Math.max(1, camera.fog * camera.distance * 8);
+	const settings = WGPU3D_SETTINGS_BASE;
 	const softness = lighting.softness ?? (typeof DEFAULT_LIGHT_SOFTNESS === 'number' ? DEFAULT_LIGHT_SOFTNESS : 0.02);
 	const maxSoftness = typeof MAX_LIGHT_SOFTNESS === 'number' ? MAX_LIGHT_SOFTNESS : 0.04;
-	frame[92] = softness < 0 ? 0 : softness > maxSoftness ? maxSoftness : softness;
-	frame[94] = world.lightShadow === 'off' ? 0 : 1;
-	frame[95] = emission ? 1 : 0;
-	frame[96] = WGPU3D_QUALITY_STEPS[lighting.quality] || WGPU3D_QUALITY_STEPS.medium;
-	frame[97] = emission ? 0 : lighting.indirect || 0;
-	frame[98] = lighting.background ? 1 : 0;
-	frame[100] = world.fade || 0;
-	frame[104] = Math.cos(camera.yaw); frame[106] = Math.sin(camera.yaw);
-	frame[108] = -Math.sin(camera.pitch) * Math.sin(camera.yaw); frame[109] = Math.cos(camera.pitch); frame[110] = Math.sin(camera.pitch) * Math.cos(camera.yaw);
+	frame[settings] = softness < 0 ? 0 : softness > maxSoftness ? maxSoftness : softness;
+	frame[settings + 2] = world.lightShadow === 'off' ? 0 : 1;
+	frame[settings + 3] = emission ? 1 : 0;
+	frame[settings + 4] = WGPU3D_QUALITY_STEPS[lighting.quality] || WGPU3D_QUALITY_STEPS.medium;
+	frame[settings + 5] = emission ? 0 : lighting.indirect || 0;
+	frame[settings + 6] = lighting.background ? 1 : 0;
+	frame[settings + 8] = world.fade || 0;
+	frame[settings + 12] = Math.cos(camera.yaw); frame[settings + 14] = Math.sin(camera.yaw);
+	frame[settings + 16] = -Math.sin(camera.pitch) * Math.sin(camera.yaw); frame[settings + 17] = Math.cos(camera.pitch); frame[settings + 18] = Math.sin(camera.pitch) * Math.cos(camera.yaw);
 	let lightCount = 0;
 	const lights = world.lights || EMPTY_WGPU3D_LIGHTS;
-	for (let i = 0; i < lights.length && lightCount < WGPU3D_LIGHT_CAP; i++) {
+	for (let i = 0; i < lights.length && lightCount < WGPU3D_LIGHT_CAP - 1; i++) {
 		packWgpu3dLight(frame, 28 + lightCount * 8, lights[i], width, height, dpr, minDim, depthScale);
 		lightCount++;
 	}
-	if (typeof cursorLight !== 'undefined' && cursorLight.on && lightCount < WGPU3D_LIGHT_CAP) {
+	if (typeof cursorLight !== 'undefined' && cursorLight.on) {
 		packWgpu3dLight(frame, 28 + lightCount * 8, cursorLight, width, height, dpr, minDim, depthScale);
 		lightCount++;
 	}
@@ -95,7 +101,7 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		visibleCount++;
 		if (!carrier) carrier = world.layers[i];
 	}
-	frame[99] = lighting.deep && carrier ? slotOf(carrier) : -1;
+	frame[settings + 7] = lighting.deep && carrier ? slotOf(carrier) : -1;
 	const rimWidth = lighting.rimWidth ?? 4;
 	const tilePx = typeof TILE !== 'undefined' ? TILE : 1024;
 	let layerIndex = 0, visibleIndex = 0;
@@ -108,7 +114,8 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		const backZ = frontZ + thickness;
 		const viewOx = layer.ox / minDim - width / (2 * dpr * minDim);
 		const viewOy = layer.oy / minDim - height / (2 * dpr * minDim);
-		camera3dTileRange(camera, frontZ, backZ, period, viewOx, viewOy, Math.max(1, camera.fog * 8), state.range);
+		// Fog only tints the mesh; even distant tiles remain visible. Use the frustum and 13×13 cap.
+		camera3dTileRange(camera, frontZ, backZ, period, viewOx, viewOy, Infinity, state.range);
 		const instanceCount = Math.min(WGPU3D_INSTANCE_CAP, state.range.count);
 		if (!instanceCount) continue;
 		const isSheet = layer.material.thickness === 0;
@@ -116,8 +123,8 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		const mesh = entry?.mesh;
 		const slot = slotOf(layer);
 		const caster = WGPU3D_CASTER_BASE + layerIndex * 12;
-		frame[caster] = layer.ox / minDim - width / dpr / minDim * 0.5;
-		frame[caster + 1] = layer.oy / minDim - height / dpr / minDim * 0.5;
+		frame[caster] = viewOx;
+		frame[caster + 1] = viewOy;
 		frame[caster + 2] = period;
 		frame[caster + 3] = frontZ;
 		frame[caster + 4] = backZ;
@@ -126,7 +133,7 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		frame[caster + 7] = layer.material.edge === 'chamfer' ? 1 : layer.material.edge === 'rounded' ? 2 : 0;
 		frame[caster + 8] = (layer.material.edgeWidth ?? 0) / minDim;
 		frame[caster + 9] = thickness;
-		frame[93] = layerIndex + 1;
+		frame[settings + 1] = layerIndex + 1;
 		const base = layerIndex * 2 * uniformStride;
 		const shadowBase = base + uniformStride;
 		const data = state.layerData;
@@ -173,6 +180,6 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 }
 
 if (typeof module !== 'undefined') module.exports = {
-	WGPU3D_INSTANCE_CAP, WGPU3D_LIGHT_CAP, WGPU3D_FRAME_FLOATS, WGPU3D_UNIFORM_BYTES, WGPU3D_CASTER_BASE, WGPU3D_QUALITY_STEPS,
+	WGPU3D_INSTANCE_CAP, WGPU3D_LIGHT_CAP, WGPU3D_SETTINGS_BASE, WGPU3D_FRAME_FLOATS, WGPU3D_UNIFORM_BYTES, WGPU3D_CASTER_BASE, WGPU3D_QUALITY_STEPS,
 	wgpu3dLinearChannel, wgpu3dColor, createWgpu3dFrameState, updateWgpu3dFrame,
 };

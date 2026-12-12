@@ -20,7 +20,8 @@ The current projected-emission shadow correction is independent of this design.
 - Each repeated tile is a flat receiver, with the existing origin, scale and wrapping.
   Alpha times layer opacity is geometric coverage, independent of normal/screen/add blend.
   A texture update, motion, hide, reorder or opacity edit affects all light and shadow passes.
-- Dynamic lights have position, linear RGB radiance, intensity and finite source radius.
+- Dynamic lights have position, linear RGB radiance, intensity, a visible `radius` and a
+  finite `sourceRadius` for receiver lighting. If omitted, `sourceRadius` defaults to `radius`.
   Clamp their effective z to [0, n] at use without rewriting saved source coordinates.
 - Background light is a source behind the stack, not an ambient term. The deepest-layer
   emitter is a coverage-masked area source and excludes its own receiver from shadow tests.
@@ -61,7 +62,7 @@ Tone mapping/SDR encoding happens only at final presentation/export.
   `0.5`, and high adds four diagonal taps at `0.5`. The sets are symmetric and shared by
   the CPU reference and WGSL; the first `SURFACE_DISK_SAMPLES[quality]` points are averaged.
   Source visibility and distance falloff are averaged before one BRDF evaluation at the
-  centre; no temporal random flicker while paused. Softness scales `radius × softness`,
+  centre; no temporal random flicker while paused. Softness scales `sourceRadius × softness`,
   defaults to `0.02` and ranges to `0.04`; 0 keeps the exact hard point model. See
   [lighting.12](lighting.12-plan.md) for preset migration and cursor hover controls.
 - **Reflected highlight:** ship direct specular reflection with diffuse shading first;
@@ -90,13 +91,13 @@ Tone mapping/SDR encoding happens only at final presentation/export.
 - `renderer.js`: CPU correctness reference with the same geometry and linear lighting at
   reduced resolution; explicit quality status, no silent switch back to Emission.
 - Allocate per-plane targets, light buffers and sample patterns at setup/resize/config
-  change, not each frame. Reuse upload caches; bound work by MAX_LAYERS, MAX_LIGHTS and
+  change, not each frame. Reuse upload caches; bound work by `MAX_LAYERS`, `MAX_LIGHTS + 1` and
   the selected source samples. Optional indirect buffers exist only while enabled.
 - Benchmark 800×400 and 1920×1080 physical pixels, 2/4 layers, 1/6 lights, stationary
   and moving tiles, with bounce off/on. Initial target: direct Surface <= 16.7 ms/frame at
   800×400 for the worst direct base-matrix case on the measured reference adapter; report
-  adapter, DPR, CPU/GPU times and quality. The global maxima remain 6 layers and 8 lights;
-  they are not the requested benchmark matrix. Test all low/medium/high qualities at hard
+  adapter, DPR, CPU/GPU times and quality. The limits are six layers, eight placed lights
+  and one session cursor, not the benchmark matrix. Test all low/medium/high qualities at hard
   and soft endpoints in a 4-layer, 1-light stationary 800×400 sweep, bounce off/on.
   `run_surface-smoke.py` serves the COI/COEP page `surface-smoke.html`, which measures real
   browser hardware and automatically saves machine-format logs and screenshots under
@@ -115,8 +116,8 @@ Keep existing staged source-off behavior; its snapshot includes any new ambient 
 
 Extend the scene schema with a new version that accepts the existing v3 format and uses
 Emission plus default dielectric materials when those fields are absent. Persist world
-lights (bounded count, finite normalized positions/depth/intensity/color/radius), lighting
-mode/settings and material fields. The cursor light remains a session tool. Reject invalid
+lights (bounded count, normalized x/y, finite depth/intensity/colour, `radius` and optional
+`sourceRadius` each in `0.02–2`), lighting settings and material fields. The cursor light remains a session tool. Reject invalid
 settings before atomic scene replacement; image import preserves material settings.
 Save PNG pixels use the active renderer mode and metadata restores the same appearance;
 HDR export remains independent. Add explicit bounds and round-trip tests before release.

@@ -17,6 +17,7 @@ function rendererFallback(renderer) {
 	const previous = $("canv");
 	const canvas = previous.cloneNode(false);
 	previous.replaceWith(canvas);
+	wireCanvasInput(canvas);
 	const cpu = createRenderer(canvas);
 	app.replaceRenderer(cpu);
 	rendererLabel(cpu);
@@ -24,6 +25,112 @@ function rendererFallback(renderer) {
 	app.applyViewCamera(app.viewKey());
 	app.syncUi();
 	app.setStatus("WebGPU device lost; switched to CPU.", true);
+}
+
+const canvasInput = { x: NaN, y: NaN, pointers: new Map(), tap: false };
+
+function resetCanvasHover() {
+	canvasInput.x = canvasInput.y = NaN;
+}
+
+function cancelCanvasInput() {
+	canvasInput.pointers.clear();
+	canvasInput.tap = false;
+	resetCanvasHover();
+}
+
+function wireCanvasInput(canv) {
+	cancelCanvasInput();
+	const pointers = canvasInput.pointers;
+	let button, travel;
+	const norm = (e) => {
+		const w = canv.clientWidth, h = canv.clientHeight;
+		if (!w || !h) return null;
+		// Match the renderer's content area, excluding the mobile stage's bottom border.
+		const r = canv.getBoundingClientRect();
+		return [(e.clientX - r.left) / w, (e.clientY - r.top) / h];
+	};
+	canv.addEventListener("pointerdown", (e) => {
+		if (app.mode === "match") return;
+		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		canv.setPointerCapture(e.pointerId);
+		canvasInput.tap = pointers.size === 1 && e.button === 0 && !e.shiftKey;
+		if (pointers.size === 1) { button = e.button; travel = 0; }
+	});
+	const moveCamera = (point, dx, dy, shift) => {
+		// Per-finger deltas keep the surviving finger anchored when a pinch ends.
+		if (pointers.size === 2) {
+			const [a, b] = pointers.values();
+			const other = point === a ? b : a;
+			const x = point.x - other.x, y = point.y - other.y;
+			const factor = Math.max(1, Math.hypot(x - dx, y - dy)) / Math.max(1, Math.hypot(x, y));
+			app.cameraDolly(factor, dx / 2, dy / 2);
+			return;
+		}
+		if (pointers.size !== 1) return;
+		if (button === 2 || button === 1 || shift) app.cameraPan(dx, dy);
+		else app.cameraOrbit(dx, dy);
+	};
+	canv.addEventListener("pointermove", (e) => {
+		if (app.mode === "match") return;
+		const point = pointers.get(e.pointerId);
+		if (!point && (pointers.size || e.buttons)) return;
+		const prev = point || canvasInput;
+		const dx = Number.isFinite(prev.x) ? e.clientX - prev.x : 0;
+		const dy = Number.isFinite(prev.y) ? e.clientY - prev.y : 0;
+		canvasInput.x = e.clientX; canvasInput.y = e.clientY;
+		if (point) {
+			point.x = e.clientX; point.y = e.clientY;
+			travel += Math.abs(dx) + Math.abs(dy);
+			if ((dx || dy) && (e.ctrlKey || e.shiftKey)) canvasInput.tap = false;
+			if (app.mode === "scene3d") return moveCamera(point, dx, dy, e.shiftKey);
+			if (pointers.size > 1) return;
+		}
+		const z = cursorLight.z;
+		const gesture = cursorLightGesture(dx, dy, e.shiftKey, e.ctrlKey, app.world.layers.length);
+		if (gesture === 'size-brightness') return;
+		const p = norm(e);
+		if (!p) return;
+		if (app.mode === "scene3d") {
+			app.cameraPointer(p[0], p[1], gesture === 'depth' ? z : undefined);
+			return;
+		}
+		cursorLight.x = p[0];
+		if (gesture !== 'depth') cursorLight.y = p[1];
+	});
+	const endDrag = (e) => {
+		const point = pointers.get(e.pointerId);
+		if (!point) return;
+		pointers.delete(e.pointerId);
+		travel += Math.abs(e.clientX - point.x) + Math.abs(e.clientY - point.y);
+		if (e.type !== "pointerup" || travel >= 4 || e.shiftKey) canvasInput.tap = false;
+		if (e.type !== "pointerup") resetCanvasHover();
+	};
+	canv.addEventListener("pointerup", endDrag);
+	canv.addEventListener("pointercancel", endDrag);
+	canv.addEventListener("lostpointercapture", endDrag);
+	canv.addEventListener("pointerleave", resetCanvasHover);
+	canv.addEventListener("contextmenu", (e) => { if (app.mode === "scene3d" && pointers.size && button === 2) e.preventDefault(); });
+	canv.addEventListener("click", (e) => {
+		// A browser can send a click even after a long Ctrl-drag. Non-pointer clicks have no travel.
+		if (app.mode === "match" || (e.detail && !canvasInput.tap)) return;
+		canvasInput.tap = false;
+		const p = norm(e);
+		if (!p) return;
+		if (app.mode === "scene3d") app.cameraSpawn(p[0], p[1]);
+		else app.lightSpawnAt(p[0], p[1]);
+	});
+	canv.addEventListener("wheel", (e) => {
+		e.preventDefault();
+		const unit = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 16 : 100;
+		if (app.mode === "scene3d") {
+			if (e.ctrlKey) app.cameraDolly(Math.exp(e.deltaY / unit * 0.14));
+			else app.lightWheel(e.deltaY / unit, e.shiftKey);
+			return;
+		}
+		if (app.mode !== "playground") return;
+		app.lightWheel(e.deltaY / unit, e.shiftKey);
+	}, { passive: false });
 }
 
 function wireAndStart(renderer, fallback) {
@@ -46,94 +153,8 @@ function wireAndStart(renderer, fallback) {
 	$("btn-hide").addEventListener("click", () => app.toggleUi(false));
 	$("hud-show").addEventListener("click", () => app.toggleUi(true));
 
-	const canv = $("canv");
-	const drag = { down: false, button: 0, x: 0, y: 0, travel: 0, pointers: new Map() };
-	const pointer = { x: NaN, y: NaN };
-	const resetPointer = () => { pointer.x = pointer.y = NaN; };
-	const norm = (e) => {
-		const r = canv.getBoundingClientRect();
-		if (!r.width || !r.height) return null;
-		return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
-	};
-	canv.addEventListener("pointerdown", (e) => {
-		if (app.mode !== "scene3d") return;
-		drag.pointers.set(e.pointerId, [e.clientX, e.clientY]);
-		if (drag.pointers.size === 1) {
-			drag.down = true; drag.button = e.button; drag.x = e.clientX; drag.y = e.clientY; drag.travel = 0;
-			canv.setPointerCapture(e.pointerId);
-		}
-	});
-	canv.addEventListener("pointermove", (e) => {
-		const p = norm(e);
-		if (!p) return;
-		const dx = Number.isFinite(pointer.x) ? e.clientX - pointer.x : 0;
-		const dy = Number.isFinite(pointer.y) ? e.clientY - pointer.y : 0;
-		pointer.x = e.clientX; pointer.y = e.clientY;
-		if (app.mode === "playground" || app.mode === "scene3d") {
-			const gesture = !drag.down && (e.shiftKey || e.ctrlKey) ? cursorLightGesture(dx, dy, e.shiftKey, e.ctrlKey, app.world.layers.length) : '';
-			if (gesture) {
-				if (gesture === 'depth') cursorLight.x = p[0];
-				return;
-			}
-		}
-		if (app.mode === "scene3d") {
-			app.cameraPointer(p[0], p[1]);
-			if (!drag.down || !drag.pointers.has(e.pointerId)) return;
-			drag.pointers.set(e.pointerId, [e.clientX, e.clientY]);
-			if (drag.pointers.size === 2) {
-				const pts = [...drag.pointers.values()];
-				const mid = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
-				const dist = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
-				if (drag.pinch) app.cameraDolly(drag.pinch / Math.max(1, dist));
-				drag.pinch = dist; drag.x = mid[0]; drag.y = mid[1];
-				return;
-			}
-			const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-			drag.travel += Math.abs(dx) + Math.abs(dy);
-			drag.x = e.clientX; drag.y = e.clientY;
-			if (drag.button === 2 || drag.button === 1 || e.shiftKey) app.cameraPan(dx, dy);
-			else app.cameraOrbit(dx, dy);
-			return;
-		}
-		if (app.mode !== "playground") return;
-		cursorLight.x = p[0];
-		cursorLight.y = p[1];
-	});
-	const endDrag = (e) => {
-		if (app.mode !== "scene3d") return;
-		const wasSingle = drag.pointers.size === 1 && drag.pointers.has(e.pointerId);
-		drag.pointers.delete(e.pointerId);
-		if (drag.pointers.size < 2) drag.pinch = 0;
-		if (!wasSingle) { drag.down = drag.pointers.size > 0; return; }
-		drag.down = false;
-		if (drag.travel < 4 && drag.button === 0 && !e.shiftKey) {
-			const p = norm(e);
-			if (p) app.cameraSpawn(p[0], p[1]);
-		}
-	};
-	canv.addEventListener("pointerup", endDrag);
-	canv.addEventListener("pointercancel", endDrag);
-	canv.addEventListener("pointerleave", resetPointer);
-	window.addEventListener("blur", () => { resetPointer(); rememberKeptLightSettings(app.world); });
-	canv.addEventListener("contextmenu", (e) => { if (app.mode === "scene3d" && drag.down) e.preventDefault(); });
-	canv.addEventListener("click", (e) => {
-		if (app.mode !== "playground") return;
-		const p = norm(e);
-		if (!p) return;
-		app.lightSpawnAt(p[0], p[1]);
-	});
-	canv.addEventListener("wheel", (e) => {
-		e.preventDefault();
-		const unit = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 16 : 100;
-		if (app.mode === "scene3d") {
-			if (e.ctrlKey) app.cameraDolly(Math.exp(e.deltaY / unit * 0.14));
-			else app.lightWheel(e.deltaY / unit, e.shiftKey);
-			return;
-		}
-		if (app.mode !== "playground") return;
-		app.lightWheel(e.deltaY / unit, e.shiftKey);
-	}, { passive: false });
-
+	wireCanvasInput($("canv"));
+	window.addEventListener("blur", () => { cancelCanvasInput(); rememberKeptLightSettings(app.world); });
 	window.addEventListener("keyup", (e) => {
 		if (e.key === 'Shift' || e.key === 'Control') rememberKeptLightSettings(app.world);
 	});

@@ -81,11 +81,12 @@ test('rim scenes isolate background and cursor light and persist their layered m
 	assert.equal(scenePresets.buildPresetWorld(cursor).lighting.background, false);
 	assert.equal(cursor.cursor.on, true);
 	assert.equal(cursor.cursor.z, cursor.layers.length);
-	const prior = { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, radius: cursorLight.radius, color: cursorLight.color };
+	const prior = { ...cursorLight };
 	scenePresets.applyPresetCursor(cursor);
 	assert.equal(cursorLight.on, true);
 	assert.equal(cursorLight.z, 3);
 	assert.equal(cursorLight.i, 1.1);
+	assert.equal(cursorLight.sourceRadius, cursor.cursor.radius);
 	assert.deepEqual(cursorLight.color, [0.55, 0.82, 1]);
 	scenePresets.applyPresetCursor(background);
 	assert.equal(cursorLight.on, false);
@@ -121,7 +122,7 @@ test('gilded orbit 2 keeps the gilded orbit tuning, retitled 3D and lit only by 
 
 test('solid presets cover rounded, chamfer, cursor and flat profiles and round-trip through v7', () => {
 	const ids = ['solid-rounded-ceramic', 'solid-chamfer-slate', 'solid-cursor-relief', 'solid-flat-slabs'];
-	const prior = { on: cursorLight.on, z: cursorLight.z, i: cursorLight.i, radius: cursorLight.radius, color: cursorLight.color };
+	const prior = { ...cursorLight };
 	for (const id of ids) {
 		const recipe = scenePresets.BUILTIN_PRESETS.find(p => p.id === id);
 		assert.ok(recipe, id);

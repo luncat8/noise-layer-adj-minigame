@@ -122,11 +122,18 @@ app.flushPendingWork = function () {
 	return true;
 };
 
+function adoptWorld(world) {
+	app.world = world;
+	applyKeptLightSettings(world);
+	// A shorter stack must not wait until the next size gesture to move the light in depth.
+	cursorLight.z = clampLightZ(cursorLight.z, world.layers.length);
+}
+
 app.newScene = function () {
 	const view = app.viewKey();
+	cancelCanvasInput();
 	resetLightPreset();
-	app.world = newScene(app.world);
-	applyKeptLightSettings(app.world);
+	adoptWorld(newScene(app.world));
 	app.sel = 0;
 	resetLightOff();
 	// A new scene follows the active view, exactly like a view switch would fit it.
@@ -309,6 +316,7 @@ app.switchView = function (key) {
 	syncStackDepth(w);
 	app.applyViewCamera(key);
 	if (app.mode !== spec.render) app.setMode(spec.render);
+	else cancelCanvasInput();
 	prepareViewFields(key);
 	app.syncUi();
 	app.renderNow();
@@ -364,6 +372,7 @@ app.setMode = function (mode) {
 		mode = "playground";
 		app.setStatus("3D needs WebGPU on this device; staying in the current view.", true);
 	}
+	cancelCanvasInput();
 	app.mode = mode;
 	document.body.dataset.mode = mode;
 	if (mode === "match" && !matchScene.generated) app.matchGenerate();
@@ -390,10 +399,11 @@ app.cameraPan = function (dx, dy) {
 	app.renderNow();
 };
 
-app.cameraDolly = function (factor) {
+app.cameraDolly = function (factor, dx = 0, dy = 0) {
 	const cam = app.ensureCamera();
 	cam.distance = Math.max(0.25, Math.min(18, cam.distance * factor));
-	app.renderNow();
+	if (dx || dy) app.cameraPan(dx, dy);
+	else app.renderNow();
 };
 
 app.cameraReset = function () {
@@ -401,16 +411,23 @@ app.cameraReset = function () {
 	app.renderNow();
 };
 
-app.cameraPointer = function (u, v) {
+app.cameraPointer = function (u, v, previousZ) {
 	const cam = app.ensureCamera();
-	const ray = camera3dRay(cam, u, v);
-	const hit = [0, 0, 0];
+	const hit = cam.hit;
 	const canv = $("canv");
 	const w = (canv && canv.clientWidth) || window.innerWidth || 800;
 	const h = (canv && canv.clientHeight) || window.innerHeight || 400;
 	const ds = typeof effectiveDepthScale === 'function' ? effectiveDepthScale(app.world) : (app.world.lighting.depthScale ?? 1);
-	if (!camera3dPlaneHit(ray, cursorLight.z * ds, hit)) return false;
 	const minDim = Math.min(w, h);
+	updateCamera3d(cam, w / h);
+	// Depth gestures hold the bulb's screen Y (wheel: both axes), not its world coordinates.
+	if (previousZ !== undefined) {
+		const x = (cursorLight.x - 0.5) * w / minDim, y = (cursorLight.y - 0.5) * h / minDim;
+		if (!camera3dProject(cam, x, y, previousZ * ds, hit)) return false;
+		u ??= hit[0];
+		v = hit[1];
+	}
+	if (!camera3dPlaneHit(camera3dRay(cam, u, v), cursorLight.z * ds, hit)) return false;
 	cursorLight.x = (hit[0] * minDim + w * 0.5) / w;
 	cursorLight.y = (hit[1] * minDim + h * 0.5) / h;
 	return true;
@@ -511,8 +528,7 @@ app.renderNow = function () {
 };
 
 app.applyPreparedScene = function (prepared) {
-	app.world = prepared.world;
-	applyKeptLightSettings(app.world);
+	adoptWorld(prepared.world);
 	resetLightOff();
 	app.applyViewCamera(app.viewKey());
 	Object.assign(matchScene, prepared.match);
@@ -528,8 +544,7 @@ app.applyPreparedScene = function (prepared) {
 };
 
 app.applyImageTextures = function (pixels) {
-	app.world = prepareImageTextures(app.world, pixels);
-	applyKeptLightSettings(app.world);
+	adoptWorld(prepareImageTextures(app.world, pixels));
 	lightPresetState.world = app.world;
 	app.lastTime = 0;
 	updateCompass(app.world, selLayer());
@@ -539,8 +554,10 @@ app.applyImageTextures = function (pixels) {
 
 // Wheel delta is in notches: down deepens the cursor light, shift-wheel brightens it.
 app.lightWheel = function (delta, shift) {
+	const z = cursorLight.z;
 	if (shift) adjustCursorLight(0, -delta * 0.1, app.world.layers.length);
 	else adjustCursorLight(delta * 0.25, 0, app.world.layers.length);
+	if (app.mode === "scene3d" && cursorLight.z !== z) app.cameraPointer(null, null, z);
 	rememberKeptLightSettings(app.world);
 };
 

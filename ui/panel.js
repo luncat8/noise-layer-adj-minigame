@@ -206,6 +206,7 @@ function buildRows() {
 		rm.addEventListener("click", (e) => {
 			e.stopPropagation();
 			panel.world.layers.splice(i, 1);
+			cursorLight.z = clampLightZ(cursorLight.z, panel.world.layers.length);
 			buildRows();
 			panel.act.select(Math.max(0, Math.min(i < panel.sel ? panel.sel - 1 : panel.sel, panel.world.layers.length - 1)));
 		});

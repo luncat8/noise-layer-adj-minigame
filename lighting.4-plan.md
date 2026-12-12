@@ -20,9 +20,10 @@ Controls (in the standalone Light panel, applying while paused):
   `between k-(k+1)` for every existing gap (labels follow the current layer count),
   `above all`. Spawned lights copy the current cursor-light intensity.
 - **Cursor light** checkbox — a light that follows the pointer.
-- **Click on the canvas** spawns a light at the cursor position (playground mode only) at
-  the cursor light's current z and intensity. Hard cap 8 spawned lights; the oldest is
-  dropped.
+- **Click on the canvas** places a light at the current depth and intensity, with the
+  cursor’s visible and physical radii. A drag or interrupted press does not count as a click
+  ([lighting.12](lighting.12-plan.md)). Keep up to eight placed lights plus the cursor,
+  dropping the oldest placed light first.
 - **Wheel** over the canvas changes the cursor light's z (0.25 per notch, deeper on scroll
   down, clamped to [0, layer count]); **Shift+wheel** changes its intensity (0.1 per notch,
   clamped to [0.1, 3]). Trackpad pinch arrives as ctrl+wheel and follows the same path.
@@ -45,8 +46,8 @@ Emission composition stays one deep-to-front pass over the emission accumulator 
 3. Lights left after the loop (those in front of every layer) are inserted last.
 
 Insertion order gives each light exactly the occlusion of the layers in front of it, and
-lights never attenuate each other. Lights are screen-space fixed (normalized x, y, radius
-`0.3 * min(w, h)`); intensity multiplies peak radiance. GPU peak is `4 * intensity` linear;
+lights never attenuate each other. Flat lights use normalized x, y and glow radius
+`radius × min(w, h)` (default `radius = 0.3`); intensity multiplies peak radiance. GPU peak is `4 * intensity` linear;
 the CPU path stacks alpha-1 draws (SDR clips above white, matching the phase-3 CPU
 contract). Colors stay in the warm family of the existing sources.
 
@@ -89,8 +90,8 @@ shows only its own cutouts and unlit surfaces stay untouched.
   rebuild when the layer count changes. `ui/ui.js` gains `setPickOptions` shared by
   `makePick`.
 - `app.js` / `main.js`: action wrappers and canvas event wiring — click spawns, pointer
-  move positions the cursor light, wheel (with shift) adjusts z/intensity, all guarded to
-  playground mode.
+  move positions the cursor light, wheel (with shift) adjusts z/intensity. Match bypasses
+  lighting; [geometry.2](geometry.2-plan.md) specifies perspective input.
 - `renderer.js`, `renderer-wgpu.js`: own their drawing. GPU emission sources draw
   additively into the live emission target (loadOp load), or into one source-local target
   for projected shadows. GPU punches use destination attenuation blending with the shared
@@ -98,9 +99,8 @@ shows only its own cutouts and unlit surfaces stay untouched.
   reusable Canvas2D source target and destination-out masks. Offset shadows reuse the
   compose shadow path with per-draw offsets;
   uniform buffers grow to the new worst-case draw counts.
-- Persistence of spawned lights (capture/prepare of `world.lights`, restoring them on
-  open) is explicitly the next plan stage; opening a scene this stage simply starts with no
-  spawned lights. Saved PNG pixels still include whatever lights were on screen.
+- [Lighting.5](lighting.5-plan.md) defines persistence for placed lights. The session cursor
+  can appear in the saved PNG pixels but does not become a placed light in the metadata.
 
 ## Delivery and validation
 

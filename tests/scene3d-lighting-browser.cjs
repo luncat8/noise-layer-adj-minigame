@@ -113,8 +113,27 @@ async function run() {
 			const shadowsOff = await render();
 			world.lightShadow = 'offset';
 			const shadows = diff(shadowsOff, await render());
-			return { background, deep, fade, dropShadow, emissionBounce, surfaceBackground, surfaceDeep, surfaceFade, surfaceDropShadow, bounce, quality, shadows };
+
+			// The ninth source must illuminate geometry, not just draw a tiny billboard.
+			camera3dPreset(app.camera, 'top');
+			world.lightShadow = 'off';
+			while (world.lights.length < MAX_LIGHTS) spawnLight(world, 0.2, 0.2, 0, 0.05);
+			const crowded = await render();
+			Object.assign(cursorLight, { on: true, x: 0.6, y: 0.5, z: 0, i: 0.25, radius: 0.3 });
+			const large = await render();
+			cursorLightGesture(-500, 0, false, true, world.layers.length);
+			const tiny = await render();
+			const ninth = diff(crowded, tiny);
+			const shrink = diff(large, tiny);
+			shrink.maxIncrease = 0;
+			for (let i = 0; i < large.length; i += 4) shrink.maxIncrease = Math.max(shrink.maxIncrease, tiny[i] - large[i]);
+			cursorLightGesture(0, -40, false, true, world.layers.length);
+			const brighten = diff(tiny, await render());
+			return { background, deep, fade, dropShadow, emissionBounce, surfaceBackground, surfaceDeep, surfaceFade, surfaceDropShadow, bounce, quality, shadows, ninth, shrink, brighten };
 		});
+		assert.ok(metrics.ninth.changed > 1000, `the cursor must still light surfaces: ${JSON.stringify(metrics.ninth)}`);
+		assert.ok(metrics.shrink.changed > 0 && metrics.shrink.changed < 1000 && metrics.shrink.maxIncrease <= 1, `Ctrl+left shrinks only the bulb: ${JSON.stringify(metrics.shrink)}`);
+		assert.ok(metrics.brighten.changed > 1000, `Ctrl+up changes receiver lighting: ${JSON.stringify(metrics.brighten)}`);
 		for (const key of ['background', 'deep', 'fade', 'dropShadow', 'bounce', 'quality', 'shadows']) assert.ok(metrics[key].changed > 20, `${key} must change 3D pixels: ${JSON.stringify(metrics[key])}`);
 		for (const key of ['emissionBounce', 'surfaceDropShadow']) assert.equal(metrics[key].changed, 0, `${key} must stay quiet outside its mode: ${JSON.stringify(metrics[key])}`);
 		for (const key of ['surfaceBackground', 'surfaceDeep', 'surfaceFade']) assert.ok(metrics[key].changed > 20, `${key} must reach Solid mode: ${JSON.stringify(metrics[key])}`);

@@ -198,6 +198,10 @@ async function run() {
 		await page.waitForFunction(() => app.renderer.presentation === 'cpu');
 		assert.equal(await page.evaluate(() => app.world === savedWorld && app.world.layers[0].ox === 73 && !document.getElementById('btn-save').disabled), true);
 		assert.equal(await page.evaluate(() => app.paused), original.paused);
+		await page.evaluate(() => app.toggleUi(false));
+		await page.mouse.click(320, 240);
+		assert.deepEqual(await page.evaluate(() => [app.world.lights.at(-1)?.x, app.world.lights.at(-1)?.y]), [0.4, 0.4], 'light placement survives device loss');
+		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ ...metrics, validationErrors: errors.length, fallback: 'cpu', gpuPngRoundtrip: 'pass', browser: await browser.version() }));
 	} finally {
 		await browser.close();

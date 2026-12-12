@@ -120,7 +120,7 @@ function initLightDock(host) {
 			rememberKeptLightSettings(lightDockState.world);
 		},
 	});
-	rimWidth.el.title = "Rim width in CSS pixels for all layers. Narrow rims keep a constant-bright edge; wider rims fade with distance from the border.";
+	rimWidth.el.title = "Rim width in CSS pixels for all layers. Zero turns it off. Flat uses a quarter-width contour, at least 1 px; Solid and 3D fade inward from the edge.";
 	body.append(rimWidth.el);
 
 	const afterSolid = () => {

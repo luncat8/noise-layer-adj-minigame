@@ -7,8 +7,11 @@ const LIGHTING_QUALITIES = ['low', 'medium', 'high'];
 const DEFAULT_LIGHT_COLOR = [1, 0.9, 0.7];
 const DEFAULT_LIGHT_RADIUS = 0.3;
 const LEGACY_MIN_PRESET_SOFTNESS = 0.18;
-// Session tool: z lives in stack units (0 = above all, n = under all) and is clamped on use.
-const cursorLight = { on: false, x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 0.9, 0.7], radius: 0.3 };
+// Resizing the visible bulb must not shrink the source disk used for falloff and soft shadows.
+const cursorLight = {
+	on: false, x: 0.5, y: 0.5, z: 0, i: 1, color: [1, 0.9, 0.7],
+	radius: DEFAULT_LIGHT_RADIUS, sourceRadius: DEFAULT_LIGHT_RADIUS
+};
 const lightOff = { stage: 0, snap: null };
 
 function pickCarrier(world, result) {
@@ -28,6 +31,22 @@ function transmissionProduct(coverages) {
 		t *= 1 - (c < 0 ? 0 : c > 1 ? 1 : c);
 	}
 	return t;
+}
+
+function emissionFeather(softness) {
+	return Math.min(0.24, Math.max(0, (softness ?? 0) * 6));
+}
+
+function emissionRimLight(lighting, lights, count) {
+	if (lighting.rimWidth === 0) return 0;
+	let power = lighting.background || lighting.deep ? 1 : 0;
+	for (let i = 0; i < count; i++) power += lights[i].i;
+	return Math.min(1.5, power);
+}
+
+// The Flat contour is a quarter-width band in CSS pixels. The shared distance field is in tile texels.
+function emissionRimBand(width, scale) {
+	return Math.max(1, (width ?? DEFAULT_RIM_WIDTH) / 4) * TILE / (SPAN * scale);
 }
 
 function backgroundSource(w, h, result = {}) {
@@ -81,11 +100,13 @@ function lightRangeOptions(n) {
 function spawnLight(world, x, y, z, i, color, radius) {
 	if (!world.lights) world.lights = [];
 	if (world.lights.length >= MAX_LIGHTS) world.lights.shift();
+	// A tilted camera can see past the normalized viewport. Only placed lights are saved.
 	const light = {
-		x, y, z, i,
-		color: color ? color.slice() : cursorLight.color ? cursorLight.color.slice() : DEFAULT_LIGHT_COLOR.slice(),
-		radius: radius !== undefined ? radius : cursorLight.radius !== undefined ? cursorLight.radius : DEFAULT_LIGHT_RADIUS
+		x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), z, i,
+		color: (color ?? cursorLight.color ?? DEFAULT_LIGHT_COLOR).slice(),
+		radius: radius ?? cursorLight.radius ?? DEFAULT_LIGHT_RADIUS
 	};
+	if (radius === undefined && light.radius !== cursorLight.sourceRadius) light.sourceRadius = cursorLight.sourceRadius;
 	world.lights.push(light);
 	return light;
 }
@@ -113,11 +134,8 @@ function adjustCursorLight(dz, di, maxZ, dr = 0) {
 
 function cursorLightGesture(dx, dy, shift, ctrl, maxZ) {
 	if (ctrl) {
-		// One axis per control: X drives size, Y drives brightness, so a diagonal
-		// drag can never couple them (the dominant-axis version brightened on left drags).
 		const radius = cursorLight.radius ?? DEFAULT_LIGHT_RADIUS;
-		adjustCursorLight(0, 0, maxZ, radius * Math.expm1(dx * 0.006));
-		adjustCursorLight(0, -dy * 0.00725, maxZ);
+		adjustCursorLight(0, -dy * 0.00725, maxZ, radius * Math.expm1(dx * 0.006));
 		return 'size-brightness';
 	}
 	if (shift) {
@@ -241,25 +259,31 @@ function prepareLights(data) {
 			if (!Array.isArray(entry.color) || entry.color.length !== 3) throw Error('Invalid light settings.');
 			color = entry.color.map((v) => num(v, 0, 4));
 		}
-		return {
+		const light = {
 			x: num(entry.x, 0, 1), y: num(entry.y, 0, 1), z: num(entry.z, -10, 10), i: num(entry.i, 0, 4),
 			color, radius: entry.radius === undefined ? DEFAULT_LIGHT_RADIUS : num(entry.radius, 0.02, 2)
 		};
+		if (entry.sourceRadius !== undefined) light.sourceRadius = num(entry.sourceRadius, 0.02, 2);
+		return light;
 	});
 }
 
 function captureLights(world) {
 	const src = world.lights || [];
-	return src.map((l) => ({
-		x: l.x, y: l.y, z: l.z, i: l.i,
-		color: l.color ? l.color.slice() : DEFAULT_LIGHT_COLOR.slice(),
-		radius: l.radius !== undefined ? l.radius : DEFAULT_LIGHT_RADIUS
-	}));
+	return src.map((l) => {
+		const light = {
+			x: l.x, y: l.y, z: l.z, i: l.i,
+			color: (l.color ?? DEFAULT_LIGHT_COLOR).slice(),
+			radius: l.radius ?? DEFAULT_LIGHT_RADIUS
+		};
+		if (l.sourceRadius !== undefined) light.sourceRadius = l.sourceRadius;
+		return light;
+	});
 }
 
 if (typeof module !== 'undefined') module.exports = {
 	MAX_LIGHTS, MAX_RIM_WIDTH, LIGHTING_MODES, LIGHTING_QUALITIES, DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_RADIUS,
-	cursorLight, pickCarrier, transmissionProduct, backgroundSource, carrierSource,
+	cursorLight, pickCarrier, transmissionProduct, emissionFeather, emissionRimLight, emissionRimBand, backgroundSource, carrierSource,
 	lightAnchorFor, prepareLighting, prepareLights, captureLights, lightStopZ, lightRangeOptions, spawnLight, gatherLights,
 	adjustCursorLight, cursorLightGesture, normalizeLightingSoftness, cycleSceneLight, resetLightOff, lightShadowVec, lightPunchFactor
 };

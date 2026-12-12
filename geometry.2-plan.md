@@ -119,12 +119,12 @@ Note on `rounded` bevel smoothness: when `edge === 'rounded'` and `roughness < 0
 
 ## Instanced periodic tiling
 
-Each layer tile covers `[0, period) × [0, period)` where `period = SPAN * layer.scale / minDim` in world units, offset by `(layer.ox, layer.oy) / minDim`.
+Each layer tile covers `[0, period) × [0, period)` where `period = SPAN * layer.scale / minDim` in world units, offset by `((layer.ox, layer.oy) − (w, h) / 2) / minDim` in the centred viewport. Use the same offset for the frustum bounds, caster and mesh.
 
-- Every frame, intersect the camera frustum's 4 corner rays (plus near/far corners when looking parallel to the stack) against the slab bounds `[z_i, z_i + T_i]`, clamped by the horizon fog radius `R_fog`.
+- Intersect the frustum edges with the slab `[z_i, z_i + T_i]`, including near and far corners inside the slab. Fog tints geometry; it must not remove tiles from the drawing range.
 - Convert the intersected AABB into integer tile indices `[ixMin..ixMax] × [iyMin..iyMax]`, capped at `MAX_TILE_INSTANCES = 169` (`13 × 13` centered around the camera look target on that plane).
 - Pack instance `(offsetX, offsetY)` pairs into one preallocated uniform/storage buffer and execute **one `drawIndexed(indexCount, instanceCount)` per visible layer**.
-- Apply exponential/smoothstep linear-light horizon fog toward `world.bg` starting at `0.55 * R_fog` and reaching `1.0` at `R_fog` so repeated tiles fade cleanly into the backdrop at grazing angles.
+- Mix toward `world.bg` in linear light using camera-to-fragment XY distance. Smoothstep from zero at `0.55 × R_fog` to `camera.fog` at `R_fog = max(1, 8 × camera.fog × camera.distance)`.
 
 ## Perspective camera and interaction
 
@@ -149,11 +149,11 @@ Canvas controls when `app.mode === 'scene3d'`:
 
 - **Left drag:** orbit `yaw` and `pitch`.
 - **Right drag / middle drag / Shift + left drag:** pan `target` along the camera's local right/up basis (prevent context menu only during an active right-drag).
-- **Wheel:** adjust `cursorLight.z` (Shift + wheel adjusts `cursorLight.i`), matching Playground depth/intensity scaling.
+- **Wheel:** adjust `cursorLight.z` while holding the projected screen position. Shift + wheel adjusts `cursorLight.i`, matching Playground intensity scaling.
 - **Ctrl + wheel:** multiplicative dolly (`distance *= exp(delta * 0.14)`).
-- **Short left click** (pointer travel `< 4` CSS px): spawn a light at the camera ray's intersection with plane `z = cursorLight.z * depthScale` (clamped inside `[0, 1]` world viewport bounds when `cursorLight.on` or holding no modifier, skipping drag releases so orbiting never litters accidental lights).
-- **Pointer move:** project cursor ray onto `z = cursorLight.z * depthScale` so `cursorLight` glides naturally across the chosen 3D depth plane.
-- **Touch:** 1-finger orbit; 2-finger pinch dolly + midpoint pan.
+- **Short left click** (pointer travel `< 4` CSS px): intersect the camera ray with `z = cursorLight.z * depthScale`. Clamp only the placed light’s normalized X/Y to `[0, 1]` so the resulting scene is valid on reload. Ignore cancelled, panned, pinched and interrupted presses.
+- **Pointer move:** normalize to the canvas content area, excluding the mobile border. Use the current viewport aspect when projecting the cursor ray onto `z = cursorLight.z * depthScale`. Shift hover changes depth and follows screen X at the previous projected Y. Ctrl hover holds position and adjusts visible size on X and intensity on Y.
+- **Touch:** the 3D canvas handles one-finger orbit and two-finger pinch dolly + midpoint pan. Keep coordinates per pointer so lifting one finger resumes orbit from the remaining finger, not the midpoint.
 - **Keyboard:** `R` resets camera to **Hero**; `Space` pauses/resumes layer drift while **camera orbit stays active**; `H` toggles UI.
 
 ## Shading, shadows and lighting
@@ -169,8 +169,8 @@ Canvas controls when `app.mode === 'scene3d'`:
   - both `flat` vertical walls and symmetric `chamfer` / `rounded` bevel heights (updating `edgeHeight` in the 3D shader for the symmetric `h_front` / `h_back` interval),
   - concave hole self-shadowing across narrow cutouts,
   - thin-sheet casters in mixed stacks.
-  Reusing `sdfArray` avoids allocating up to 8 omnidirectional cubemaps (`48` shadow passes per frame).
-- **Light sprites:** render each active point light (and `cursorLight` when enabled) as a camera-facing additive HDR quad sprite tested against the `depth24plus` scene depth buffer (depth write off), so lights weaving behind extruded struts naturally hide and peek through holes.
+  Reusing `sdfArray` avoids an omnidirectional cubemap and six shadow passes per source.
+- **Light sprites:** reserve space for eight placed lights and the session cursor. Render each as a camera-facing additive HDR quad sprite tested against the `depth24plus` scene depth buffer (depth write off), so lights weaving behind extruded struts naturally hide and peek through holes. Keep the visible radius separate from falloff and cover the four nearest samples even for subpixel bulbs ([lighting.13](lighting.13-plan.md)).
 - **Ambient fill:** `ambient * albedo * (1 - metallic)` plus a gentle directional vertical modulation (`0.8 + 0.2 * (-N.y)`) when `ambient > 0` so orthogonal walls remain distinguishable; `ambient === 0` remains exact zero.
 - **Entering `3D` from an unlit Emission scene:** remember the previous lighting snapshot (`WeakMap` on `world`), switch to `surface` mode, and if zero lights/ambient/background/deep emitters are active, add a warm key light front-left (`z = 0`) and subtle ambient (`0.14`, `depthScale = 0.2`) so 3D geometry is immediately readable. Returning to `Playground` restores the prior Emission lighting if the user kept light presets on `scene` and `Keep on scene change` off.
 - **Entering `3D` when all layers have `thickness === 0`:** show the spaced thin 3D planes immediately and display a brief status hint pointing to `Solid` or `Thickness`.
@@ -181,9 +181,9 @@ The Playground lighting controls keep their meaning in `scene3d` instead of goin
 
 - **`Quality` (Surface sampling → Solid shading):** `lighting.quality` selects a 3/6/12-step shadow-march budget. `low` also collapses finite-source softness to one center tap; `medium` and `high` keep the five-tap disk when `softness > 0`. The step count lives in `frame.lighting.x`, with `WGPU3D_SHADOW_STEP_CAP` as the hard loop cap. The Camera panel's `Detail` remains the geometry control (mesh tessellation); `Quality` alone drives light-sampling cost, mirroring the 2D split between lighting resolution and source samples.
 - **`Bounce` (Surface one-bounce → Solid fill):** `lighting.indirect` adds one virtual mirrored light per real light — the source reflected across the receiving layer's mid-plane (`S' = (S.xy, 2·z_plane − S.z)`) — evaluated with the same BRDF at `indirect · 0.5` energy and capped by the receiver's direct diffuse, the same cap rule `surface-bounce.js` uses. The fragment reads warm light returning from the slab below it, which is the one-bounce story of a stacked scene, at one extra light evaluation instead of a second GPU pass.
-- **`Background light` (Emission backdrop → Emission backdrop):** `lighting.background` draws a screen-space warm radial backdrop before the mesh pass, additively over the cleared `world.bg`. Geometry and depth then cover it normally, so holes reveal the same warm `BG_RGB` glow as Playground emission's `backgroundSource` without consuming a point-light slot.
-- **`Deep` (deepest-layer emitter → Emission):** `lighting.deep` keeps the 2D `pickCarrier` rule — the deepest visible layer gains a warm periodic radial emissive term on its draw. `frame.lighting.w` carries that layer's texture slot, while `Layer.source` carries its world anchor and radius; upper geometry occludes it through the shared depth buffer.
-- **`Depth fade` (Emission per-layer fade → Emission):** `world.fade` fades each emission layer toward `world.bg` by stack depth: the fragment mixes `color → frame.bg` by `fade · depth01`, with `depth01` the layer's normalized distance from the front of the visible stack (computed CPU-side per draw). Solid mode keeps horizon fog on the Camera panel's `Fog` slider (`camera.fog`), which is the depth cue for lit geometry; the two controls never act in the same mode.
+- **`Background light` (both modes):** `lighting.background` draws a screen-space warm radial backdrop before the mesh pass, additively over the cleared `world.bg`. Geometry and depth then cover it normally, so holes reveal the same warm `BG_RGB` glow as Playground emission's `backgroundSource` without consuming a point-light slot.
+- **`Deep` (both modes):** `lighting.deep` keeps the 2D `pickCarrier` rule — the deepest visible layer gains a warm periodic radial emissive term on its draw. `frame.lighting.w` carries that layer's texture slot, while `Layer.source` carries its world anchor and radius; upper geometry occludes it through the shared depth buffer.
+- **`Depth fade` (both modes):** mix toward `world.bg` by `world.fade × depth01`, where `depth01` is the normalized distance from the front of the visible stack. This is independent of the Camera panel’s horizon fog.
 - **`Drop shadow` (Emission offset copy → Emission):** `world.shadow` renders each emission layer twice — first a copy of the same mesh tinted toward `world.bg` at `world.shadow` strength, offset by the 2D compose direction (7, 11) CSS px scaled into world units and pushed slightly behind in `z`, then the unmodified layer. Each visible layer owns two aligned `layerData` slots so queue writes cannot mutate an earlier encoded draw; the copy costs one extra instanced draw only while `world.shadow > 0` in emission.
 
 ## Scene persistence (`v6 → v7`) and presets
@@ -226,7 +226,7 @@ The Playground lighting controls keep their meaning in `scene3d` instead of goin
 1. **Stage 1 — `camera3d.js` + `tests/camera3d.test.js`:** orbit camera state, view/proj/inverse matrices in right-handed `+x/+y/+z` WebGPU `[0, 1]` NDC, ray unprojection, frustum tile-range bounds, damping, presets, and validation.
 2. **Stage 2 — `mesh-extrude.js` + `tests/mesh-extrude.test.js`:** box-downsampled sub-pixel periodic SDF, asymptotic-decider Marching Squares, quad-merged interiors with T-junction stitching, watertight symmetric `flat` / `chamfer` / `rounded` profiles with normalized `h ∈ [0, 1]`, crease-angle wall normals, periodic seam closure, and `MAX_LAYER_TRIS` fallback.
 3. **Stage 3 — `renderer-wgpu-3d.js` + `renderer-wgpu.js` + `tests/webgpu-3d.test.js`:** depth buffer, optional 4× MSAA resolving to the shared `rgba16float` HDR target, lazy GPU mesh upload/eviction/disposal, instanced tile draws, PBR direct BRDF with perspective `V`, border-clamped wall albedo, thin-sheet 3D planes, horizon fog, and wireframe overlay.
-4. **Stage 4 — 3D shadows & light sprites + `tests/scene3d-browser.cjs`:** periodic `r16float` SDF slab shadow march for symmetric 3D profiles + finite-source soft shadows, depth-tested additive HDR point-light billboards, and headless SwiftShader WebGPU visual/pixel verification.
+4. **Stage 4 — 3D shadows & light sprites + `tests/cursor-browser.cjs`:** periodic `r16float` SDF slab shadow march for symmetric 3D profiles + finite-source soft shadows, depth-tested additive HDR point-light billboards, and headless SwiftShader WebGPU visual/pixel verification.
 5. **Stage 5 — HUD switch, canvas controls & `ui/camera-controls.js`:** `#mode-3d` (disabled without WebGPU), graceful device-loss drop to `playground`, orbit/pan/zoom/touch/`R`/click-spawn routing, camera-while-paused, unlit-emission default lighting snapshot/restore, context-aware `Flat` edge note, and boot test coverage.
 6. **Stage 6 — Scene `v6 → v7`, `3D` presets & real-adapter evidence:** schema bump with `v3–v6` migration, 4 built-in `3D` presets in `3D` optgroup, `surface-smoke.js` 3D benchmark fixture (`mesh_build_ms`, `tris`, `gpu_mesh_bytes`, `frame_ms`), and manual hardware pass.
 7. **Stage 7 — mesh build cost and wheel modifiers:** omit fully empty cells from the mesh partition; use direct wrapped central differences for integer grid nodes while retaining bilinear samples for fractional points; route unmodified wheel to cursor depth/intensity and Ctrl+wheel to camera dolly, with benchmark and boot coverage.
@@ -245,7 +245,8 @@ The Playground lighting controls keep their meaning in `scene3d` instead of goin
   - Adversarial `1px` rain tile respects `MAX_LAYER_TRIS` without throwing or stalling.
   - `thickness` and `depthScale` changes leave `layer.mesh3d` cached (no rebuild).
 - **WebGPU lifecycle (`tests/webgpu-3d.test.js`):** layout byte-size assertion on 3D uniform struct, lazy upload once per mesh key, old `GPUBuffer` destroyed on rebuild/layer removal/device loss, depth/MSAA targets rebuilt cleanly on resize, CPU renderer exposes `has3D: false`.
-- **Browser GPU checks (`tests/scene3d-sides-browser.cjs` and `tests/scene3d-lighting-browser.cjs` on SwiftShader WebGPU):**
+- **Browser GPU checks (`tests/scene3d-sides-browser.cjs`, `tests/scene3d-lighting-browser.cjs` and `tests/cursor-browser.cjs` on SwiftShader WebGPU):**
+  - In a narrow window, use the actual canvas size. Keep the upper-left tile under the Hero camera ray with Fog at zero; its hole must cast a visible shadow. Check the cursor near the lower border with the UI visible and hidden.
   - Orbiting from `Top` to `Side` reveals non-zero `flat` extruded vertical wall pixels lit by a lateral light.
   - `chamfer` and `rounded` bevel highlights shift as camera orbits (perspective `V` verification).
   - `Back` view renders real back faces lit by a rear light without inverted culling.

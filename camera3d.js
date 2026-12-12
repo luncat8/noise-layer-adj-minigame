@@ -46,6 +46,7 @@ function createCamera3d(world) {
 	camera.inverseView = new Float64Array(16);
 	camera.inverseProjection = new Float64Array(16);
 	camera.corners = new Float64Array(24);
+	camera.hit = new Float64Array(3);
 	camera.ray = { origin: new Float64Array(3), direction: new Float64Array(3) };
 	camera.goal = new Float64Array([camera.yaw, camera.pitch, camera.distance]);
 	camera.damping = false;
@@ -115,6 +116,15 @@ function camera3dUnproject(camera, x, y, z, out, offset = 0) {
 }
 
 // Screen coordinates are normalized CSS fractions, independent of DPR.
+function camera3dProject(camera, x, y, z, out) {
+	const m = camera.viewProjection;
+	const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+	if (w <= 0) return false;
+	out[0] = 0.5 + 0.5 * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
+	out[1] = 0.5 - 0.5 * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
+	return true;
+}
+
 function camera3dRay(camera, u, v, out = camera.ray) {
 	camera3dUnproject(camera, u * 2 - 1, 1 - v * 2, 1, out.direction);
 	let length = 0;
@@ -178,5 +188,5 @@ function captureCamera3d(camera) {
 
 if (typeof module !== 'undefined') module.exports = {
 	CAMERA3D_NEAR, CAMERA3D_FAR, MAX_TILE_INSTANCES, CAMERA3D_PRESETS, defaultCamera, validateCamera3d,
-	createCamera3d, updateCamera3d, camera3dPreset, camera3dRay, camera3dPlaneHit, camera3dUnproject, camera3dTileRange, captureCamera3d
+	createCamera3d, updateCamera3d, camera3dPreset, camera3dProject, camera3dRay, camera3dPlaneHit, camera3dUnproject, camera3dTileRange, captureCamera3d
 };

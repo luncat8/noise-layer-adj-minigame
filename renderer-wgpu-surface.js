@@ -19,7 +19,6 @@ const BG_R: f32 = ${SURFACE_BACKGROUND_RADIUS};
 const CARRIER_RGB = ${v3(SURFACE_CARRIER_RGB)};
 const CARRIER_R: f32 = ${SURFACE_CARRIER_RADIUS};
 const MIN_RADIUS: f32 = ${SURFACE_MIN_RADIUS};
-const SPRITE_R: f32 = ${SURFACE_SPRITE_RADIUS};
 const OPAQUE: f32 = ${SURFACE_OPAQUE};
 const MIN_ROUGH: f32 = ${SURFACE_MIN_ROUGHNESS};
 const F0: f32 = ${SURFACE_F0_DIELECTRIC};
@@ -46,7 +45,7 @@ const DISK: array<vec2f, 8> = array<vec2f, 8>(
 // emit: emissive rgb, lod | extra: array slot, carrier flag, anchor u, anchor v | srf: rim
 // solid: thickness (world), bevel width (CSS px), profile index, back z (world, = front when thin)
 struct Plane { geo: vec4f, mat: vec4f, emit: vec4f, extra: vec4f, srf: vec4f, solid: vec4f };
-struct Source { pos: vec4f, rgb: vec4f };
+struct Source { pos: vec4f, rgb: vec3f, spriteRadius: f32 };
 // carrier.zw carry rim width (device px) and device scale alongside emitter metadata.
 struct Frame {
 	view: vec4f, bg: vec4f, bgLight: vec4f, carrier: vec4f, sample: vec2f, bounce: vec2f,
@@ -408,7 +407,7 @@ fn lights(P: vec3f, albedo: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, 
 	var sum = LightResult(vec3f(0.0), vec3f(0.0));
 	for (var s = 0u; s < u32(f.bg.w); s++) {
 		let src = f.sources[s];
-		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb.rgb, albedo, mat, N, own, solid, probe);
+		let shaded = shade(P, src.pos.xyz, src.pos.w, src.rgb, albedo, mat, N, own, solid, probe);
 		sum.total += shaded.total; sum.diffuse += shaded.diffuse;
 	}
 	if (f.bgLight.w > 0.5) {
@@ -432,7 +431,10 @@ fn lights(P: vec3f, albedo: vec3f, mat: vec4f, N: vec3f, own: i32, solid: bool, 
 
 fn sprite(s: u32, xy: vec2f) -> vec3f {
 	let src = f.sources[s];
-	return src.rgb.rgb * PEAK * profile(distance(xy, src.pos.xy) / (max(src.pos.w, MIN_RADIUS) * SPRITE_R));
+	let delta = abs(xy - src.pos.xy);
+	let weight = max(vec2f(0.0), vec2f(1.0) - delta * f.view.x);
+	let glow = profile(length(delta) / src.spriteRadius);
+	return src.rgb * PEAK * mix(glow, 1.0, weight.x * weight.y);
 }
 `;
 }
@@ -572,7 +574,7 @@ function createWgpuSurfacePacker(slotOf, lodOf) {
 		for (let s = 0; s < frame.sourceCount; s++) {
 			const src = frame.sources[s], o = base + s * SURFACE_SOURCE_FLOATS;
 			data[o] = src.x; data[o + 1] = src.y; data[o + 2] = src.z; data[o + 3] = src.radius;
-			data[o + 4] = src.rgb[0]; data[o + 5] = src.rgb[1]; data[o + 6] = src.rgb[2];
+			data[o + 4] = src.rgb[0]; data[o + 5] = src.rgb[1]; data[o + 6] = src.rgb[2]; data[o + 7] = src.spriteRadius;
 		}
 		return data;
 	};

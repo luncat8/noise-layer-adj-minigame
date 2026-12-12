@@ -13,3 +13,29 @@
 - decisions: emission ambient is an additive per-layer pass so upper-layer occlusion stays free; emission rim is a contour glow because sprite lights have no receiver normal; 3D Solid shares the emission frame slots instead of growing a second lighting path.
 - pitfalls: `tests/boot.test.js` takes roughly five minutes (slow CPU compositing), so run it with a generous timeout; the emission rim mask is cached per layer and band width and invalidated on upload.
 - next: hardware-adapter DPR 1/2 visual pass of the emission rim and Solid background/deep/fade, then re-check the SwiftShader browser matrix.
+
+## Cursor bulb size and brightness
+- plan id: lighting.13 — independent cursor axes.
+- changed: `lighting.js`, `presets.js`, `light-presets.js` — keep the source disk at its preset/default radius; preserve it on placement, scene round-trip and kept-light restore.
+- changed: `surface-lighting.js`, `renderer-wgpu-surface.js` — separate visible sprite radius from inverse-square falloff and finite-source sampling.
+- changed: `renderer-wgpu-3d-frame.js`, `renderer-wgpu-3d.js` — fold intensity into RGB to fit both radii in each eight-float light record for mesh and sprite draws.
+- changed: `renderer.js`, `renderer-wgpu.js` — Flat scales the glow with the bulb radius on both backends; CPU reuses its gradient during resizing.
+- changed: `tests/surface-frame.test.js`, `tests/webgpu.test.js`, `tests/light-presets.test.js`, `tests/lighting.test.js`, `tests/projected-shadows-browser.cjs` — rendered peak, footprint, receiver, light records and persistence checks.
+- validation: `node --test tests/*.test.js` 223/223 including WGSL; syntax and diff checks pass. Chromium/SwiftShader Surface, 3D lighting and projected-shadow checks pass.
+- validation: 160 CSS px Ctrl+left at fixed intensity previously raised the linear centre sample 3.65 → 11.22; now unchanged. Chromium pointer checks at DPR 1/2: no red-channel increase on shrink in Flat, Solid or 3D; Ctrl+up raises output at fixed size.
+- validation: paused `3d-gilded-orbit-2` at 480×360 in SwiftShader: Ctrl+left shrank radius 0.26 → 0.09955 with intensity 1.15 and zero changed pixels outside 20 px of the bulb. Ctrl+up raised intensity to 1.44 without resizing.
+- decision: separate bulb geometry rather than compensating intensity at one distance; the original gain depended on the receiver's distance.
+- next: check the cursor glow on a physical HDR display in Gilded Orbit 2.
+
+## Rendered-light regressions
+- plan id: lighting.13 — Flat controls, minimum bulb and light capacity.
+- changed: `lighting.js`, `renderer.js`, `renderer-wgpu.js`, `ui/light-dock.js` — fix: ambient, softness and width-gated Flat rim on both backends; repeat the periodic alpha-distance mask instead of assigning a canvas to `fillStyle`.
+- changed: `surface-lighting.js`, `renderer-wgpu-surface.js`, `renderer-wgpu-3d.js` — fix: bilinear bulb core at the actual sample spacing, including reduced CPU resolution and the projected 3D pixel footprint.
+- changed: `renderer-wgpu-3d-frame.js`, `renderer-wgpu-3d.js` — fix: reserve the ninth slot for the cursor. Background, deep and fade use floats 106–108; casters start at 120.
+- changed: `tests/{emission,surface-frame,webgpu-3d-frame}.test.js`, `tests/{projected-shadows,surface,scene3d-lighting,cursor}-browser.cjs` — cover real contours, tiny bulbs, source capacity and receiver invariance.
+- validation: `node --test tests/*.test.js` 226/226 including WGSL, no skips. `node --check` on touched scripts and `git diff --check` pass. All eight Chromium runners pass on CPU or SwiftShader as applicable.
+- validation: at DPR 1/2, Flat ambient, softness, rim and width each changed the intended samples on CPU and GPU. No interior/hole leaks; moving then painting over a seam removes its rim. Projected half-opacity transmission stays at half.
+- validation: 0.36 px bulbs on a black Surface gave CPU/GPU minimum red peaks of 179/179 instead of 7/7. GPU covered bulb RGB = 0. CPU sample steps 1/2/4/8 pass.
+- validation: with eight placed lights in 3D the cursor affected 31,924 pixels. Ctrl+left changed 130 pixels, max red increase 0; Ctrl+up changed 31,427. Ten CPU/GPU pointer checks across Flat/Solid/3D at DPR 1/2 showed no red increase when shrinking.
+- decision: filter only the sprite, not direct illumination, bounce or shadow visibility. A pass-count assertion cannot detect a full-canvas tint or a missing subpixel source.
+- next: compare moving bulbs, rim width and grazing shadows on a physical HDR adapter at DPR 1/2.

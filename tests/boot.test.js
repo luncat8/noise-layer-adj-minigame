@@ -291,6 +291,11 @@ test('GPU loss replaces canvas and renderer without restarting session or loop',
 	assert.equal(rendered, 1);
 	notify({ message: 'lost' });
 	assert.notEqual(byId.canv, gpuCanvas);
+	byId.canv.listeners.pointermove({ clientX: 200, clientY: 300 });
+	byId.canv.listeners.wheel({ deltaY: 100, preventDefault() {} });
+	byId.canv.listeners.click({ clientX: 200, clientY: 300 });
+	const light = world.lights.at(-1);
+	assert.deepEqual([light.x, light.y, light.z], [0.25, 0.75, 0.25], 'the replacement CPU canvas still receives light gestures');
 	assert.equal(disposed, 1);
 	assert.equal(app.renderer.presentation, 'cpu');
 	assert.equal(byId['btn-save'].disabled, false);
@@ -507,6 +512,15 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	assert.equal(byId['light-dock'].hidden, true);
 	g('app.toggleQuickLight()');
 	assert.equal(byId['light-dock'].hidden, false);
+
+	g('cursorLight.z = 3; app.toggleEditor(true)');
+	g('panel.rowRefs[0].el.children.find(b => b.title === "Remove").listeners.click({ stopPropagation() {} })');
+	assert.equal(g('cursorLight.z'), 2, 'removing a layer clamps the cursor before the next size gesture');
+	g('setKeepLightSettings(true, app.world); app.toggleEditor(false)');
+	g('const oneLayer = captureScene(); oneLayer.world.layers.length = 1; restoreScene(oneLayer)');
+	assert.equal(g('cursorLight.z'), 1, 'restoring a smaller stack bounds the kept cursor immediately');
+	g('cursorLightGesture(-50, 0, false, true, app.world.layers.length)');
+	assert.equal(g('cursorLight.z'), 1, 'resizing does not shift the source in depth');
 });
 
 test('solid material controls keep rim active and disable thin-sheet backlight, mirror visible layers and toggle from HUD', () => {
@@ -697,15 +711,19 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	assert.ok(Math.abs(g('app.cameraDollyFactor') - Math.exp(0.14)) < 1e-12);
 	assert.equal(JSON.stringify(g('app.lightWheelCall')), '[1,true]', 'Ctrl+wheel does not adjust the light');
 	const move = gpu.byId.canv.listeners.pointermove;
-	g('cursorLight.x = 0.2; cursorLight.y = 0.3; cursorLight.z = 1; cursorLight.i = 1; cursorLight.radius = 0.3;');
-	move({ clientX: 200, clientY: 120, shiftKey: true });
+	g('updateCamera3d(app.camera, 2); cursorLight.z = 1; cursorLight.i = 1; cursorLight.radius = 0.3;');
+	move({ clientX: 200, clientY: 120 });
 	move({ clientX: 240, clientY: 160, shiftKey: true });
-	assert.equal(g('cursorLight.x'), 0.3, 'Shift hover follows only the unconsumed x axis');
-	assert.equal(g('cursorLight.y'), 0.3);
-	assert.ok(Math.abs(g('cursorLight.z') - (1 + g('app.world.layers.length') / 10)) < 1e-9);
+	const { x, y, z } = g('cursorLight');
+	assert.ok(Math.abs(z - (1 + g('app.world.layers.length') / 10)) < 1e-9);
+	const hit = [];
+	const ray = g('camera3dRay(app.camera, 240 / 800, 120 / 400)');
+	assert.ok(g('camera3dPlaneHit')(ray, z * g('effectiveDepthScale(app.world)'), hit));
+	assert.ok(Math.abs(x - (hit[0] / 2 + 0.5)) < 1e-9, 'Shift follows screen X through the tilted camera');
+	assert.ok(Math.abs(y - (hit[1] + 0.5)) < 1e-9, 'Shift holds screen Y even as depth changes');
 	move({ clientX: 280, clientY: 140, ctrlKey: true });
-	assert.equal(g('cursorLight.x'), 0.3, 'Ctrl hover freezes position while changing size');
-	assert.equal(g('cursorLight.y'), 0.3);
+	assert.equal(g('cursorLight.x'), x, 'Ctrl hover freezes position while changing size');
+	assert.equal(g('cursorLight.y'), y);
 	assert.ok(Math.abs(g('cursorLight.radius') - 0.3 * Math.exp(0.24)) < 1e-9);
 	assert.ok(Math.abs(g('cursorLight.i') - 1.145) < 1e-9, 'vertical motion brightens independently of the horizontal size change');
 	move({ clientX: 280, clientY: 120, ctrlKey: true });

@@ -19,6 +19,25 @@ function layer(slot) {
 	};
 }
 
+test('fog must not cull the visible tile under an off-centre ray on the narrow-screen stage', () => {
+	const width = 420, height = 199, period = 512 / height;
+	const world = { layers: [layer(0)], lights: [], lighting: { mode: 'surface', depthScale: 0.3 } };
+	world.layers[0].material.thickness = 0;
+	const camera = createCamera3d(world);
+	const state = frameMath.createWgpu3dFrameState(6, 256);
+	for (const fog of [0, 0.05, 0.35]) {
+		camera.fog = fog;
+		updateCamera3d(camera, width / height);
+		assert.ok(camera3dPlaneHit(camera3dRay(camera, 0.14, 0.12), 0.15, camera.hit));
+		const tx = Math.floor((camera.hit[0] + width / (2 * height)) / period);
+		const ty = Math.floor((camera.hit[1] + 0.5) / period);
+		assert.deepEqual([tx, ty], [-1, -1]);
+		frameMath.updateWgpu3dFrame(state, world, camera, width, height, 1, (l) => l.slot);
+		const offsets = state.tiles.subarray(0, state.draws[0].instanceCount * 2);
+		assert.ok(offsets.some((x, i) => i % 2 === 0 && x === Math.fround(tx * period) && offsets[i + 1] === Math.fround(ty * period)), `missing upper-left instance at fog ${fog}`);
+	}
+});
+
 test('3D tile culling uses layer origins relative to the centered render viewport', () => {
 	const offsets = [];
 	globalThis.camera3dTileRange = (_camera, _z0, _z1, _period, ox, oy, _fog, out) => {
@@ -51,7 +70,7 @@ test('3D frame honors zero lighting controls and packs the shared rim control fo
 	const { state } = fixture({ mode: 'surface', ambient: 0, depthScale: 0.05, softness: 0 }, [solidLayer]);
 	const solid = state.draws[0];
 	assert.equal(state.frame[23], 0, 'zero ambient stays zero');
-	assert.equal(state.frame[92], 0, 'zero softness stays hard');
+	assert.equal(state.frame[100], 0, 'zero softness stays hard');
 	assert.ok(Math.abs(state.layerData[solid.layerSlot + 2] - 0.025) < 1e-8, 'the exact depth scale controls the slab position');
 	assert.equal(state.layerData[solid.layerSlot + 21], 1, 'solid edges use the same saved rim control');
 
@@ -66,25 +85,25 @@ test('3D Quality selects bounded march steps and Softness/Shadows keep independe
 	installTileRange();
 	for (const [quality, steps] of [['low', 3], ['medium', 6], ['high', 12]]) {
 		const { state } = fixture({ mode: 'surface', quality, softness: 0.45, indirect: 0.6, ambient: 0.2, depthScale: 0.3 });
-		assert.ok(Math.abs(state.frame[92] - 0.04) < 1e-6);
-		assert.equal(state.frame[93], 3);
-		assert.equal(state.frame[94], 1);
-		assert.equal(state.frame[95], 0);
-		assert.equal(state.frame[96], steps);
-		assert.ok(Math.abs(state.frame[97] - 0.6) < 1e-6);
-		assert.equal(state.frame[98], 0);
-		assert.equal(state.frame[99], -1);
-		assert.ok(Math.abs(state.frame[100] - 0.4) < 1e-6, 'the shared depth fade drives Solid layers too');
-		assert.ok(Math.abs(state.frame[104] - Math.cos(0.4)) < 1e-6);
-		assert.ok(Math.abs(state.frame[106] - Math.sin(0.4)) < 1e-6);
-		assert.equal(state.frame[107], 0);
-		assert.equal(state.frame[111], 0);
+		assert.ok(Math.abs(state.frame[100] - 0.04) < 1e-6);
+		assert.equal(state.frame[101], 3);
+		assert.equal(state.frame[102], 1);
+		assert.equal(state.frame[103], 0);
+		assert.equal(state.frame[104], steps);
+		assert.ok(Math.abs(state.frame[105] - 0.6) < 1e-6);
+		assert.equal(state.frame[106], 0);
+		assert.equal(state.frame[107], -1);
+		assert.ok(Math.abs(state.frame[108] - 0.4) < 1e-6, 'the shared depth fade drives Solid layers too');
+		assert.ok(Math.abs(state.frame[112] - Math.cos(0.4)) < 1e-6);
+		assert.ok(Math.abs(state.frame[114] - Math.sin(0.4)) < 1e-6);
+		assert.equal(state.frame[115], 0);
+		assert.equal(state.frame[119], 0);
 	}
 	const { state, world } = fixture({ mode: 'surface', quality: 'high' });
 	world.lightShadow = 'off';
 	frameMath.updateWgpu3dFrame(state, world, { viewProjection: new Float32Array(16), position: [0, 0, 2], yaw: 0, pitch: 0, fog: 0, distance: 2, meshQuality: 'medium' }, 800, 600, 1, (l) => l.slot, () => ({ mesh: { originOffset: 0 } }));
-	assert.equal(state.frame[94], 0);
-	assert.equal(state.frame[96], 12);
+	assert.equal(state.frame[102], 0);
+	assert.equal(state.frame[104], 12);
 });
 
 test('Emission parity selects the deepest visible carrier, depth fade and paired drop-shadow slots', () => {
@@ -93,12 +112,12 @@ test('Emission parity selects the deepest visible carrier, depth fade and paired
 	layers[1].visible = false;
 	const { state } = fixture({ mode: 'emission', quality: 'low', background: true, deep: true, indirect: 1 }, layers);
 	assert.equal(state.count, 2);
-	assert.equal(state.frame[95], 1);
-	assert.equal(state.frame[96], 3);
-	assert.equal(state.frame[97], 0, 'bounce is Solid-only');
-	assert.equal(state.frame[98], 1);
-	assert.equal(state.frame[99], 5, 'carrier follows the deepest visible world layer');
-	assert.ok(Math.abs(state.frame[100] - 0.4) < 1e-6);
+	assert.equal(state.frame[103], 1);
+	assert.equal(state.frame[104], 3);
+	assert.equal(state.frame[105], 0, 'bounce is Solid-only');
+	assert.equal(state.frame[106], 1);
+	assert.equal(state.frame[107], 5, 'carrier follows the deepest visible world layer');
+	assert.ok(Math.abs(state.frame[108] - 0.4) < 1e-6);
 	const front = state.draws[0], back = state.draws[1];
 	assert.equal(state.layerData[front.layerSlot + 24], 0);
 	assert.equal(state.layerData[back.layerSlot + 24], 1);
@@ -118,24 +137,34 @@ test('Emission parity selects the deepest visible carrier, depth fade and paired
 test('Solid mode shares background, deep and fade with emission while keeping drop shadows emission-only', () => {
 	installTileRange();
 	const { state } = fixture({ mode: 'surface', background: true, deep: true, indirect: 0.7 });
-	assert.equal(state.frame[95], 0, 'the emission flag stays off');
-	assert.ok(Math.abs(state.frame[97] - 0.7) < 1e-6, 'bounce still runs in Solid mode');
-	assert.equal(state.frame[98], 1, 'background light reaches the Solid backdrop');
-	assert.equal(state.frame[99], 5, 'the deepest visible layer carries the deep emitter');
-	assert.ok(Math.abs(state.frame[100] - 0.4) < 1e-6, 'depth fade drives Solid layers');
+	assert.equal(state.frame[103], 0, 'the emission flag stays off');
+	assert.ok(Math.abs(state.frame[105] - 0.7) < 1e-6, 'bounce still runs in Solid mode');
+	assert.equal(state.frame[106], 1, 'background light reaches the Solid backdrop');
+	assert.equal(state.frame[107], 5, 'the deepest visible layer carries the deep emitter');
+	assert.ok(Math.abs(state.frame[108] - 0.4) < 1e-6, 'depth fade drives Solid layers');
 	assert.ok(state.draws.slice(0, state.count).every((draw) => !draw.dropShadow));
 	assert.ok(state.layerData[state.draws[0].layerSlot + 25] === 0);
 });
 
-test('light packing includes the cursor after scene lights and respects the eight-light cap', () => {
+test('all eight placed lights and the cursor fit without overwriting shadow or camera uniforms', (t) => {
 	installTileRange();
 	const lights = Array.from({ length: 8 }, (_, i) => ({ x: i / 8, y: 0.25, z: i, i: 1, color: [1, 0.9, 0.7], radius: 0.3 }));
 	const { state, world } = fixture({ mode: 'surface', depthScale: 0.2 });
 	world.lights = lights;
 	globalThis.cursorLight = { on: true, x: 0.5, y: 0.75, z: 2, i: 1.5, color: [0.2, 0.4, 0.6], radius: 0.4 };
 	const camera = { viewProjection: new Float32Array(16), position: [0, 0, 2], yaw: 0, pitch: 0, fog: 0, distance: 2, meshQuality: 'medium' };
-	frameMath.updateWgpu3dFrame(state, world, camera, 800, 600, 1, (l) => l.slot, () => ({ mesh: { originOffset: 0 } }));
+	t.after(() => { delete globalThis.cursorLight; });
+	const update = () => frameMath.updateWgpu3dFrame(state, world, camera, 800, 600, 1, (l) => l.slot, () => ({ mesh: { originOffset: 0 } }));
+	update();
+	assert.equal(state.lightCount, 9);
+	assert.equal(state.frame[26], 9);
+	const cursor = 28 + 8 * 8;
+	assert.deepEqual(Array.from(state.frame.slice(cursor, cursor + 8)), [0, 0.25, 0.4, 0.4, 6, 12, 18, 0.05].map(Math.fround));
+	const controls = state.frame.slice(cursor + 8);
+	const placed = state.frame.slice(28, cursor);
+	globalThis.cursorLight.on = false;
+	update();
 	assert.equal(state.lightCount, 8);
-	assert.equal(state.frame[26], 8);
-	delete globalThis.cursorLight;
+	assert.deepEqual(state.frame.slice(28, cursor), placed);
+	assert.deepEqual(state.frame.slice(cursor + 8), controls);
 });

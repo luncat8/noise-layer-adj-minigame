@@ -34,6 +34,16 @@ test('spawn caps the list and keeps x/y/z/intensity', () => {
 	assert.equal(w.lights.at(-1).i, 1.5);
 });
 
+test('perspective hits outside the viewport place lights that pass scene validation', () => {
+	const w = world();
+	lighting.spawnLight(w, 1.55, -0.43, 0, 1);
+	lighting.spawnLight(w, -0.2, 1.3, 1, 0.5);
+	const saved = lighting.captureLights(w);
+	assert.deepEqual(saved.map(l => [l.x, l.y]), [[1, 0], [0, 1]]);
+	assert.deepEqual(lighting.prepareLights(saved), w.lights);
+	assert.throws(() => lighting.prepareLights([{ ...saved[0], x: 1.55 }]), /Invalid light/);
+});
+
 test('gather sorts deep-first, adds the cursor light once and reuses the scratch', () => {
 	const w = world();
 	w.lights = [{ x: 0, y: 0, z: 1, i: 1 }, { x: 0, y: 0, z: 3, i: 1 }];

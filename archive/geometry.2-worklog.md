@@ -139,3 +139,11 @@ changed: `surface-lighting.js`, `app.js` — fix: explicit depth scale passes un
 changed: `tests/webgpu-3d-frame.test.js`, `tests/surface-frame.test.js` — regressions: centered culling, exact `0.05` depth, zero ambient/softness, and shared rim values.
 validation: `node --test tests/*.test.js` — 217 pass, 1 skip (WGSL validator absent); later solid-rim parity coverage is recorded in the geometry.1 follow-up.
 decisions: geometry and culling share viewport coordinates; user depth scale is authoritative; rim controls are shared across thin and thick contour edges.
+
+## Narrow-stage tile visibility
+plan id: geometry.2 — perspective frustum and lighting.
+changed: `renderer-wgpu-3d-frame.js` — fix: keep the centred origin and frustum/13×13 budget; do not use Fog as a hard visibility cutoff.
+changed: `tests/webgpu-3d-frame.test.js`, `tests/scene3d-sides-browser.cjs` — test the tile under a real projected ray at three fog settings, and read the actual mobile canvas dimensions.
+validation: on the 420×199 sticky canvas, Hero ray (0.14,0.12) hits tile (−1,−1). This instance was missing even at Fog 0. SwiftShader concave-shadow changes 2 → 304 pixels, convex delta 0, 3,102 shadowed pixels darkened, none brightened. Detail mean delta 0.0872, max 7. No validation errors.
+decision: the shader mixes toward the background by fog strength; a low value cannot justify dropping whole meshes. The failure recorded in `archive/geometry.1-worklog.md` did not require changing shadow bias, reverting centred offsets or reducing the pixel threshold.
+next: profile the larger visible instance range at grazing angles on hardware.
