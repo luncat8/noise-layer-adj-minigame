@@ -1,4 +1,4 @@
-# lighting.10 — Width-controlled rim and quick-light dock
+# lighting.10 — Width-controlled rim and quick-access dock
 
 ## Goal and boundary
 
@@ -49,7 +49,7 @@ previous values; subsequent scene changes use their own lighting.
 `prepareLighting` validates the optional width and fills legacy scenes with the default. Existing
 v3/v4/v5 scene files remain loadable; v5 scene captures include the new lighting setting. CPU
 reference math stays in `surface-lighting.js`, mirrored in shared WGSL by
-`renderer-wgpu-surface.js`. The dock is owned by `ui/light-dock.js`; `app.js` applies its saved
+`renderer-wgpu-surface.js`. The dock is owned by `ui/quick-access.js`; `app.js` applies its saved
 snapshot only at scene replacement boundaries.
 
 ## Validation

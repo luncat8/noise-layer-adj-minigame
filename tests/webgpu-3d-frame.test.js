@@ -81,6 +81,17 @@ test('3D frame honors zero lighting controls and packs the shared rim control fo
 	assert.ok(Math.abs(sheetState.layerData[sheetState.draws[0].layerSlot + 21] - 0.7) < 1e-7, 'thin sheets retain their rim setting');
 });
 
+test('visible tiles pack back to back across layers in one instance upload', () => {
+	installTileRange();
+	const { state } = fixture({ mode: 'surface', depthScale: 0.3 });
+	assert.equal(state.count, 3);
+	assert.equal(state.instances, 3, 'one visible tile per layer packs into three instances total');
+	assert.deepEqual(state.draws.slice(0, 3).map((draw) => draw.instanceOffset), [0, 8, 16]);
+	assert.ok(state.draws.slice(0, 3).every((draw) => draw.instanceCount === 1));
+	const offsets = Array.from(state.tiles.subarray(0, state.instances * 2));
+	assert.deepEqual(offsets, [0, 0, 0, 0, 0, 0], 'each layer keeps its own tile origin in the packed range');
+});
+
 test('3D Quality selects bounded march steps and Softness/Shadows keep independent slots', () => {
 	installTileRange();
 	for (const [quality, steps] of [['low', 3], ['medium', 6], ['high', 12]]) {

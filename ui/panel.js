@@ -168,7 +168,7 @@ function buildRows() {
 			e.stopPropagation();
 			l.visible = !l.visible;
 			vis.textContent = l.visible ? "●" : "○";
-			if (typeof refreshLightDock === "function") refreshLightDock();
+			if (typeof refreshQuickAccess === "function") refreshQuickAccess();
 			if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 		});
 
@@ -217,7 +217,7 @@ function buildRows() {
 		panel.rowRefs.push({ el: row });
 	}
 	refreshLightRange(panel.world.layers.length);
-	if (typeof refreshLightDock === "function") refreshLightDock();
+	if (typeof refreshQuickAccess === "function") refreshQuickAccess();
 	if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 }
 
@@ -405,11 +405,11 @@ function materialGroup() {
 	const m = () => panelMaterial();
 	const remember = () => {
 		if (typeof rememberKeptLightSettings === "function") rememberKeptLightSettings(panel.world);
-		if (typeof refreshLightDock === "function") refreshLightDock();
+		if (typeof refreshQuickAccess === "function") refreshQuickAccess();
 	};
 	const notifySolid = () => {
 		syncMaterial();
-		if (typeof refreshLightDock === "function") refreshLightDock();
+		if (typeof refreshQuickAccess === "function") refreshQuickAccess();
 		if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 	};
 	const roughness = makeSlider({ label: "Roughness", min: 0.08, value: m().roughness, onInput: (v) => (m().roughness = v) });

@@ -112,7 +112,7 @@ function lightingGroup() {
 		label: "Cursor light",
 		title: "Light following the pointer. Shift+move Y changes depth; Ctrl+move X/Y changes size/brightness. Wheel also changes depth; Shift+wheel changes intensity. Clicks spawn lights.",
 		checked: cursorLight.on,
-		onChange: (v) => { cursorLight.on = v; remember(); refreshLightDock(); },
+		onChange: (v) => { cursorLight.on = v; remember(); refreshQuickAccess(); },
 	});
 	grp.body.append(cursor.el, elt("p", "compass-note", "Hover: Shift+Y depth · Ctrl+X size · Ctrl+Y brightness. Up brightens; right enlarges smoothly."));
 
@@ -174,7 +174,7 @@ function refreshLighting() {
 		s.input.value = v;
 		s.fmt();
 	}
-	refreshLightDock();
+	refreshQuickAccess();
 }
 
 function refreshLightRange(n) {

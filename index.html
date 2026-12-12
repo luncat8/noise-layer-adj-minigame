@@ -5,7 +5,7 @@
 file map:
 core: noise · world · lighting · surface-lighting · surface-geometry · surface-bounce · match · png · scene · light-presets · presets.
 renderers: text-mask (shared glyph rasterization) · renderer (CPU reference; WebGPU presentation is optional).
-ui/: ui · compass · panel · scene-controls · light-dock · match-controls · scene-file · parameter-copy.
+ui/: ui · compass · panel · scene-controls · quick-access · match-controls · scene-file · parameter-copy.
 session/boot: app · main.
 -->
 	<meta charset="utf-8">
@@ -37,7 +37,7 @@ session/boot: app · main.
 		<button id="btn-editor" class="btn" type="button" title="Layers, brush and noise generator" aria-expanded="false">Editor</button>
 		<button id="btn-scene" class="btn" type="button" title="Scene appearance and motion" aria-expanded="false">Scene</button>
 		<button id="btn-light" class="btn" type="button" title="Light sources and shadows" aria-expanded="false">Light</button>
-		<button id="btn-quick-light" class="btn" type="button" title="Quick lighting settings" aria-expanded="false">Quick light</button>
+		<button id="btn-quick-access" class="btn" type="button" title="Quick access settings" aria-expanded="false">Quick access</button>
 		<button id="btn-save" class="btn" type="button" title="Save a still PNG containing the editable scene">Save PNG</button>
 		<button id="btn-open" class="btn" type="button" title="Restore a scene PNG, or apply an image to all current playground layers">Open image</button>
 		<input id="png-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
@@ -53,7 +53,7 @@ session/boot: app · main.
 	<button id="hud-show" class="show-btn" hidden title="Show the interface (H)">≡</button>
 
 	<div id="compass-box" class="compass" hidden></div>
-	<aside id="light-dock" class="panel light-dock" hidden></aside>
+	<aside id="quick-access" class="panel quick-access" hidden></aside>
 	<aside id="panel-box" class="panel thin" hidden></aside>
 	<aside id="scene-panel" class="panel thin" hidden></aside>
 	<aside id="light-panel" class="panel thin" hidden></aside>
@@ -83,7 +83,7 @@ session/boot: app · main.
 	<script src="renderer-wgpu.js"></script>
 	<script src="ui/ui.js"></script>
 	<script src="ui/view-switch.js"></script>
-	<script src="ui/light-dock.js"></script>
+	<script src="ui/quick-access.js"></script>
 	<script src="ui/compass.js"></script>
 	<script src="ui/panel.js"></script>
 	<script src="ui/scene-controls.js"></script>

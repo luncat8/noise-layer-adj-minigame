@@ -106,7 +106,7 @@ function parameterCamera(source = {}, options = {}) {
 		meshQuality: source.meshQuality ?? "medium",
 		fog: parameterNumber(source.fog, 0.35),
 		msaa: Boolean(options.msaa),
-		wireframe: Boolean(options.wireframe),
+		wireOnly: Boolean(options.wireOnly),
 	};
 }
 

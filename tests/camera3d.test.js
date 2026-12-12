@@ -76,6 +76,19 @@ test('frustum slab tile bounds contain the target and remain capped through graz
 	assert.equal(range.count, 0, 'slabs behind camera are culled');
 });
 
+test('frustum corners unproject once per camera update and are reused by every slab', () => {
+	const camera = c.createCamera3d(), range = {};
+	c.updateCamera3d(camera, 1);
+	const corners = c.camera3dFrustumCorners(camera);
+	assert.equal(c.camera3dFrustumCorners(camera), corners, 'unchanged cameras reuse the cached corners');
+	const before = Array.from(corners);
+	c.camera3dTileRange(camera, 0, 0.1, 1, 0, 0, 4, range);
+	assert.deepEqual(Array.from(corners), before, 'slab culling never mutates the cache');
+	camera.yaw += 0.4;
+	c.updateCamera3d(camera, 1);
+	assert.notDeepEqual(Array.from(c.camera3dFrustumCorners(camera)), before, 'a camera update refreshes the corners');
+});
+
 test('hot camera calls reuse all caller-owned buffers', () => {
 	const camera = c.createCamera3d(), refs = Object.values(camera).filter(v => ArrayBuffer.isView(v));
 	const ray = camera.ray, origin = ray.origin, direction = ray.direction, range = {};

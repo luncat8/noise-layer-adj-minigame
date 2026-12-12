@@ -201,7 +201,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 	const settings = new Float32Array(8);
 	const matchU = new Float32Array(8);
 	const bg = new Float32Array(3);
-	const render3dOptions = { width: 0, height: 0, dpr: 1, msaa: false, wireframe: false, clear: bg };
+	const render3dOptions = { width: 0, height: 0, dpr: 1, msaa: false, wireOnly: false, clear: bg };
 	const emitSourceData = new Float32Array(8);
 	const scratchLights = new Array(MAX_LIGHTS + 1).fill(null);
 	const shadowScratch = { dx: 0, dy: 0 };
@@ -744,7 +744,7 @@ async function createWgpuRenderer(canvas, onLost, options = {}) {
 			render3dOptions.height = height;
 			render3dOptions.dpr = dpr;
 			render3dOptions.msaa = Boolean(options?.msaa);
-			render3dOptions.wireframe = Boolean(options?.wireframe);
+			render3dOptions.wireOnly = Boolean(options?.wireOnly);
 			wgpu3dPass.render(encoder, targetViews[0], world, camera, render3dOptions);
 			settings[6] = world.lighting?.dim ? DIM_FACTOR : 1;
 			present(encoder, 0, false);

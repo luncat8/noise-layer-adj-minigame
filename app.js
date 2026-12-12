@@ -15,7 +15,7 @@ const app = {
 	compassClock: 0,
 	statusTimer: 0,
 	camera: null,
-	cameraOptions: { msaa: false, wireframe: false },
+	cameraOptions: { msaa: false, wireOnly: false },
 	pendingWork: null,
 };
 
@@ -172,22 +172,24 @@ app.toggleControls = function (key) {
 	app.syncUi();
 };
 
-app.toggleQuickLight = function () {
-	toggleLightDock();
+app.toggleQuickAccess = function () {
+	toggleQuickAccess();
 	app.syncUi();
 };
 
 const VIEW_SWITCH = {
 	flat: { render: "playground", solid: false, label: "Flat view" },
 	solid: { render: "playground", solid: true, label: "Solid view" },
-	"3d": { render: "scene3d", solid: true, label: "3D view" },
+	"3d": { render: "scene3d", solid: true, three: true, label: "3D view" },
+	// Wireframe reuses the 3D camera and extruded mesh but draws only the triangle edges.
+	wire: { render: "scene3d", solid: true, three: true, wireOnly: true, label: "Wireframe view" },
 };
 
 // The radios are a readout of the world, not a second state: thickness picks Solid,
 // mode scene3d picks 3D. Presets and PNG restores therefore land on the right radio.
 app.viewKey = function () {
 	if (app.mode === "match") return null;
-	if (app.mode === "scene3d") return "3d";
+	if (app.mode === "scene3d") return app.cameraOptions.wireOnly ? "wire" : "3d";
 	return isWorldSolid(app.world) ? "solid" : "flat";
 };
 
@@ -202,7 +204,7 @@ app.shadeSolid = function (w) {
 // Keeps the tile mesh quality out of the saved camera in editing views: extrude once
 // at 3D's own detail and give the user's Camera panel choice back on the way into 3D.
 app.applyViewCamera = function (key) {
-	if (key === "3d") {
+	if (key === "3d" || key === "wire") {
 		const cam = app.ensureCamera();
 		cam.meshQuality = viewFieldMemory.get(app.world)?.meshQuality ?? cam.meshQuality;
 		return;
@@ -251,7 +253,7 @@ app.makeWorldSolid = function (w) {
 		if (!(m.edgeWidth > 0)) m.edgeWidth = preset ? preset.edgeWidth : DEFAULT_EDGE_WIDTH;
 	}
 	if (typeof syncMaterial === "function") syncMaterial();
-	if (typeof refreshLightDock === "function") refreshLightDock();
+	if (typeof refreshQuickAccess === "function") refreshQuickAccess();
 	return true;
 };
 
@@ -272,7 +274,7 @@ app.makeWorldFlat = function (w) {
 		changed = true;
 	}
 	if (typeof syncMaterial === "function") syncMaterial();
-	if (typeof refreshLightDock === "function") refreshLightDock();
+	if (typeof refreshQuickAccess === "function") refreshQuickAccess();
 	return changed;
 };
 
@@ -281,7 +283,7 @@ app.makeWorldFlat = function (w) {
 // instead of costing the first frame after the switch.
 function prepareViewFields(key) {
 	if (!app.renderer || !app.world) return;
-	const three = key === "3d";
+	const three = key === "3d" || key === "wire";
 	for (const l of app.world.layers) {
 		if (!l.visible) continue;
 		surfaceLayerSdf(l);
@@ -300,7 +302,7 @@ app.switchView = function (key) {
 	const spec = VIEW_SWITCH[key];
 	if (!spec) return false;
 	if (app.mode === "match") app.setMode("playground");
-	if (key === "3d" && !(app.renderer && app.renderer.has3D)) {
+	if (spec.three && !(app.renderer && app.renderer.has3D)) {
 		app.setStatus("3D needs WebGPU on this device; staying in the current view.", true);
 		app.syncUi();
 		return false;
@@ -313,6 +315,7 @@ app.switchView = function (key) {
 		app.syncUi();
 		return false;
 	}
+	app.cameraOptions.wireOnly = Boolean(spec.wireOnly);
 	syncStackDepth(w);
 	app.applyViewCamera(key);
 	if (app.mode !== spec.render) app.setMode(spec.render);
@@ -373,6 +376,8 @@ app.setMode = function (mode) {
 		app.setStatus("3D needs WebGPU on this device; staying in the current view.", true);
 	}
 	cancelCanvasInput();
+	// Wireframe is a 3D presentation, not a lasting preference: leave 3D and it is gone.
+	if (mode !== "scene3d") app.cameraOptions.wireOnly = false;
 	app.mode = mode;
 	document.body.dataset.mode = mode;
 	if (mode === "match" && !matchScene.generated) app.matchGenerate();
@@ -460,11 +465,11 @@ app.syncUi = function () {
 		cameraButton.classList.toggle("on", app.controls === "camera");
 		cameraButton.setAttribute("aria-expanded", String(app.ui && scene3d && app.controls === "camera"));
 	}
-	const quickLight = $("btn-quick-light");
-	quickLight.hidden = match;
-	quickLight.classList.toggle("on", lightDockState.open);
-	quickLight.setAttribute("aria-expanded", String(app.ui && !match && lightDockState.open));
-	syncLightDock(app.world, app.ui && !match);
+	const quickAccess = $("btn-quick-access");
+	quickAccess.hidden = match;
+	quickAccess.classList.toggle("on", quickAccessState.open);
+	quickAccess.setAttribute("aria-expanded", String(app.ui && !match && quickAccessState.open));
+	syncQuickAccess(app.world, app.ui && !match);
 	syncSceneControls(app.world, app.ui && !match ? app.controls : null);
 	if (typeof syncCameraControls === "function") syncCameraControls(app.world, app.ui && scene3d ? app.controls : null);
 	if (typeof syncViewSwitch === "function") syncViewSwitch(match, scene3d);
@@ -528,6 +533,8 @@ app.renderNow = function () {
 };
 
 app.applyPreparedScene = function (prepared) {
+	// Restored scenes reopen in 3D, never in the wireframe presentation.
+	app.cameraOptions.wireOnly = false;
 	adoptWorld(prepared.world);
 	resetLightOff();
 	app.applyViewCamera(app.viewKey());

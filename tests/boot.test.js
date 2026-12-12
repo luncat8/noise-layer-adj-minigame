@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const SCRIPTS = [
 	'noise.js', 'world.js', 'lighting.js', 'surface-lighting.js', 'surface-geometry.js', 'surface-bounce.js', 'match.js', 'png.js', 'scene.js', 'light-presets.js', 'presets.js',
-	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'camera3d.js', 'mesh-extrude.js', 'renderer-wgpu-3d-frame.js', 'renderer-wgpu-3d.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/view-switch.js', 'ui/light-dock.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
+	'text-mask.js', 'renderer.js', 'renderer-wgpu-surface.js', 'renderer-wgpu-bounce.js', 'camera3d.js', 'mesh-extrude.js', 'renderer-wgpu-3d-frame.js', 'renderer-wgpu-3d.js', 'renderer-wgpu.js', 'ui/ui.js', 'ui/view-switch.js', 'ui/quick-access.js', 'ui/compass.js', 'ui/panel.js', 'ui/scene-controls.js',
 	'ui/camera-controls.js', 'ui/match-controls.js', 'ui/scene-file.js', 'app.js', 'ui/parameter-copy.js', 'main.js',
 ];
 
@@ -180,7 +180,7 @@ test('boot renders playground, caches textures, opens editor, runs match and res
 
 	assert.equal(app.world.layers.length, 4);
 	assert.equal(byId['compass-box'].hidden, false);
-	assert.equal(byId['light-dock'].hidden, false, 'wide screens open the quick-light dock by default');
+	assert.equal(byId['quick-access'].hidden, false, 'wide screens open the quick-access dock by default');
 	assert.equal(byId['panel-box'].hidden, true);
 	raf[0](16);
 	assert.notEqual(app.world.layers[0].ox, 0);
@@ -450,14 +450,14 @@ test('rim presets select background-only or cursor-only light and restore cursor
 	assert.equal(g('cursorLight.on'), false);
 });
 
-test('quick light dock applies global rim controls and keeps light settings across scene changes', () => {
+test('quick access dock applies global rim controls and keeps light settings across scene changes', () => {
 	const { sandbox, byId } = boot({ innerWidth: 500 });
 	const g = code => vm.runInContext(code, sandbox);
-	const refs = g('lightDockState.refs');
+	const refs = g('quickAccessState.refs');
 	const input = (slider, value) => { slider.input.value = String(value); slider.input.listeners.input(); };
-	assert.equal(byId['light-dock'].hidden, true, 'narrow screens keep the dock closed until requested');
-	g('app.toggleQuickLight()');
-	assert.equal(byId['light-dock'].hidden, false, 'the header control opens it on narrow screens');
+	assert.equal(byId['quick-access'].hidden, true, 'narrow screens keep the dock closed until requested');
+	g('app.toggleQuickAccess()');
+	assert.equal(byId['quick-access'].hidden, false, 'the header control opens it on narrow screens');
 
 	// Solid shading keeps the shared rim controls available; Backlight is thin-sheet only.
 	g('app.switchView("solid")');
@@ -487,7 +487,7 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
 
 	g('app.newScene()');
-	assert.equal(g('app.world.lighting.rimWidth'), 9, 'new scenes retain the quick-light width');
+	assert.equal(g('app.world.lighting.rimWidth'), 9, 'new scenes retain the quick-access width');
 	assert.ok(g('app.world.layers.every(layer => layer.material.rim === 0.8 && layer.material.transmission === 0.65)'));
 
 	// Solid extrudes the kept world and keeps the rim/backlight values for Flat.
@@ -508,10 +508,10 @@ test('quick light dock applies global rim controls and keeps light settings acro
 	assert.equal(g('app.world.layers[0].material.transmission'), 0.72);
 	assert.equal(g('lightKeepState.enabled'), false);
 
-	g('app.toggleQuickLight()');
-	assert.equal(byId['light-dock'].hidden, true);
-	g('app.toggleQuickLight()');
-	assert.equal(byId['light-dock'].hidden, false);
+	g('app.toggleQuickAccess()');
+	assert.equal(byId['quick-access'].hidden, true);
+	g('app.toggleQuickAccess()');
+	assert.equal(byId['quick-access'].hidden, false);
 
 	g('cursorLight.z = 3; app.toggleEditor(true)');
 	g('panel.rowRefs[0].el.children.find(b => b.title === "Remove").listeners.click({ stopPropagation() {} })');
@@ -594,7 +594,7 @@ test('solid material controls keep rim active and disable thin-sheet backlight, 
 
 	// Light dock mirrors visible layers only and never overwrites per-layer recipes on load.
 	g("loadBuiltinPreset('solid-cursor-relief')");
-	const dock = g('lightDockState.refs');
+	const dock = g('quickAccessState.refs');
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.edge)')), JSON.stringify(['rounded', 'chamfer', 'rounded']));
 	assert.equal(JSON.stringify(g('app.world.layers.map(l => l.material.thickness)')), JSON.stringify([0.2, 0.2, 0.2]));
 	assert.ok(dock.edge.el.children.every(b => !b.classList.contains('on')), 'mixed edge profiles leave no false highlight');
@@ -689,6 +689,55 @@ test('3D radio sits by Solid, stays disabled without WebGPU, and opens the Camer
 	assert.ok(gg('app.world.layers.every(l => l.material.thickness > 0)'));
 });
 
+test('Quick access switches the Wireframe view and keeps it a 3D presentation', async () => {
+	const gpu = boot({ navigator: { gpu: {} }, setup: (s) => {
+		s.createWgpuRenderer = async () => ({ presentation: 'sdr', has3D: true, render() {}, render3D() {}, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() {}, surfaceStatus: () => '' });
+	} });
+	await new Promise(setImmediate);
+	const g = code => vm.runInContext(code, gpu.sandbox);
+		// Wide screens open the dock at boot; a renderer swap resyncs it.
+	g('app.syncUi()');
+	const refs = g('quickAccessState.refs');
+	assert.equal(gpu.byId['quick-access'].hidden, false);
+	assert.equal(refs.wire.input.disabled, false);
+	assert.equal(refs.wire.input.checked, false);
+
+	refs.wire.input.checked = true;
+	refs.wire.input.listeners.change();
+	drain(gpu.raf, gpu.timers);
+	assert.equal(g('app.mode'), 'scene3d');
+	assert.equal(g('app.viewKey()'), 'wire');
+	assert.equal(g('app.cameraOptions.wireOnly'), true);
+	assert.equal(g('viewSwitchState.pressed["3d"].classList.contains("on")'), true, 'the 3D radio stays pressed for its wireframe presentation');
+
+	// The radio group still leaves the presentation: Wireframe is 3D-only, not a fourth mode.
+	g('app.switchView("solid")');
+	assert.equal(g('app.viewKey()'), 'solid');
+	assert.equal(g('app.cameraOptions.wireOnly'), false);
+	refs.wire.input.checked = true;
+	refs.wire.input.listeners.change();
+	drain(gpu.raf, gpu.timers);
+	assert.equal(g('app.viewKey()'), 'wire');
+	g('app.switchView("3d")');
+	assert.equal(g('app.viewKey()'), '3d', 'a plain 3D switch drops the edges-only presentation');
+	assert.equal(g('app.cameraOptions.wireOnly'), false);
+	g('app.switchView("wire")');
+	assert.equal(g('app.viewKey()'), 'wire');
+	g('app.setMode("playground")');
+	assert.equal(g('app.cameraOptions.wireOnly'), false, 'leaving 3D never keeps a hidden wireframe mode');
+});
+
+test('Wireframe view is unreachable without WebGPU', () => {
+	const { sandbox, byId } = boot();
+	const g = code => vm.runInContext(code, sandbox);
+	g('app.syncUi()');
+	const refs = g('quickAccessState.refs');
+	assert.equal(refs.wire.input.disabled, true, 'the dock disables the view instead of failing on click');
+	assert.equal(g('app.switchView("wire")'), false);
+	assert.notEqual(g('app.mode'), 'scene3d');
+	assert.equal(byId['quick-access'].hidden, false);
+});
+
 test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async () => {
 	const gpu = boot({ navigator: { gpu: {} }, setup: (s) => {
 		s.createWgpuRenderer = async () => ({ presentation: 'sdr', has3D: true, render() {}, render3D() {}, renderMatch() {}, refreshMatch() {}, wordMask() {}, dispose() {}, surfaceStatus: () => '' });
@@ -731,7 +780,7 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	assert.ok(Math.abs(g('cursorLight.i') - 1.29) < 1e-9, 'upward vertical movement brightens');
 });
 
-test('view switches keep the render loop alive for subsequent quick-light edits', async () => {
+test('view switches keep the render loop alive for subsequent quick-access edits', async () => {
 	const cancelled = new Set();
 	let renders = 0;
 	const { sandbox, raf } = boot({ navigator: { gpu: {} }, setup: (s) => {
@@ -747,11 +796,11 @@ test('view switches keep the render loop alive for subsequent quick-light edits'
 		const scheduled = g('app.anim');
 		assert.equal(cancelled.has(scheduled), false, `${view} must not cancel the render loop`);
 		const before = renders;
-		const refs = g('lightDockState.refs');
+		const refs = g('quickAccessState.refs');
 		refs.rimWidth.input.value = '7';
 		refs.rimWidth.input.listeners.input();
 		assert.equal(g('app.world.lighting.rimWidth'), 7);
 		raf[scheduled - 1](100);
-		assert.equal(renders, before + 1, `quick-light edits render in ${view}`);
+		assert.equal(renders, before + 1, `quick-access edits render in ${view}`);
 	}
 });

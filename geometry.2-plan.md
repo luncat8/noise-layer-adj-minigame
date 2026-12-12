@@ -123,7 +123,9 @@ Each layer tile covers `[0, period) × [0, period)` where `period = SPAN * layer
 
 - Intersect the frustum edges with the slab `[z_i, z_i + T_i]`, including near and far corners inside the slab. Fog tints geometry; it must not remove tiles from the drawing range.
 - Convert the intersected AABB into integer tile indices `[ixMin..ixMax] × [iyMin..iyMax]`, capped at `MAX_TILE_INSTANCES = 169` (`13 × 13` centered around the camera look target on that plane).
-- Pack instance `(offsetX, offsetY)` pairs into one preallocated uniform/storage buffer and execute **one `drawIndexed(indexCount, instanceCount)` per visible layer**.
+- The eight frustum corners unproject once per camera update (`camera3dFrustumCorners`) and every slab of the frame culls against that cached set; the per-frame range object is reused, never allocated.
+- Pack instance `(offsetX, offsetY)` pairs into one preallocated instance buffer, back to back across layers, and execute **one `drawIndexed(indexCount, instanceCount)` per visible layer**. Each draw reads its own `instanceOffset`, and the frame uploads only the packed instance count, not the `169 × layers` worst case.
+- Triangle-edge indices for wireframe drawing are twice the mesh indices, so the per-layer wire index buffer is built on the first pass that needs edges and cached with the mesh; a solid-only session never allocates it.
 - Mix toward `world.bg` in linear light using camera-to-fragment XY distance. Smoothstep from zero at `0.55 × R_fog` to `camera.fog` at `R_fog = max(1, 8 × camera.fog × camera.distance)`.
 
 ## Perspective camera and interaction
@@ -212,12 +214,13 @@ The Playground lighting controls keep their meaning in `scene3d` instead of goin
 ## UI integration
 
 - Top HUD mode selector expands from `[Playground | Match]` to `[Playground | 3D | Match]`.
-- `#btn-solid`, `#preset-select`, `#light-preset-select`, `#btn-new`, `#btn-solve`, `#btn-pause`, `#btn-editor`, `#btn-scene`, `#btn-light`, `#btn-quick-light`, `#btn-save`, `#btn-open`, `#btn-hide`, and `#compass-box` all remain visible and functional in `3D`.
+- `Wireframe` is a 3D presentation rather than a fourth mode: the Quick access dock switches it on (`app.switchView('wire')`, `cameraOptions.wireOnly`), the `3D` radio stays pressed, and the pass draws only the instanced triangle edges — no solid fill, no drop shadow, no depth writes. Leaving `scene3d`, restoring a scene, or picking a plain view drops it.
+- `#btn-solid`, `#preset-select`, `#light-preset-select`, `#btn-new`, `#btn-solve`, `#btn-pause`, `#btn-editor`, `#btn-scene`, `#btn-light`, `#btn-quick-access`, `#btn-save`, `#btn-open`, `#btn-hide`, and `#compass-box` all remain visible and functional in `3D`.
 - `#btn-camera` (visible only in `3D`) opens `#camera-panel` (`ui/camera-controls.js`) on the right slot (mutually exclusive with Editor / Scene / Light panels, matching existing `app.controls` lifecycle):
   - View buttons: `Hero`, `Top`, `Side`, `Back`.
   - Sliders: `FOV` (`25°–90°`), `Fog` (`0–1`).
   - Segmented `Detail`: `Low | Med | High` (`128 | 256 | 512`).
-  - Checkboxes: `4× MSAA`, `Wireframe`.
+  - Checkboxes: `4× MSAA`. The wireframe edges toggle lives with the Wireframe view in Quick access.
   - Concise control hint: `"Drag: orbit · Shift/right-drag: pan · Ctrl+wheel: zoom"`; `"Wheel: light depth · Shift+wheel: power · R: reset"`.
 - In `ui/panel.js`, update the `Flat` edge note when `app.mode === 'scene3d'` to reflect that vertical walls are visible in 3D (`"Flat produces sharp vertical extruded walls."`), while keeping the shadow-only wording in top-down `Playground`.
 

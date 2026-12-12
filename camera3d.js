@@ -46,6 +46,8 @@ function createCamera3d(world) {
 	camera.inverseView = new Float64Array(16);
 	camera.inverseProjection = new Float64Array(16);
 	camera.corners = new Float64Array(24);
+	camera.cornersEpoch = -1;
+	camera.epoch = 0;
 	camera.hit = new Float64Array(3);
 	camera.ray = { origin: new Float64Array(3), direction: new Float64Array(3) };
 	camera.goal = new Float64Array([camera.yaw, camera.pitch, camera.distance]);
@@ -105,6 +107,7 @@ function updateCamera3d(camera, aspect, dt = 0) {
 	ip[0] = 1 / p[0]; ip[5] = 1 / p[5]; ip[11] = 1 / b; ip[14] = 1; ip[15] = -a / b;
 	camera3dMultiply(p, v, camera.viewProjection);
 	camera3dMultiply(iv, ip, camera.inverseViewProjection);
+	camera.epoch = (camera.epoch ?? -1) + 1;
 	return camera;
 }
 
@@ -146,9 +149,18 @@ function camera3dPlaneHit(ray, z, out) {
 	return true;
 }
 
+// Every layer of a frame culls against the same frustum: unproject the eight corners once
+// per camera change instead of once per slab.
+function camera3dFrustumCorners(camera) {
+	const corners = camera.corners || (camera.corners = new Float64Array(24));
+	if (camera.epoch !== undefined && camera.cornersEpoch === camera.epoch) return corners;
+	for (let i = 0; i < 8; i++) camera3dUnproject(camera, (i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : 0, corners, i * 3);
+	camera.cornersEpoch = camera.epoch;
+	return corners;
+}
+
 function camera3dTileRange(camera, z0, z1, period, ox, oy, fogRadius, out) {
-	const points = camera.corners;
-	for (let i = 0; i < 8; i++) camera3dUnproject(camera, (i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : 0, points, i * 3);
+	const points = camera3dFrustumCorners(camera);
 	let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
 	for (let i = 0; i < 8; i++) {
 		const j = i * 3, z = points[j + 2];
@@ -188,5 +200,5 @@ function captureCamera3d(camera) {
 
 if (typeof module !== 'undefined') module.exports = {
 	CAMERA3D_NEAR, CAMERA3D_FAR, MAX_TILE_INSTANCES, CAMERA3D_PRESETS, defaultCamera, validateCamera3d,
-	createCamera3d, updateCamera3d, camera3dPreset, camera3dProject, camera3dRay, camera3dPlaneHit, camera3dUnproject, camera3dTileRange, captureCamera3d
+	createCamera3d, updateCamera3d, camera3dPreset, camera3dProject, camera3dRay, camera3dPlaneHit, camera3dUnproject, camera3dFrustumCorners, camera3dTileRange, captureCamera3d
 };

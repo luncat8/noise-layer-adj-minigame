@@ -144,7 +144,7 @@ function wireAndStart(renderer, fallback) {
 	$("btn-editor").addEventListener("click", () => app.toggleEditor());
 	$("btn-scene").addEventListener("click", () => app.toggleControls("scene"));
 	$("btn-light").addEventListener("click", () => app.toggleControls("light"));
-	$("btn-quick-light").addEventListener("click", () => app.toggleQuickLight());
+	$("btn-quick-access").addEventListener("click", () => app.toggleQuickAccess());
 	initViewSwitch($("view-switch"));
 	$("btn-match").addEventListener("click", () => {
 		app.setMode(app.mode === "match" ? "playground" : "match");
@@ -175,7 +175,7 @@ function wireAndStart(renderer, fallback) {
 	});
 	initSceneControls({ scene: $("scene-panel"), light: $("light-panel") }, () => app.toggleControls(app.controls), (L) => app.renderer.surfaceStatus(L));
 	initCameraControls($("camera-panel"), () => app.toggleControls(app.controls));
-	initLightDock($("light-dock"));
+	initQuickAccess($("quick-access"));
 	initCompass($("compass-box"), {
 		select: (i) => app.selectLayer(i),
 	});

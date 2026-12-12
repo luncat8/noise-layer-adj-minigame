@@ -147,7 +147,7 @@ body[data-mode="scene3d"] #canv { touch-action: none; }
 	color: #fff;
 }
 .panel[hidden] { display: none; }
-.light-dock {
+.quick-access {
 	left: 12px;
 	right: auto;
 	top: 68px;
@@ -155,9 +155,17 @@ body[data-mode="scene3d"] #canv { touch-action: none; }
 	width: 272px;
 	max-height: min(64vh, 520px);
 }
-.quick-light-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
-.quick-light-body .row-label { width: 92px; }
-.light-dock .row-val { width: 42px; }
+.quick-access-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.quick-access-view {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-bottom: 6px;
+	margin-bottom: 2px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.quick-access-body .row-label { width: 92px; }
+.quick-access .row-val { width: 42px; }
 .panel-head {
 	display: flex;
 	align-items: center;
@@ -344,7 +352,7 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 		margin: 8px 8px 0;
 		overflow: visible;
 	}
-	body:not([data-ui="hidden"]) .light-dock { max-height: none; }
+	body:not([data-ui="hidden"]) .quick-access { max-height: none; }
 	body:not([data-ui="hidden"]) .wheel,
 	body:not([data-ui="hidden"]) .wheel-canvas {
 		max-width: 210px;

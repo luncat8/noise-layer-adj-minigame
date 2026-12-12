@@ -1,4 +1,4 @@
-// owns: 3D Camera control panel — view presets, FOV, fog, mesh detail, MSAA and wireframe
+// owns: 3D Camera control panel — view presets, FOV, fog, mesh detail and MSAA
 // edit for: camera panel layout, view buttons and 3D render options
 
 const cameraControls = { host: null, close: null, refs: null };
@@ -62,18 +62,11 @@ function cameraGroup() {
 		onChange: (v) => { opts().msaa = v; app.renderNow(); },
 	});
 	grp.body.append(msaa.el);
-	const wire = makeCheck({
-		label: "Wireframe",
-		title: "Overlay the extruded mesh wireframe.",
-		checked: Boolean(opts().wireframe),
-		onChange: (v) => { opts().wireframe = v; app.renderNow(); },
-	});
-	grp.body.append(wire.el);
 	grp.body.append(
 		elt("p", "compass-note", "Drag: orbit · Shift/right-drag: pan · Ctrl+wheel: zoom"),
 		elt("p", "compass-note", "Wheel: light depth · Shift+wheel: power · R: reset"),
 	);
-	cameraControls.refs = { fov, fog, detail, msaa, wire };
+	cameraControls.refs = { fov, fog, detail, msaa };
 	return grp.el;
 }
 

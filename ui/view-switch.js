@@ -1,5 +1,5 @@
-// owns: the top-bar Flat | Solid | 3D radios
-// edit for: radio group markup, pressed state and the busy hook around a view switch
+// owns: the top-bar Flat | Solid | 3D radios and the busy hook every view request uses
+// edit for: radio group markup, pressed state, view-key aliases and the switch hook
 
 const VIEW_KEYS = ["flat", "solid", "3d"];
 const viewSwitchState = { group: null, pressed: null };
@@ -29,7 +29,9 @@ function requestViewSwitch(key) {
 function syncViewSwitch(match, scene3d) {
 	const { group } = viewSwitchState;
 	if (!group) return;
-	const key = app.viewKey();
+	// Wireframe is a 3D presentation, so the 3D radio stays pressed for it.
+	const view = app.viewKey();
+	const key = view === "wire" ? "3d" : view;
 	for (const [name, button] of Object.entries(viewSwitchState.pressed)) {
 		const on = !match && name === key;
 		button.classList.toggle("on", on);

@@ -35,7 +35,7 @@ function createWgpu3dFrameState(maxLayers, uniformStride) {
 		frame: new Float32Array(WGPU3D_FRAME_FLOATS),
 		layerData: new Float32Array(uniformStride / 4 * maxLayers * 2),
 		tiles: new Float32Array(maxLayers * WGPU3D_INSTANCE_CAP * 2),
-		draws, count: 0, lightCount: 0,
+		draws, count: 0, lightCount: 0, instances: 0,
 		range: { ixMin: 0, ixMax: -1, iyMin: 0, iyMax: -1, count: 0 },
 		colorScratch: new Float32Array(3),
 	};
@@ -104,7 +104,7 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	frame[settings + 7] = lighting.deep && carrier ? slotOf(carrier) : -1;
 	const rimWidth = lighting.rimWidth ?? 4;
 	const tilePx = typeof TILE !== 'undefined' ? TILE : 1024;
-	let layerIndex = 0, visibleIndex = 0;
+	let layerIndex = 0, visibleIndex = 0, instanceCursor = 0;
 	for (let i = 0; i < world.layers.length && layerIndex < state.draws.length; i++) {
 		const layer = world.layers[i];
 		if (!layer.visible) continue;
@@ -161,14 +161,17 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		for (let j = 0; j < 32; j++) data[shadowBase + j] = data[base + j];
 		data[shadowBase + 2] = frontZ - Math.max(0.001, thickness * 0.02);
 		data[shadowBase + 25] = dropStrength;
+		// Tiles pack back to back across layers instead of reserving the 13×13 cap per layer:
+		// reads that see only a few repeats upload only those, and every draw reuses one buffer.
 		let n = 0;
-		const tileBase = layerIndex * WGPU3D_INSTANCE_CAP * 2;
+		const tileBase = instanceCursor * 2;
 		for (let y = state.range.iyMin; y <= state.range.iyMax && n < instanceCount; y++) for (let x = state.range.ixMin; x <= state.range.ixMax && n < instanceCount; x++) {
 			state.tiles[tileBase + n * 2] = x * period; state.tiles[tileBase + n * 2 + 1] = y * period; n++;
 		}
 		const draw = state.draws[layerIndex];
 		draw.worldIndex = i; draw.layerIndex = layerIndex; draw.layerSlot = base; draw.shadowSlot = shadowBase;
-		draw.instanceOffset = layerIndex * WGPU3D_INSTANCE_CAP * 8; draw.instanceCount = instanceCount;
+		draw.instanceOffset = instanceCursor * 8; draw.instanceCount = instanceCount;
+		instanceCursor += instanceCount;
 		draw.isSheet = isSheet; draw.entry = entry; draw.mesh = mesh;
 		draw.translucent = layer.opacity < 0.999; draw.dropShadow = dropStrength > 0;
 		visibleIndex++;
@@ -176,6 +179,7 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	}
 	state.count = layerIndex;
 	state.lightCount = lightCount;
+	state.instances = instanceCursor;
 	return state;
 }
 

@@ -3,6 +3,7 @@
 
 const WGPU3D_LAYER_CAP = 6;
 const WGPU3D_SHADOW_STEP_CAP = 12;
+const WGPU3D_WIRE_INDEX_CAP = 300000;
 
 const wgpu3dFrameWGSL = `
 const LIGHT_CAP = 9;
@@ -511,35 +512,45 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		const index = device.createBuffer({ size: mesh.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
 		device.queue.writeBuffer(vertex, 0, mesh.vertices);
 		device.queue.writeBuffer(index, 0, mesh.indices);
-		let wire = null;
-		if (mesh.indices.length <= 300000) {
-			const lines = new Uint32Array(mesh.indices.length * 2);
-			for (let i = 0, j = 0; i < mesh.indices.length; i += 3) {
-				const a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
-				lines[j++] = a; lines[j++] = b; lines[j++] = b; lines[j++] = c; lines[j++] = c; lines[j++] = a;
-			}
-			wire = device.createBuffer({ size: lines.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
-			device.queue.writeBuffer(wire, 0, lines);
-		}
-		entry = { mesh, vertex, index, wire, version: mesh.version };
+		entry = { mesh, vertex, index, wire: null, wireTried: false, version: mesh.version };
 		buffers.set(layer, entry);
 		return entry;
 	};
-	const drawItem = (pass, item, pipeline, wireframe, shadow) => {
-		pass.setPipeline(pipeline);
-		pass.setBindGroup(0, frameGroup);
-		pass.setBindGroup(1, layerGroup, [(shadow ? item.shadowSlot : item.layerSlot) * 4]);
-		pass.setVertexBuffer(0, item.isSheet ? sheetVertex : item.entry.vertex);
-		pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
-		pass.setIndexBuffer(item.isSheet ? sheetIndex : item.entry.index, 'uint32');
-		pass.drawIndexed(item.isSheet ? 6 : item.mesh.indices.length, item.instanceCount);
-		if (shadow || item.isSheet || !wireframe || !item.entry.wire) return;
+	// Edge indices are twice the mesh size, so build them only for a pass that draws edges.
+	const wireGpu = (entry) => {
+		if (entry.wire || entry.wireTried) return entry.wire;
+		entry.wireTried = true;
+		const indices = entry.mesh.indices;
+		if (indices.length > WGPU3D_WIRE_INDEX_CAP) return null;
+		const lines = new Uint32Array(indices.length * 2);
+		for (let i = 0, j = 0; i < indices.length; i += 3) {
+			const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+			lines[j++] = a; lines[j++] = b; lines[j++] = b; lines[j++] = c; lines[j++] = c; lines[j++] = a;
+		}
+		entry.wire = device.createBuffer({ size: lines.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(entry.wire, 0, lines);
+		return entry.wire;
+	};
+	// Wireframe view: edges instead of fill. A shadow pass never draws edges.
+	const drawItem = (pass, item, pipeline, wireOnly, shadow) => {
+		if (!wireOnly) {
+			pass.setPipeline(pipeline);
+			pass.setBindGroup(0, frameGroup);
+			pass.setBindGroup(1, layerGroup, [(shadow ? item.shadowSlot : item.layerSlot) * 4]);
+			pass.setVertexBuffer(0, item.isSheet ? sheetVertex : item.entry.vertex);
+			pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
+			pass.setIndexBuffer(item.isSheet ? sheetIndex : item.entry.index, 'uint32');
+			pass.drawIndexed(item.isSheet ? 6 : item.mesh.indices.length, item.instanceCount);
+		}
+		if (shadow || !wireOnly || item.isSheet) return;
+		const edges = wireGpu(item.entry);
+		if (!edges) return;
 		pass.setPipeline(wire);
 		pass.setBindGroup(0, frameGroup);
 		pass.setBindGroup(1, layerGroup, [item.layerSlot * 4]);
 		pass.setVertexBuffer(0, item.entry.vertex);
 		pass.setVertexBuffer(1, tileBuffer, item.instanceOffset, WGPU3D_INSTANCE_CAP * 8);
-		pass.setIndexBuffer(item.entry.wire, 'uint32');
+		pass.setIndexBuffer(edges, 'uint32');
 		pass.drawIndexed(item.mesh.indices.length * 2, item.instanceCount);
 	};
 	const render = (encoder, outputView, world, camera, options = {}) => {
@@ -563,26 +574,26 @@ async function createWgpu3dPass({ device, layerArrayView, sampler, sdfArrayView,
 		device.queue.writeBuffer(frameBuffer, 0, frameState.frame);
 		if (frameState.count) {
 			device.queue.writeBuffer(layerBuffer, 0, frameState.layerData, 0, frameState.count * 2 * uniformStride / 4);
-			device.queue.writeBuffer(tileBuffer, 0, frameState.tiles, 0, frameState.count * WGPU3D_INSTANCE_CAP * 2);
+			device.queue.writeBuffer(tileBuffer, 0, frameState.tiles, 0, frameState.instances * 2);
 		}
 		if (frameState.frame[WGPU3D_SETTINGS_BASE + 6] > 0.5) {
 			pass.setPipeline(useMsaa && backgroundMsaa ? backgroundMsaa : background);
 			pass.setBindGroup(0, frameGroup);
 			pass.draw(3);
 		}
-		const wireframe = Boolean(options.wireframe);
+		const wireOnly = Boolean(options.wireOnly);
 		for (let i = 0; i < frameState.count; i++) {
 			const item = frameState.draws[i];
 			if (item.translucent) continue;
-			if (item.dropShadow) drawItem(pass, item, useMsaa && translucentMsaa ? translucentMsaa : translucent, false, true);
-			drawItem(pass, item, useMsaa ? msaa : solid, wireframe, false);
+			if (item.dropShadow && !wireOnly) drawItem(pass, item, useMsaa && translucentMsaa ? translucentMsaa : translucent, false, true);
+			drawItem(pass, item, useMsaa ? msaa : solid, wireOnly, false);
 		}
 		for (let i = frameState.count - 1; i >= 0; i--) {
 			const item = frameState.draws[i];
 			if (!item.translucent) continue;
 			const pipeline = useMsaa && translucentMsaa ? translucentMsaa : translucent;
-			if (item.dropShadow) drawItem(pass, item, pipeline, false, true);
-			drawItem(pass, item, pipeline, wireframe, false);
+			if (item.dropShadow && !wireOnly) drawItem(pass, item, pipeline, false, true);
+			drawItem(pass, item, pipeline, wireOnly, false);
 		}
 		if (frameState.lightCount > 0) {
 			pass.setPipeline(useMsaa && spriteMsaa ? spriteMsaa : sprite);

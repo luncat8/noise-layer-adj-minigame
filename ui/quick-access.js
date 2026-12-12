@@ -1,47 +1,48 @@
-// owns: easy-access lighting dock controls and responsive visibility
-// edit for: quick Surface, cursor, rim, backlight, rim-width and visible-layer solid controls
+// owns: Quick access dock — lighting controls, view shortcuts and responsive visibility
+// edit for: quick Surface, cursor, rim, backlight, rim-width, visible-layer solid and wireframe view controls
 
 const DOCK_RIM_TITLE = "Contour highlight: backlit on sheets, edge-lit on solids, warm edge glow in Flat emission. Rim width controls falloff.";
 const DOCK_BACKLIGHT_TITLE = "Thin-sheet transmission for every layer; light behind a layer shines through it.";
 const DOCK_THIN_DISABLED_TITLE = "Disabled while every visible layer is solid. Saved values stay intact and restore at thickness 0.";
+const DOCK_WIRE_TITLE = "Wireframe view: orbit the extruded mesh as triangle edges only, no solid fill.";
 
-const lightDockState = { world: null, host: null, refs: null, active: false, open: false, userTouched: false };
+const quickAccessState = { world: null, host: null, refs: null, active: false, open: false, userTouched: false };
 
-function lightDockIsWide() {
+function quickAccessIsWide() {
 	return typeof window !== "undefined" && window.innerWidth >= 1100;
 }
 
-function lightDockVisibility() {
-	if (lightDockState.host) lightDockState.host.hidden = !lightDockState.active || !lightDockState.open;
+function quickAccessVisibility() {
+	if (quickAccessState.host) quickAccessState.host.hidden = !quickAccessState.active || !quickAccessState.open;
 }
 
-function lightDockResize() {
-	if (lightDockState.userTouched) return;
-	lightDockState.open = lightDockIsWide();
-	lightDockVisibility();
+function quickAccessResize() {
+	if (quickAccessState.userTouched) return;
+	quickAccessState.open = quickAccessIsWide();
+	quickAccessVisibility();
 	if (typeof app !== "undefined") app.syncUi();
 }
 
-function toggleLightDock() {
-	lightDockState.userTouched = true;
-	lightDockState.open = !lightDockState.open;
-	lightDockVisibility();
-	return lightDockState.open;
+function toggleQuickAccess() {
+	quickAccessState.userTouched = true;
+	quickAccessState.open = !quickAccessState.open;
+	quickAccessVisibility();
+	return quickAccessState.open;
 }
 
-function lightDockMaterial(layer) {
+function quickAccessMaterial(layer) {
 	if (!layer.material) layer.material = defaultMaterial();
 	return layer.material;
 }
 
 function setAllLayerMaterials(key, value) {
-	const world = lightDockState.world;
-	for (const layer of world.layers) lightDockMaterial(layer)[key] = value;
+	const world = quickAccessState.world;
+	for (const layer of world.layers) quickAccessMaterial(layer)[key] = value;
 }
 
 function setVisibleLayerMaterials(key, value) {
-	const world = lightDockState.world;
-	for (const layer of world.layers) if (layer.visible) lightDockMaterial(layer)[key] = value;
+	const world = quickAccessState.world;
+	for (const layer of world.layers) if (layer.visible) quickAccessMaterial(layer)[key] = value;
 }
 
 function visibleLayerEdge(world) {
@@ -56,29 +57,42 @@ function visibleLayerEdge(world) {
 	return shared;
 }
 
-function initLightDock(host) {
-	lightDockState.host = host;
-	lightDockState.open = lightDockIsWide();
-	if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", lightDockResize);
+function initQuickAccess(host) {
+	quickAccessState.host = host;
+	quickAccessState.open = quickAccessIsWide();
+	if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", quickAccessResize);
 
 	const head = elt("div", "panel-head");
-	head.append(elt("span", "up", "Quick light"));
-	const close = makeBtn({ text: "×", title: "Close quick lighting", onClick: () => {
-		toggleLightDock();
+	head.append(elt("span", "up", "Quick access"));
+	const close = makeBtn({ text: "×", title: "Close quick access", onClick: () => {
+		toggleQuickAccess();
 		if (typeof app !== "undefined") app.syncUi();
 	} });
 	close.className = "x-btn";
 	head.append(close);
 	host.append(head);
 
-	const body = elt("div", "quick-light-body");
+	const body = elt("div", "quick-access-body");
+	const wire = makeCheck({
+		label: "Wireframe view",
+		title: DOCK_WIRE_TITLE,
+		checked: app.viewKey() === "wire",
+		onChange: (value) => {
+			const key = value ? "wire" : "3d";
+			if (typeof requestViewSwitch === "function") requestViewSwitch(key);
+			else app.switchView(key);
+		},
+	});
+	const viewBlock = elt("div", "quick-access-view");
+	viewBlock.append(wire.el);
+	body.append(viewBlock);
 	const cursor = makeCheck({
 		label: "Cursor light",
 		title: "Toggle the cursor light. Shift+move Y: depth; Ctrl+move X: size; Ctrl+move Y: brightness (up brightens). Wheel: depth; Shift+wheel: intensity.",
 		checked: cursorLight.on,
 		onChange: (value) => {
 			cursorLight.on = value;
-			rememberKeptLightSettings(lightDockState.world);
+			rememberKeptLightSettings(quickAccessState.world);
 			if (typeof refreshLighting === "function") refreshLighting();
 		},
 	});
@@ -89,7 +103,7 @@ function initLightDock(host) {
 		value: 0,
 		onInput: (value) => {
 			setAllLayerMaterials("rim", value);
-			rememberKeptLightSettings(lightDockState.world);
+			rememberKeptLightSettings(quickAccessState.world);
 			if (typeof syncMaterial === "function") syncMaterial();
 		},
 	});
@@ -101,7 +115,7 @@ function initLightDock(host) {
 		value: 0,
 		onInput: (value) => {
 			setAllLayerMaterials("transmission", value);
-			rememberKeptLightSettings(lightDockState.world);
+			rememberKeptLightSettings(quickAccessState.world);
 			if (typeof syncMaterial === "function") syncMaterial();
 		},
 	});
@@ -116,15 +130,15 @@ function initLightDock(host) {
 		value: DEFAULT_RIM_WIDTH,
 		show: (value) => value.toFixed(1) + " px",
 		onInput: (value) => {
-			lightDockState.world.lighting.rimWidth = value;
-			rememberKeptLightSettings(lightDockState.world);
+			quickAccessState.world.lighting.rimWidth = value;
+			rememberKeptLightSettings(quickAccessState.world);
 		},
 	});
 	rimWidth.el.title = "Rim width in CSS pixels for all layers. Zero turns it off. Flat uses a quarter-width contour, at least 1 px; Solid and 3D fade inward from the edge.";
 	body.append(rimWidth.el);
 
 	const afterSolid = () => {
-		refreshLightDock();
+		refreshQuickAccess();
 		if (typeof syncMaterial === "function") syncMaterial();
 		if (typeof app !== "undefined" && app.syncUi) app.syncUi();
 	};
@@ -148,7 +162,7 @@ function initLightDock(host) {
 			{ value: "chamfer", label: "<", title: "Chamfer: straight planar bevel" },
 			{ value: "rounded", label: "Rounded", title: "Rounded: quarter-ellipse bevel" },
 		],
-		get: () => visibleLayerEdge(lightDockState.world),
+		get: () => visibleLayerEdge(quickAccessState.world),
 		onChange: (value) => { setVisibleLayerMaterials("edge", value); afterSolid(); },
 	});
 	edgeRow.append(edge.el);
@@ -175,29 +189,32 @@ function initLightDock(host) {
 		title: "Preserve lighting, lights, cursor settings, per-layer rim and backlight values, and rim width when loading another scene or generating a new one.",
 		checked: lightKeepState.enabled,
 		onChange: (value) => {
-			setKeepLightSettings(value, lightDockState.world);
-			refreshLightDock();
+			setKeepLightSettings(value, quickAccessState.world);
+			refreshQuickAccess();
 		},
 	});
 	body.append(elt("div", "gap"), keep.el, elt("p", "compass-note", "Rim and backlight set every layer; solid controls apply to visible layers only without changing saved scene recipes on load."));
 	host.append(body);
 
-	lightDockState.refs = { cursor, rim, backlight, rimWidth, thickness, edge, edgeWidth, solidNote, keep };
-	refreshLightDock();
+	quickAccessState.refs = { cursor, rim, backlight, rimWidth, thickness, edge, edgeWidth, solidNote, keep, wire };
+	refreshQuickAccess();
 }
 
-function syncLightDock(world, active) {
-	lightDockState.world = world;
-	lightDockState.active = Boolean(active && world);
-	lightDockVisibility();
-	refreshLightDock();
+function syncQuickAccess(world, active) {
+	quickAccessState.world = world;
+	quickAccessState.active = Boolean(active && world);
+	quickAccessVisibility();
+	refreshQuickAccess();
 }
 
-function refreshLightDock() {
-	const refs = lightDockState.refs, world = lightDockState.world;
+function refreshQuickAccess() {
+	const refs = quickAccessState.refs, world = quickAccessState.world;
 	if (!refs || !world) return;
 	refs.edge.refresh();
 	refs.cursor.input.checked = cursorLight.on;
+	refs.wire.input.checked = app.mode === "scene3d" && app.viewKey() === "wire";
+	refs.wire.input.disabled = !(app.renderer && app.renderer.has3D);
+	refs.wire.el.title = refs.wire.input.disabled ? "Wireframe needs WebGPU on this device." : DOCK_WIRE_TITLE;
 	refs.keep.input.checked = lightKeepState.enabled;
 	const visible = world.layers.filter((layer) => layer.visible);
 	const sampleLayer = visible[0] || world.layers[0];
@@ -231,4 +248,4 @@ function refreshLightDock() {
 	refs.solidNote.hidden = !notes.length;
 }
 
-if (typeof module !== "undefined") module.exports = { lightDockState, toggleLightDock, initLightDock, syncLightDock, refreshLightDock };
+if (typeof module !== "undefined") module.exports = { quickAccessState, toggleQuickAccess, initQuickAccess, syncQuickAccess, refreshQuickAccess };
