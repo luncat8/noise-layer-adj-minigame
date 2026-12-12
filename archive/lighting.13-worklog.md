@@ -1,0 +1,15 @@
+- plan id: lighting.13 — cross-mode lighting behaviour
+- changed: `lighting.js` — fix: Ctrl hover applies size and brightness independently instead of selecting one dominant axis.
+- changed: `renderer.js` — feature: emission ambient fill, contour rim band and softness feather; fix: gather lights before the Surface early-return.
+- changed: `renderer-wgpu-3d-frame.js` — feature: background, deep-carrier and depth-fade slots are no longer emission-gated.
+- changed: `renderer-wgpu-3d.js` — feature: Solid layers honour `world.fade`; the carrier glow no longer requires the emission flag.
+- changed: `ui/scene-controls.js`, `ui/light-dock.js`, `ui/panel.js` — copy: tooltips describe the shared controls in every mode.
+- changed: `tests/dynamic-lights.test.js`, `tests/boot.test.js` — regression: strict Ctrl axes and independent brightness accumulation.
+- changed: `tests/surface-frame.test.js` — new CPU Surface test proving gathered dynamic lights shade the frame.
+- changed: `tests/emission.test.js` — new: ambient additive pass and rim gating.
+- changed: `tests/webgpu-3d-frame.test.js`, `tests/webgpu-3d.test.js`, `tests/scene3d-lighting-browser.cjs` — coverage: Solid background/deep/fade slots, shader branches and the updated isolation matrix.
+- changed: `geometry.2-plan.md` — parity wording for background/deep/fade in Solid.
+- validation: `node --test tests/*.test.js` — 220 pass, 1 skip (WGSL validator absent); boot suite 15/15; all touched files pass `node --check`.
+- decisions: emission ambient is an additive per-layer pass so upper-layer occlusion stays free; emission rim is a contour glow because sprite lights have no receiver normal; 3D Solid shares the emission frame slots instead of growing a second lighting path.
+- pitfalls: `tests/boot.test.js` takes roughly five minutes (slow CPU compositing), so run it with a generous timeout; the emission rim mask is cached per layer and band width and invalidated on upload.
+- next: hardware-adapter DPR 1/2 visual pass of the emission rim and Solid background/deep/fade, then re-check the SwiftShader browser matrix.

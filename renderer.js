@@ -18,7 +18,7 @@ function createRenderer(canvas) {
 	const scratchLights = new Array(MAX_LIGHTS + 1).fill(null);
 	const shadowScratch = { dx: 0, dy: 0 };
 	let lightCount = 0;
-	let lightSprite = null, lightSpriteCss = 0, lightSpriteDpr = 0;
+	let lightSprite = null, lightSpriteCss = 0, lightSpriteDpr = 0, lightSpriteSoftness = -1;
 	const surfaceFrame = createSurfaceFrame();
 	const surfaceBounce = createSurfaceBounce();
 	let surfaceCanvas = null, surfaceCtx = null, surfaceImage = null;
@@ -43,6 +43,8 @@ function createRenderer(canvas) {
 		entry.emit = null;
 		entry.covOpacity = undefined;
 		entry.emitMaskOpacity = undefined;
+		entry.rim = null;
+		entry.rimBand = 0;
 		l.dirty = false;
 		return entry;
 	};
@@ -100,11 +102,16 @@ function createRenderer(canvas) {
 		const h = canvas.clientHeight;
 		const L = world.lighting || noLighting;
 		ctx.globalAlpha = 1;
-		// Surface samples world lights directly; gathering first only costs the pass.
-		if (L.mode === 'surface') { renderSurface(world, w, h); return; }
 		lightCount = gatherLights(world, scratchLights);
+		// Surface samples the gathered records directly; the emission composite reuses them.
+		if (L.mode === 'surface') { renderSurface(world, w, h); return; }
 		const shadowMode = world.lightShadow ?? 'offset';
-		const active = L.background || L.deep || lightCount > 0;
+		const ambient = L.ambient ?? 0;
+		const rimBand = Math.min(8, Math.max(1, Math.round((L.rimWidth ?? 4) / 4)));
+		const active = L.background || L.deep || lightCount > 0 || ambient > 0;
+		let rimLight = 0;
+		for (let k = 0; k < lightCount; k++) rimLight += scratchLights[k].i;
+		rimLight = Math.min(1.5, rimLight);
 		ctx.fillStyle = world.bg;
 		ctx.fillRect(0, 0, w, h);
 		let drawn = 0;
@@ -129,6 +136,19 @@ function createRenderer(canvas) {
 			ctx.globalCompositeOperation = BLENDS[l.blend];
 			drawTiled(e.pattern, l, w, h, 0, 0);
 			ctx.globalCompositeOperation = 'source-over';
+			// Ambient fill follows the layer's own occlusion: upper layers repaint over it.
+			if (ambient > 0) {
+				ctx.globalAlpha = ambient * l.opacity;
+				ctx.globalCompositeOperation = 'lighter';
+				drawTiled(e.pattern, l, w, h, 0, 0);
+				ctx.globalCompositeOperation = 'source-over';
+			}
+			if (rimLight > 0 && l.material?.rim > 0) {
+				ctx.globalAlpha = l.material.rim * rimLight * l.opacity;
+				ctx.globalCompositeOperation = 'lighter';
+				drawTiled(rimMaskFor(e, rimBand), l, w, h, 0, 0);
+				ctx.globalCompositeOperation = 'source-over';
+			}
 		}
 		ctx.globalAlpha = 1;
 		drawVignette(w, h);
@@ -179,20 +199,21 @@ function createRenderer(canvas) {
 		}
 	};
 
-	// Warm radial sprite shared by every dynamic light; rebuilt only on size or DPR change.
-	const lightPatch = (w, h) => {
+	// Warm radial sprite shared by every dynamic light; softness widens the falloff, never the lit area.
+	const lightPatch = (w, h, softness) => {
 		const dpr = Math.min(window.devicePixelRatio || 1, 2);
 		const css = Math.max(2, Math.round(0.15 * Math.min(w, h)));
-		if (lightSprite && lightSpriteCss === css && lightSpriteDpr === dpr) return lightSprite;
+		const feather = Math.min(0.24, Math.max(0, (softness ?? 0) * 6));
+		if (lightSprite && lightSpriteCss === css && lightSpriteDpr === dpr && lightSpriteSoftness === feather) return lightSprite;
 		lightSprite = document.createElement('canvas');
 		lightSprite.width = lightSprite.height = Math.round(css * dpr);
 		const c = lightSprite.getContext('2d');
 		const r = lightSprite.width / 2;
 		const g = c.createRadialGradient(r, r, 0, r, r, r);
 		g.addColorStop(0, 'rgba(255, 245, 225, 0.95)');
-		g.addColorStop(0.12, 'rgba(255, 225, 170, 0.7)');
-		g.addColorStop(0.35, 'rgba(255, 190, 120, 0.25)');
-		g.addColorStop(0.7, 'rgba(255, 160, 90, 0.06)');
+		g.addColorStop(0.12 + feather, 'rgba(255, 225, 170, 0.7)');
+		g.addColorStop(0.35 + feather * 0.5, 'rgba(255, 190, 120, 0.25)');
+		g.addColorStop(0.7 + feather * 0.3, 'rgba(255, 160, 90, 0.06)');
 		g.addColorStop(1, 'rgba(255, 140, 70, 0)');
 		c.fillStyle = g;
 		c.fillRect(0, 0, lightSprite.width, lightSprite.height);
@@ -206,7 +227,7 @@ function createRenderer(canvas) {
 		const r = Math.min(w, h) * 0.075;
 		const px = light.x * w;
 		const py = light.y * h;
-		const spr = lightPatch(w, h);
+		const spr = lightPatch(w, h, world.lighting?.softness);
 		let target = emiCtx;
 		if (projected) {
 			if (!pointEmission) { pointEmission = document.createElement('canvas'); pointCtx = pointEmission.getContext('2d'); }
@@ -306,6 +327,25 @@ function createRenderer(canvas) {
 			entry.emitMaskOpacity = opacity;
 		}
 		return entry.emitPattern;
+	};
+
+	// Emission-mode contour rim: a warm band on the alpha boundary, cached per layer and width.
+	const rimMaskFor = (entry, band) => {
+		if (entry.rim && entry.rimBand === band) return entry.rim;
+		entry.rim = document.createElement('canvas');
+		entry.rim.width = entry.rim.height = TILE;
+		const c = entry.rim.getContext('2d');
+		c.drawImage(entry.tile, 0, 0);
+		for (let d = 1; d <= band; d++) for (const [dx, dy] of [[d, 0], [-d, 0], [0, d], [0, -d]]) {
+			c.globalCompositeOperation = 'destination-out';
+			c.drawImage(entry.tile, dx, dy);
+		}
+		c.globalCompositeOperation = 'source-in';
+		c.fillStyle = 'rgba(255, 226, 180, 1)';
+		c.fillRect(0, 0, TILE, TILE);
+		c.globalCompositeOperation = 'source-over';
+		entry.rimBand = band;
+		return entry.rim;
 	};
 
 	const drawBackgroundEmitter = (c, w, h) => {

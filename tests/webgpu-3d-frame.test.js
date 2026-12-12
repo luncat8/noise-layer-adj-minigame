@@ -74,7 +74,7 @@ test('3D Quality selects bounded march steps and Softness/Shadows keep independe
 		assert.ok(Math.abs(state.frame[97] - 0.6) < 1e-6);
 		assert.equal(state.frame[98], 0);
 		assert.equal(state.frame[99], -1);
-		assert.equal(state.frame[100], 0);
+		assert.ok(Math.abs(state.frame[100] - 0.4) < 1e-6, 'the shared depth fade drives Solid layers too');
 		assert.ok(Math.abs(state.frame[104] - Math.cos(0.4)) < 1e-6);
 		assert.ok(Math.abs(state.frame[106] - Math.sin(0.4)) < 1e-6);
 		assert.equal(state.frame[107], 0);
@@ -115,13 +115,14 @@ test('Emission parity selects the deepest visible carrier, depth fade and paired
 	assert.ok(Math.abs(state.layerData[front.layerSlot + 30] - 512 / 600 * 0.35) < 1e-7);
 });
 
-test('Solid mode ignores emission-only background, deep, fade and drop shadow while retaining bounce', () => {
+test('Solid mode shares background, deep and fade with emission while keeping drop shadows emission-only', () => {
 	installTileRange();
 	const { state } = fixture({ mode: 'surface', background: true, deep: true, indirect: 0.7 });
-	assert.ok(Math.abs(state.frame[97] - 0.7) < 1e-6);
-	assert.equal(state.frame[98], 0);
-	assert.equal(state.frame[99], -1);
-	assert.equal(state.frame[100], 0);
+	assert.equal(state.frame[95], 0, 'the emission flag stays off');
+	assert.ok(Math.abs(state.frame[97] - 0.7) < 1e-6, 'bounce still runs in Solid mode');
+	assert.equal(state.frame[98], 1, 'background light reaches the Solid backdrop');
+	assert.equal(state.frame[99], 5, 'the deepest visible layer carries the deep emitter');
+	assert.ok(Math.abs(state.frame[100] - 0.4) < 1e-6, 'depth fade drives Solid layers');
 	assert.ok(state.draws.slice(0, state.count).every((draw) => !draw.dropShadow));
 	assert.ok(state.layerData[state.draws[0].layerSlot + 25] === 0);
 });

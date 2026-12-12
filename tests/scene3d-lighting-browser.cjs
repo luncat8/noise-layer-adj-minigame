@@ -116,7 +116,8 @@ async function run() {
 			return { background, deep, fade, dropShadow, emissionBounce, surfaceBackground, surfaceDeep, surfaceFade, surfaceDropShadow, bounce, quality, shadows };
 		});
 		for (const key of ['background', 'deep', 'fade', 'dropShadow', 'bounce', 'quality', 'shadows']) assert.ok(metrics[key].changed > 20, `${key} must change 3D pixels: ${JSON.stringify(metrics[key])}`);
-		for (const key of ['emissionBounce', 'surfaceBackground', 'surfaceDeep', 'surfaceFade', 'surfaceDropShadow']) assert.equal(metrics[key].changed, 0, `${key} must stay quiet outside its mode: ${JSON.stringify(metrics[key])}`);
+		for (const key of ['emissionBounce', 'surfaceDropShadow']) assert.equal(metrics[key].changed, 0, `${key} must stay quiet outside its mode: ${JSON.stringify(metrics[key])}`);
+		for (const key of ['surfaceBackground', 'surfaceDeep', 'surfaceFade']) assert.ok(metrics[key].changed > 20, `${key} must reach Solid mode: ${JSON.stringify(metrics[key])}`);
 		assert.deepEqual(await page.evaluate(() => gpuTest.errors), []);
 		assert.deepEqual(pageErrors, []);
 		console.log(JSON.stringify({ ...metrics, validationErrors: pageErrors.length, browser: await browser.version() }));

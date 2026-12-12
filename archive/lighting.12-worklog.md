@@ -17,3 +17,4 @@ changed: `lighting.js`, `ui/scene-controls.js`, `ui/light-dock.js` — fix: domi
 changed: `tests/dynamic-lights.test.js`, `tests/boot.test.js` — regression: horizontal movement with vertical jitter changes only size; vertical movement changes only brightness.
 validation: full Node suite passes (217 tests, 1 WGSL-validator skip); touched-file syntax and `git diff --check` pass.
 decision: diagonal pointer noise must not couple size and brightness; keep the strongest axis for each move.
+Note: the dominant-axis rule was later replaced by a strict X=size / Y=brightness split; see `archive/lighting.13-worklog.md`.

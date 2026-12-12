@@ -396,7 +396,7 @@ function refreshHoles() {
 }
 
 const PANEL_BACKLIGHT_TITLE = "Thin-sheet transmission: light behind the layer shines through as backlight. 0 keeps the sheet one-sided.";
-const PANEL_RIM_TITLE = "Rim: source-facing contour highlight, backlit on sheets and edge-lit on solids. Rim width sets the falloff.";
+const PANEL_RIM_TITLE = "Rim: source-facing contour highlight in Surface/3D (backlit on sheets, edge-lit on solids); in Flat emission a warm contour glow. Rim width sets the falloff.";
 const PANEL_THIN_DISABLED_TITLE = "Backlight is available only for thin sheets (Thickness 0). The saved value is restored when Thickness returns to 0.";
 
 function materialGroup() {

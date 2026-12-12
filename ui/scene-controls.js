@@ -50,18 +50,18 @@ function lightingGroup() {
 	const setLighting = (key, value) => { w().lighting[key] = value; remember(); };
 	// Emission (Flat) and Surface (Solid/3D) are the top-bar views; this panel only
 	// explains the shading the active view chose.
-	grp.body.append(elt("p", "compass-note", "Ambient, depth scale, softness and rim use Surface lighting in Solid/3D, not Flat emission. Rim width controls contour falloff on thin sheets and solid edges."));
+	grp.body.append(elt("p", "compass-note", "Ambient, softness and rim act in every mode: Surface lighting in Solid/3D, an additive fill and contour rim in Flat emission. Depth scale spaces the stack in Surface/3D; rim width controls contour falloff on thin sheets and solid edges."));
 	const status = elt("p", "compass-note");
 	status.title = "Active Surface renderer, lighting resolution, shadow sampling and one-bounce availability.";
 	grp.body.append(status);
 	const ambient = makeSlider({ label: "Ambient", value: w().lighting.ambient ?? 0, onInput: (v) => setLighting("ambient", v) });
-	ambient.el.title = "Low uniform light on lit surfaces in Playground Surface and 3D Solid; covered surfaces stay black when it and all sources are off.";
+	ambient.el.title = "Low uniform light on lit surfaces: an additive fill in Flat emission, the ambient term in Playground Surface and 3D Solid. Covered surfaces stay black when it and all sources are off.";
 	grp.body.append(ambient.el);
 	const depthScale = makeSlider({ label: "Depth scale", min: 0.05, max: 4, step: 0.05, value: w().lighting.depthScale ?? 1, onInput: (v) => setLighting("depthScale", v) });
 	depthScale.el.title = "Layer spacing in units of the shorter viewport side in Surface and 3D. Larger spacing moves lights farther away, reducing brightness roughly with distance squared; 0.1 is a good starting point. Light depth is in layer steps.";
 	grp.body.append(depthScale.el);
 	const softness = makeSlider({ label: "Softness", max: MAX_LIGHT_SOFTNESS, step: 0.001, value: w().lighting.softness ?? DEFAULT_LIGHT_SOFTNESS, show: (v) => v.toFixed(3), onInput: (v) => setLighting("softness", v) });
-	softness.el.title = "Subtle finite-source shadow softening (0–0.04). Hard at 0; 0.02 is the default.";
+	softness.el.title = "Subtle finite-source shadow softening in Surface and 3D (0–0.04); in Flat emission it widens each light's falloff. Hard at 0; 0.02 is the default.";
 	grp.body.append(softness.el);
 	const qualityRow = elt("label", "row");
 	qualityRow.title = "Surface: source samples and lighting resolution. 3D Solid: shadow-march steps (3/6/12). Low uses one center tap, so softness has no visible effect in either view; medium/high add soft-shadow taps. Camera Detail controls mesh tessellation.";
@@ -90,8 +90,8 @@ function lightingGroup() {
 		return c;
 	};
 	const dim = add("Dim scene light", "dim", "Darken ambient and surface colour so the light reads against it.");
-	const background = add("Background light", "background", "Warm emitter behind every layer, seen through the holes; also the 3D Emission backdrop.");
-	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes in Playground and 3D Emission.");
+	const background = add("Background light", "background", "Warm emitter behind every layer, seen through the holes; also lights the 3D backdrop in Solid.");
+	const deep = add("Deepest visible layer light", "deep", "Emitter carried by the deepest visible layer, seen through upper holes in Playground and 3D Solid.");
 
 	const shadowRow = elt("label", "row");
 	shadowRow.title = "Dynamic-light shadows. Emission: offset = silhouettes shifted away from the light, projected = cutouts inside the light pool. Surface/3D: physical occlusion (offset/projected both mean on). Off disables light shadows in all modes.";

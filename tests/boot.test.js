@@ -707,10 +707,10 @@ test('3D wheel defaults to light depth and Ctrl+wheel zooms the camera', async (
 	assert.equal(g('cursorLight.x'), 0.3, 'Ctrl hover freezes position while changing size');
 	assert.equal(g('cursorLight.y'), 0.3);
 	assert.ok(Math.abs(g('cursorLight.radius') - 0.3 * Math.exp(0.24)) < 1e-9);
-	assert.equal(g('cursorLight.i'), 1, 'vertical jitter during horizontal movement is ignored');
+	assert.ok(Math.abs(g('cursorLight.i') - 1.145) < 1e-9, 'vertical motion brightens independently of the horizontal size change');
 	move({ clientX: 280, clientY: 120, ctrlKey: true });
 	assert.equal(g('cursorLight.radius'), 0.3 * Math.exp(0.24), 'vertical movement does not change size');
-	assert.ok(Math.abs(g('cursorLight.i') - 1.145) < 1e-9, 'upward vertical movement brightens');
+	assert.ok(Math.abs(g('cursorLight.i') - 1.29) < 1e-9, 'upward vertical movement brightens');
 });
 
 test('view switches keep the render loop alive for subsequent quick-light edits', async () => {

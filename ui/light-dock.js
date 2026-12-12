@@ -1,7 +1,7 @@
 // owns: easy-access lighting dock controls and responsive visibility
 // edit for: quick Surface, cursor, rim, backlight, rim-width and visible-layer solid controls
 
-const DOCK_RIM_TITLE = "Source-facing contour highlight: backlit on sheets and edge-lit on solids. Rim width controls falloff; requires Surface lighting.";
+const DOCK_RIM_TITLE = "Contour highlight: backlit on sheets, edge-lit on solids, warm edge glow in Flat emission. Rim width controls falloff.";
 const DOCK_BACKLIGHT_TITLE = "Thin-sheet transmission for every layer; light behind a layer shines through it.";
 const DOCK_THIN_DISABLED_TITLE = "Disabled while every visible layer is solid. Saved values stay intact and restore at thickness 0.";
 

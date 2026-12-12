@@ -316,10 +316,12 @@ fn shadowOcclusion(P: vec3f, S: vec3f, own: i32) -> f32 {
 	if (frame.shadow.w > 0.5) {
 		if (layer.style.y > 0.0) { color = mix(color, frame.ambient.rgb, layer.style.y); }
 		else { color = mix(color, frame.ambient.rgb, frame.emission.x * layer.style.x); }
+	} else if (frame.emission.x > 0.0) {
+		color = mix(color, frame.ambient.rgb, frame.emission.x * layer.style.x);
 	}
 	let alpha = tex.a * opacity;
 	var premultiplied = color * alpha;
-	if (frame.shadow.w > 0.5 && layer.style.y <= 0.0 && i32(layer.misc.x) == i32(frame.lighting.w)) {
+	if (layer.style.y <= 0.0 && i32(layer.misc.x) == i32(frame.lighting.w)) {
 		let delta = (fract((receiver.xy - layer.source.xy) / layer.origin.w + vec2f(0.5)) - vec2f(0.5)) * layer.origin.w;
 		let t = clamp(1.0 - length(delta) / layer.source.z, 0.0, 1.0);
 		premultiplied += vec3f(1.0, 0.8, 0.5) * t * t * 4.0 * tex.a * opacity;

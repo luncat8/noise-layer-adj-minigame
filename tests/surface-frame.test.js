@@ -263,6 +263,29 @@ test('CPU renderer Surface path draws a reduced-resolution image and never build
 	assert.ok(ops.includes('destination-out'), 'Emission keeps its own accumulator');
 });
 
+test('CPU Surface renderer gathers dynamic lights before shading', () => {
+	const images = [], ops = [];
+	const ctx2d = () => new Proxy({ ops }, {
+		get: (t, k) => k in t ? t[k] : k === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : k === 'putImageData' ? (img) => images.push(img.data) : () => ({ addColorStop() {} }),
+		set: (t, k, v) => { if (k === 'globalCompositeOperation') ops.push(v); t[k] = v; return true; },
+	});
+	global.window = { devicePixelRatio: 1 };
+	global.ImageData = class { constructor(a, b, c) { if (typeof a === 'number') { this.width = a; this.height = b; this.data = new Uint8ClampedArray(a * b * 4); } else Object.assign(this, { data: a, width: b, height: c }); } };
+	global.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx2d() }) };
+	const canvas = { width: 0, height: 0, clientWidth: 40, clientHeight: 24, getContext: () => ctx2d() };
+	const r = createRenderer(canvas);
+	const peak = (bytes) => {
+		let p = 0;
+		for (let i = 0; i < bytes.length; i += 4) p = Math.max(p, bytes[i], bytes[i + 1], bytes[i + 2]);
+		return p;
+	};
+	r.render(scene([plane(solid(200, 120, 60))], {}, [light({ i: 2 })]));
+	assert.ok(peak(images.at(-1)) > 0, 'a gathered dynamic light shades the Surface image');
+	images.length = 0;
+	r.render(scene([plane(solid(200, 120, 60))], {}, []));
+	assert.equal(peak(images.at(-1)), 0, 'the same Surface image stays black without lights');
+});
+
 test('finite-source sampling diffuses shadows: penumbra widens with softness, hard stays exact at 0', () => {
 	// Opaque right half: the probe sits behind the hole, the caster blocks the direct ray.
 	const rightHalf = (r, g, b, a = 255) => tile((u, o, p) => { p[o] = r; p[o + 1] = g; p[o + 2] = b; p[o + 3] = u >= 81 / SIZE ? a : 0; });

@@ -86,6 +86,8 @@ test('3D WGSL, uniform layout, depth and optional MSAA pipeline contracts', asyn
 	assert.match(wgpu3dShader, /fn shadowSlabBlock/);
 	assert.match(wgpu3dShader, /sdfField/);
 	assert.match(wgpu3dShader, /edgeHeight3d/);
+	assert.match(wgpu3dShader, /else if \(frame\.emission\.x > 0\.0\)/, 'Solid layers honour the shared depth fade');
+	assert.doesNotMatch(wgpu3dShader, /frame\.shadow\.w > 0\.5 && layer\.style\.y <= 0\.0/, 'the deep emitter is not emission-gated');
 	assert.match(wgpu3dSpriteShader, /spriteVertex/);
 	assert.match(wgpu3dSpriteShader, /instance_index/);
 	assert.match(wgpu3dSpriteShader, /@location\(1\) @interpolate\(flat\) light: u32/);

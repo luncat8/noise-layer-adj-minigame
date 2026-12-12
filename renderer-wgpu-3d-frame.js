@@ -74,8 +74,8 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 	frame[95] = emission ? 1 : 0;
 	frame[96] = WGPU3D_QUALITY_STEPS[lighting.quality] || WGPU3D_QUALITY_STEPS.medium;
 	frame[97] = emission ? 0 : lighting.indirect || 0;
-	frame[98] = emission && lighting.background ? 1 : 0;
-	frame[100] = emission ? world.fade || 0 : 0;
+	frame[98] = lighting.background ? 1 : 0;
+	frame[100] = world.fade || 0;
 	frame[104] = Math.cos(camera.yaw); frame[106] = Math.sin(camera.yaw);
 	frame[108] = -Math.sin(camera.pitch) * Math.sin(camera.yaw); frame[109] = Math.cos(camera.pitch); frame[110] = Math.sin(camera.pitch) * Math.cos(camera.yaw);
 	let lightCount = 0;
@@ -95,7 +95,7 @@ function updateWgpu3dFrame(state, world, camera, width, height, dpr, slotOf, mes
 		visibleCount++;
 		if (!carrier) carrier = world.layers[i];
 	}
-	frame[99] = emission && lighting.deep && carrier ? slotOf(carrier) : -1;
+	frame[99] = lighting.deep && carrier ? slotOf(carrier) : -1;
 	const rimWidth = lighting.rimWidth ?? 4;
 	const tilePx = typeof TILE !== 'undefined' ? TILE : 1024;
 	let layerIndex = 0, visibleIndex = 0;
